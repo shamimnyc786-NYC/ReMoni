@@ -1,0 +1,605 @@
+package com.example.remotemonitor.protocol
+
+import kotlin.math.roundToInt
+
+object MonitorProtocol {
+    const val DEFAULT_PORT: Int = 8765
+    const val NSD_SERVICE_TYPE: String = "_remotemonitor._tcp."
+    const val MAX_FRAME_BYTES: Int = 4 * 1024 * 1024
+    const val AUDIO_SAMPLE_RATE: Int = 16_000
+    const val FORENSIC_CHUNK_BYTES: Int = 36 * 1024 // 36 KB chunks (within 32-48 KB)
+}
+
+enum class FrameType(val code: Byte) {
+    MESSAGE(1),
+    CAMERA_JPEG(2),
+    SCREEN_JPEG(3),
+    HEARTBEAT(4),
+    AUDIO_PCM(5),
+    FORENSIC_CHUNK(6),
+    CAMERA_H264(7),
+    ;
+
+    companion object {
+        fun fromCode(code: Byte): FrameType? = entries.firstOrNull { it.code == code }
+    }
+}
+
+enum class VideoCodecMode(val label: String) {
+    H264("H.264 HW"),
+    JPEG("JPEG"),
+    ;
+
+    companion object {
+        fun fromNameOrDefault(name: String): VideoCodecMode =
+            entries.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) } ?: H264
+    }
+}
+
+/**
+ * Hardware-encoded H.264 Annex-B access unit (SPS/PPS config or IDR/P-frame) transmitted
+ * over [FrameType.CAMERA_H264] for ~60–70% lower bandwidth and battery draw vs MJPEG.
+ */
+data class H264AccessUnit(
+    val width: Int,
+    val height: Int,
+    val flags: Int,
+    val ptsUs: Long,
+    val data: ByteArray,
+) {
+    val isKeyFrame: Boolean get() = (flags and FLAG_KEY_FRAME) != 0
+    val isCodecConfig: Boolean get() = (flags and FLAG_CODEC_CONFIG) != 0
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        return (other is H264AccessUnit) &&
+            (width == other.width) &&
+            (height == other.height) &&
+            (flags == other.flags) &&
+            (ptsUs == other.ptsUs) &&
+            data.contentEquals(other.data)
+    }
+
+    override fun hashCode(): Int {
+        var result = width
+        result = 31 * result + height
+        result = 31 * result + flags
+        result = 31 * result + ptsUs.hashCode()
+        result = 31 * result + data.contentHashCode()
+        return result
+    }
+
+    companion object {
+        const val FLAG_KEY_FRAME: Int = 1
+        const val FLAG_CODEC_CONFIG: Int = 2
+    }
+}
+
+/**
+ * Metadata describing a sealed 60-second lossless forensic WAV segment on the Host phone.
+ */
+data class ForensicSegmentInfo(
+    val segmentId: String,
+    val startUtcMs: Long,
+    val endUtcMs: Long,
+    val sha256: String,
+    val sizeBytes: Long,
+    val audioSampleRate: Int,
+    val cameraId: String,
+    val fps: Float,
+)
+
+/**
+ * Binary chunk frame payload sent over [FrameType.FORENSIC_CHUNK] for resumable
+ * phone-to-phone forensic segment transfers without starving live media streams.
+ */
+data class ForensicChunkFrame(
+    val segmentId: String,
+    val offsetBytes: Long,
+    val totalBytes: Long,
+    val data: ByteArray,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        return (other is ForensicChunkFrame) &&
+            (segmentId == other.segmentId) &&
+            (offsetBytes == other.offsetBytes) &&
+            (totalBytes == other.totalBytes) &&
+            data.contentEquals(other.data)
+    }
+
+    override fun hashCode(): Int {
+        var result = segmentId.hashCode()
+        result = 31 * result + offsetBytes.hashCode()
+        result = 31 * result + totalBytes.hashCode()
+        result = 31 * result + data.contentHashCode()
+        return result
+    }
+}
+
+object ForensicSyncProtocol {
+    private val SEGMENT_ID_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$")
+    private val SHA256_REGEX = Regex("^[A-Fa-f0-9]{64}$")
+
+    fun isValidSegmentId(segmentId: String): Boolean {
+        val trimmed = segmentId.trim()
+        if (trimmed.isEmpty() || trimmed != segmentId) return false
+        if (trimmed.contains("..") || trimmed.contains('/') || trimmed.contains('\\')) return false
+        return SEGMENT_ID_REGEX.matches(trimmed)
+    }
+
+    fun isValidSha256(sha256: String): Boolean = SHA256_REGEX.matches(sha256.trim())
+
+    fun encodeFetchPayload(segmentId: String, offsetBytes: Long): String =
+        "${segmentId.trim()}|${offsetBytes.coerceAtLeast(0L)}"
+
+    fun decodeFetchPayload(payload: String): Pair<String, Long>? {
+        val parts = payload.trim().split("|")
+        if (parts.isEmpty()) return null
+        val segmentId = parts[0].trim()
+        if (!isValidSegmentId(segmentId)) return null
+        // Offset defaults to 0 only when absent; a present-but-malformed offset is rejected.
+        val rawOffset = parts.getOrNull(1)?.trim()
+        val offset = if (rawOffset.isNullOrEmpty()) 0L else rawOffset.toLongOrNull() ?: return null
+        if (offset < 0L) return null
+        return segmentId to offset
+    }
+
+    fun encodeAckPayload(segmentId: String, sha256: String, deleteAfterVerify: Boolean): String =
+        "${segmentId.trim()}|${sha256.trim().lowercase()}|$deleteAfterVerify"
+
+    fun decodeAckPayload(payload: String): Triple<String, String, Boolean>? {
+        val parts = payload.trim().split("|")
+        if (parts.size < 2) return null
+        val segmentId = parts[0].trim()
+        val sha256 = parts[1].trim().lowercase()
+        if (!isValidSegmentId(segmentId) || !isValidSha256(sha256)) return null
+        val deleteAfter = parts.getOrNull(2)?.trim()?.equals("true", ignoreCase = true) == true
+        return Triple(segmentId, sha256, deleteAfter)
+    }
+}
+
+enum class CameraLens(val label: String) {
+    BACK("Back"),
+    ULTRA_WIDE("Wide"),
+    FRONT("Front"),
+    ;
+
+    fun toggled(): CameraLens = when (this) {
+        BACK -> ULTRA_WIDE
+        ULTRA_WIDE -> FRONT
+        FRONT -> BACK
+    }
+
+    companion object {
+        fun fromNameOrDefault(name: String): CameraLens =
+            entries.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) } ?: BACK
+    }
+}
+
+enum class CameraBrightnessMode(val label: String, val evFraction: Float) {
+    NORMAL("Normal", 0f),
+    AUTO("Auto Boost", 0.42f),
+    BRIGHT("Bright+", 0.68f),
+    NIGHT("Night Max", 0.92f),
+    ;
+
+    companion object {
+        fun fromNameOrDefault(name: String): CameraBrightnessMode =
+            entries.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) } ?: AUTO
+    }
+}
+
+/**
+ * Describes a concrete Camera2 public or physical lens exposed by the Host phone.
+ */
+data class CameraSourceInfo(
+    val key: String,
+    val label: String,
+    val isBack: Boolean,
+    val equivalentMm: Float = 0f,
+    val minZoom: Float = 1f,
+    val maxZoom: Float = 1f,
+) {
+    companion object {
+        fun encodeList(items: List<CameraSourceInfo>): String =
+            items.joinToString("\n") { item ->
+                val safeKey = item.key.replace("|", "_").replace("\n", "")
+                val safeLabel = item.label.replace("|", " ").replace("\n", " ")
+                listOf(
+                    safeKey,
+                    safeLabel,
+                    if (item.isBack) "1" else "0",
+                    item.equivalentMm.toString(),
+                    item.minZoom.toString(),
+                    item.maxZoom.toString(),
+                ).joinToString("|")
+            }
+
+        fun decodeList(encoded: String): List<CameraSourceInfo> {
+            if (encoded.isBlank()) return emptyList()
+            return encoded.lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .mapNotNull { line ->
+                    val parts = line.split("|")
+                    if (parts.size < 3) return@mapNotNull null
+                    CameraSourceInfo(
+                        key = parts[0],
+                        label = parts[1],
+                        isBack = parts[2] == "1",
+                        equivalentMm = parts.getOrNull(3)?.toFloatOrNull() ?: 0f,
+                        minZoom = parts.getOrNull(4)?.toFloatOrNull() ?: 1f,
+                        maxZoom = parts.getOrNull(5)?.toFloatOrNull() ?: 1f,
+                    )
+                }
+                .toList()
+        }
+    }
+}
+
+/**
+ * A single live tracked region (fused CV motion track + ML face/object detection) in normalized
+ * display coordinates (`0f..1f`).
+ */
+data class TrackedRegion(
+    val id: Int,
+    val kind: String, // "face", "person", "object", "motion"
+    val label: String,
+    val confidence: Float,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val vx: Float = 0f,
+    val vy: Float = 0f,
+    val areaPercent: Float = 0f,
+    val dwellSec: Float = 0f,
+    val speedLabel: String = "",
+    val directionLabel: String = "",
+)
+
+/**
+ * Compact structured snapshot of live motion kinematics, spatial 3x3 heatmap, scene brightness,
+ * semantic ML labels, and tracked bounding boxes sent inside [WireMessage.TelemetrySnapshot].
+ */
+data class MotionSceneSummary(
+    val activitySummary: String = "",
+    val lightingCondition: String = "",
+    val sceneBrightnessPercent: Int = 0,
+    val illuminationShift: Float = 0f,
+    val direction: String = "",
+    val speed: String = "",
+    val activeZone: String = "",
+    val activeTrackCount: Int = 0,
+    val boutDurationSec: Float = 0f,
+    val peakScore: Float = 0f,
+    val zoneHeat: List<Int> = List(9) { 0 },
+    val sceneLabels: List<String> = emptyList(),
+    val newSceneLabels: List<String> = emptyList(),
+    val regions: List<TrackedRegion> = emptyList(),
+) {
+    fun encode(): String {
+        fun clean(text: String): String = text
+            .replace("\n", " ")
+            .replace("\r", " ")
+            .replace("|", "/")
+            .replace(";", ",")
+            .trim()
+
+        val heatStr = (0 until 9).joinToString(",") { i ->
+            (zoneHeat.getOrNull(i) ?: 0).coerceIn(0, 100).toString()
+        }
+        val labelsStr = sceneLabels.take(8).joinToString(",") { clean(it).replace(",", " ") }
+        val newLabelsStr = newSceneLabels.take(6).joinToString(",") { clean(it).replace(",", " ") }
+        val header = listOf(
+            "H",
+            clean(activitySummary),
+            clean(lightingCondition),
+            sceneBrightnessPercent.coerceIn(0, 100).toString(),
+            round1(illuminationShift).toString(),
+            clean(direction),
+            clean(speed),
+            clean(activeZone),
+            activeTrackCount.coerceAtLeast(0).toString(),
+            round1(boutDurationSec).toString(),
+            round1(peakScore).toString(),
+            heatStr,
+            labelsStr,
+            newLabelsStr,
+        ).joinToString("|")
+
+        val lines = mutableListOf(header)
+        regions.take(6).forEach { r ->
+            lines += listOf(
+                "R",
+                r.id.toString(),
+                clean(r.kind),
+                clean(r.label),
+                round2(r.confidence).toString(),
+                round3(r.left).toString(),
+                round3(r.top).toString(),
+                round3(r.right).toString(),
+                round3(r.bottom).toString(),
+                round3(r.vx).toString(),
+                round3(r.vy).toString(),
+                round1(r.areaPercent).toString(),
+                round1(r.dwellSec).toString(),
+                clean(r.speedLabel),
+                clean(r.directionLabel),
+            ).joinToString("|")
+        }
+        return lines.joinToString("\n")
+    }
+
+    companion object {
+        private fun round1(v: Float): Float = (v * 10f).roundToInt() / 10f
+        private fun round2(v: Float): Float = (v * 100f).roundToInt() / 100f
+        private fun round3(v: Float): Float = (v * 1000f).roundToInt() / 1000f
+
+        fun decode(encoded: String): MotionSceneSummary? {
+            if (encoded.isBlank()) return null
+            val lines = encoded.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+            val headerLine = lines.firstOrNull { it.startsWith("H|") } ?: return null
+            val h = headerLine.split("|")
+            if (h.size < 12) return null
+
+            val heatParts = h.getOrNull(11).orEmpty().split(",").mapNotNull { it.toIntOrNull() }
+            val heat = List(9) { idx -> heatParts.getOrNull(idx)?.coerceIn(0, 100) ?: 0 }
+            val labels = h.getOrNull(12).orEmpty()
+                .split(",")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            val newLabels = h.getOrNull(13).orEmpty()
+                .split(",")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+
+            val regions = lines.asSequence()
+                .filter { it.startsWith("R|") }
+                .mapNotNull { line ->
+                    val p = line.split("|")
+                    if (p.size < 9) return@mapNotNull null
+                    TrackedRegion(
+                        id = p[1].toIntOrNull() ?: 0,
+                        kind = p[2].ifBlank { "motion" },
+                        label = p[3].ifBlank { "Motion" },
+                        confidence = p[4].toFloatOrNull()?.coerceIn(0f, 1f) ?: 0f,
+                        left = p[5].toFloatOrNull()?.coerceIn(0f, 1f) ?: 0f,
+                        top = p[6].toFloatOrNull()?.coerceIn(0f, 1f) ?: 0f,
+                        right = p[7].toFloatOrNull()?.coerceIn(0f, 1f) ?: 0f,
+                        bottom = p[8].toFloatOrNull()?.coerceIn(0f, 1f) ?: 0f,
+                        vx = p.getOrNull(9)?.toFloatOrNull() ?: 0f,
+                        vy = p.getOrNull(10)?.toFloatOrNull() ?: 0f,
+                        areaPercent = p.getOrNull(11)?.toFloatOrNull() ?: 0f,
+                        dwellSec = p.getOrNull(12)?.toFloatOrNull() ?: 0f,
+                        speedLabel = p.getOrNull(13).orEmpty(),
+                        directionLabel = p.getOrNull(14).orEmpty(),
+                    )
+                }
+                .toList()
+
+            return MotionSceneSummary(
+                activitySummary = h.getOrNull(1).orEmpty(),
+                lightingCondition = h.getOrNull(2).orEmpty(),
+                sceneBrightnessPercent = h.getOrNull(3)?.toIntOrNull()?.coerceIn(0, 100) ?: 0,
+                illuminationShift = h.getOrNull(4)?.toFloatOrNull() ?: 0f,
+                direction = h.getOrNull(5).orEmpty(),
+                speed = h.getOrNull(6).orEmpty(),
+                activeZone = h.getOrNull(7).orEmpty(),
+                activeTrackCount = (h.getOrNull(8)?.toIntOrNull() ?: 0).coerceAtLeast(0),
+                boutDurationSec = h.getOrNull(9)?.toFloatOrNull() ?: 0f,
+                peakScore = h.getOrNull(10)?.toFloatOrNull() ?: 0f,
+                zoneHeat = heat,
+                sceneLabels = labels,
+                newSceneLabels = newLabels,
+                regions = regions,
+            )
+        }
+    }
+}
+
+enum class StreamQuality(
+    val label: String,
+    val cameraMaxWidth: Int,
+    val screenMaxWidth: Int,
+    val jpegQuality: Int,
+    val cameraIntervalMs: Long,
+    val screenIntervalMs: Long,
+) {
+    LOW(
+        label = "Low",
+        cameraMaxWidth = 360,
+        screenMaxWidth = 420,
+        jpegQuality = 48,
+        cameraIntervalMs = 200L,
+        screenIntervalMs = 280L,
+    ),
+    MEDIUM(
+        label = "Med",
+        cameraMaxWidth = 540,
+        screenMaxWidth = 580,
+        jpegQuality = 62,
+        cameraIntervalMs = 125L,
+        screenIntervalMs = 180L,
+    ),
+    HIGH(
+        label = "High",
+        cameraMaxWidth = 720,
+        screenMaxWidth = 760,
+        jpegQuality = 75,
+        cameraIntervalMs = 85L,
+        screenIntervalMs = 120L,
+    ),
+    ;
+
+    companion object {
+        fun fromNameOrDefault(name: String): StreamQuality =
+            entries.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) } ?: MEDIUM
+    }
+}
+
+enum class CommandAction(val label: String) {
+    PING("Ping"),
+    VIBRATE("Vibrate"),
+    RING("Ring Alert"),
+    TOGGLE_FLASHLIGHT("Toggle Flashlight"),
+    SHOW_NOTIFICATION("Send Notification"),
+    START_CAMERA("Start Camera"),
+    STOP_CAMERA("Stop Camera"),
+    SWITCH_CAMERA("Switch Camera"),
+    STOP_SCREEN("Stop Screen Share"),
+    SET_STREAM_QUALITY("Stream Quality"),
+    SPEAK_TEXT("Speak Text"),
+    WAKE_SCREEN("Wake Screen"),
+    REQUEST_SCREEN_SHARE("Request Screen Share"),
+    START_AUDIO("Start Ambient Mic"),
+    STOP_AUDIO("Stop Ambient Mic"),
+    VOLUME_UP("Volume +"),
+    VOLUME_DOWN("Volume -"),
+    TOGGLE_MOTION("Toggle Motion"),
+    SET_CAMERA_LENS("Select Camera Lens"),
+    SET_CAMERA_ZOOM("Camera Zoom"),
+    REQUEST_APP_LIST("Request App List"),
+    UNINSTALL_APP("Uninstall App"),
+    LAUNCH_APP("Launch App"),
+    SET_CAMERA_BRIGHTNESS("Camera Brightness"),
+    SET_MOTION_SENSITIVITY("Motion Sensitivity"),
+    LIST_FORENSIC_SEGMENTS("List Forensic Archive"),
+    FETCH_FORENSIC_SEGMENT("Fetch Forensic Segment"),
+    ACK_FORENSIC_SEGMENT("Ack Forensic Segment"),
+    SET_VIDEO_CODEC("Video Codec"),
+    ;
+
+    companion object {
+        fun fromNameOrNull(name: String): CommandAction? =
+            entries.firstOrNull { it.name == name }
+    }
+}
+
+enum class MonitorEventType(val label: String) {
+    MOTION("Motion"),
+    SOUND("Sound"),
+    SPEECH("Speech"),
+    BOOKMARK("Mark"),
+    STATUS("Status"),
+    ;
+
+    companion object {
+        fun fromNameOrDefault(name: String): MonitorEventType =
+            entries.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) } ?: STATUS
+    }
+}
+
+sealed interface WireMessage {
+    data class TelemetrySnapshot(
+        val deviceName: String,
+        val manufacturer: String,
+        val model: String,
+        val androidVersion: String,
+        val sdkInt: Int,
+        val batteryPercent: Int,
+        val isCharging: Boolean,
+        val batteryTempC: Float,
+        val ramUsedMb: Long,
+        val ramTotalMb: Long,
+        val storageUsedGb: Float,
+        val storageTotalGb: Float,
+        val networkType: String,
+        val ipAddress: String,
+        val cameraStreaming: Boolean,
+        val cameraLens: CameraLens,
+        val screenStreaming: Boolean,
+        val flashlightOn: Boolean,
+        val timestampMs: Long,
+        val streamQuality: StreamQuality = StreamQuality.MEDIUM,
+        val uptimeMinutes: Long = 0L,
+        val screenOn: Boolean = true,
+        val allAddresses: String = "",
+        val audioStreaming: Boolean = false,
+        val audioLevelDb: Float = -96f,
+        val audioActive: Boolean = false,
+        val motionTrackingEnabled: Boolean = false,
+        val motionDetected: Boolean = false,
+        val motionScore: Float = 0f,
+        val activeCameraKey: String = "",
+        val activeCameraLabel: String = "",
+        val cameraZoomRatio: Float = 1f,
+        val availableCamerasEncoded: String = "",
+        val cameraBrightnessMode: CameraBrightnessMode = CameraBrightnessMode.AUTO,
+        val sceneBrightnessPercent: Int = 0,
+        val motionSensitivity: Int = 60,
+        val motionSummaryEncoded: String = "",
+        val videoCodecMode: VideoCodecMode = VideoCodecMode.H264,
+    ) : WireMessage
+
+    data class RemoteCommand(
+        val id: String,
+        val action: CommandAction,
+        val message: String = "",
+    ) : WireMessage
+
+    data class CommandAck(
+        val commandId: String,
+        val action: CommandAction,
+        val success: Boolean,
+        val detail: String,
+        val timestampMs: Long,
+    ) : WireMessage
+
+    data class HostStatusEvent(
+        val message: String,
+        val timestampMs: Long,
+    ) : WireMessage
+
+    data class MonitorEvent(
+        val type: MonitorEventType,
+        val title: String,
+        val detail: String,
+        val motionScore: Float = 0f,
+        val audioLevelDb: Float = -96f,
+        val location: String = "",
+        val timestampMs: Long = 0L,
+    ) : WireMessage
+
+    data class AuthChallenge(
+        val nonce: String,
+    ) : WireMessage
+
+    data class AuthResponse(
+        val hmacHex: String,
+    ) : WireMessage
+
+    data class AuthResult(
+        val authenticated: Boolean,
+        val detail: String = "",
+    ) : WireMessage
+
+    data class AppListSnapshot(
+        val apps: List<AppInfo>,
+    ) : WireMessage
+
+    data class ForensicSegmentListSnapshot(
+        val segments: List<ForensicSegmentInfo>,
+    ) : WireMessage
+}
+
+data class AppInfo(
+    val name: String,
+    val packageName: String,
+    val versionName: String,
+    val isSystemApp: Boolean,
+)
+
+data class DiscoveredHost(
+    val serviceName: String,
+    val hostAddress: String,
+    val port: Int,
+)
+
+data class ActivityLogEntry(
+    val timestampMs: Long,
+    val title: String,
+    val detail: String,
+    val isError: Boolean = false,
+)

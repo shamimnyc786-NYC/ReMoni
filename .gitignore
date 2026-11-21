@@ -1,0 +1,36 @@
+*.iml
+.kotlin
+build/
+.DS_Store
+captures
+**/module.xcodeproj/*
+!**/module.xcodeproj/project.pbxproj
+!**/module.xcodeproj/xcshareddata/
+!**/module.xcodeproj/project.xcworkspace/
+**/xcshareddata/WorkspaceSettings.xcsettings
+xcuserdata
+
+# Local machine configuration & API secrets
+local.properties
+
+# Project exclude paths
+/.gradle/
+
+# Machine-specific IDE output and generated leftovers.
+# Also listed in the global excludes file so future projects skip them.
+.idea/caches/
+.idea/deviceStreaming.xml
+.idea/**/deviceStreaming.xml
+.idea/deploymentTargetSelector.xml
+.idea/runConfigurations/[A-Za-z]__*
+Test Results*.html
+/CMakeLists.txt
+/project.yaml
+/libs.versions.toml
+module.yaml
+shared/src/App.kt
+shared/src/Greeting.kt
+
+# Local adb/debug output (adb logs, APK debug captures)
+/.tmp-adb/
+/.tmp-adb/debug/

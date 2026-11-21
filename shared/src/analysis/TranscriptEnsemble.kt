@@ -1,0 +1,1513 @@
+package com.example.remotemonitor.analysis
+
+import kotlin.math.roundToInt
+
+enum class TranscriberProviderId(
+    val shortLabel: String,
+    val displayName: String,
+    val defaultModel: String,
+    val defaultBaseUrl: String,
+    val presetModels: List<String>,
+) {
+    GOOGLE_GEMINI(
+        shortLabel = "Google",
+        displayName = "Google Gemini",
+        defaultModel = "gemini-2.5-flash",
+        defaultBaseUrl = "https://generativelanguage.googleapis.com",
+        presetModels = listOf(
+            "gemini-3.5-transcribe",
+            "gemini-2.5-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-2.5-pro",
+        ),
+    ),
+    MUSE_AI(
+        shortLabel = "Muse AI",
+        displayName = "Meta Muse Voice Transcribe",
+        defaultModel = "muse-voice-transcribe-1.0",
+        defaultBaseUrl = "https://api.meta.ai/v1",
+        presetModels = listOf("muse-voice-transcribe-1.0"),
+    ),
+    FREE_LLM_API(
+        shortLabel = "FreeLLMAPI",
+        displayName = "FreeLLMAPI Router",
+        defaultModel = "whisper-1",
+        defaultBaseUrl = "http://127.0.0.1:31415/v1",
+        presetModels = listOf("whisper-1", "auto", "fusion", "gemini-2.5-flash"),
+    ),
+    HUGGING_FACE(
+        shortLabel = "HuggingFace",
+        displayName = "Hugging Face Inference",
+        defaultModel = "openai/whisper-large-v3-turbo",
+        defaultBaseUrl = "https://router.huggingface.co/hf-inference/models",
+        presetModels = listOf(
+            "openai/whisper-large-v3-turbo",
+            "openai/whisper-large-v3",
+            "distil-whisper/distil-large-v3",
+        ),
+    ),
+    NVIDIA(
+        shortLabel = "NVIDIA",
+        displayName = "NVIDIA NIM / Riva",
+        defaultModel = "nvidia/parakeet-ctc-1.1b-asr",
+        defaultBaseUrl = "https://integrate.api.nvidia.com/v1",
+        presetModels = listOf(
+            "nvidia/parakeet-ctc-1.1b-asr",
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+            "microsoft/phi-4-multimodal-instruct",
+            "openai/whisper-large-v3",
+        ),
+    );
+
+    companion object {
+        fun fromNameOrNull(name: String): TranscriberProviderId? =
+            entries.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
+    }
+}
+
+enum class TranscriptionCombineMode(
+    val label: String,
+    val subtitle: String,
+) {
+    SINGLE(
+        label = "Single",
+        subtitle = "Primary engine only (lowest latency & API usage)",
+    ),
+    FAILOVER(
+        label = "Failover",
+        subtitle = "Priority cascade with automatic retry & cooldown",
+    ),
+    ENSEMBLE_VOTE(
+        label = "Consensus",
+        subtitle = "Run all enabled APIs in parallel & pick majority agreement",
+    ),
+    GOLD_FUSION(
+        label = "Gold Fusion",
+        subtitle = "Parallel multi-API transcription reconciled by an LLM judge",
+    );
+
+    companion object {
+        fun fromNameOrDefault(name: String): TranscriptionCombineMode =
+            entries.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) } ?: GOLD_FUSION
+    }
+}
+
+enum class OpenAiAudioTransport(val label: String) {
+    AUTO("Auto"),
+    WHISPER_ENDPOINT("Whisper /ASR"),
+    CHAT_AUDIO("Chat Audio");
+
+    companion object {
+        fun fromNameOrDefault(name: String): OpenAiAudioTransport =
+            entries.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) } ?: AUTO
+    }
+}
+
+enum class FusionJudgePreference(val label: String) {
+    AUTO("Auto"),
+    FREE_LLM_API("FreeLLMAPI"),
+    GOOGLE_GEMINI("Google"),
+    NVIDIA("NVIDIA"),
+    LOCAL_VOTE("Vote Only");
+
+    companion object {
+        fun fromNameOrDefault(name: String): FusionJudgePreference =
+            entries.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) } ?: AUTO
+    }
+}
+
+enum class TranscriptLanguageMode(
+    val label: String,
+    val isoCode: String?,
+    val instruction: String,
+) {
+    BENGALI_ENGLISH(
+        label = "BN + EN",
+        isoCode = null,
+        instruction = "Transcribe Bengali speech in Bengali script followed by (English translation in parentheses), and English speech verbatim.",
+    ),
+    ORIGINAL(
+        label = "Original",
+        isoCode = null,
+        instruction = "Transcribe all speech verbatim in its original spoken language.",
+    ),
+    ENGLISH_ONLY(
+        label = "English",
+        isoCode = "en",
+        instruction = "Transcribe or translate all spoken words accurately into English.",
+    );
+
+    companion object {
+        fun fromNameOrDefault(name: String): TranscriptLanguageMode =
+            entries.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) } ?: BENGALI_ENGLISH
+    }
+}
+
+data class ProviderTranscriptResult(
+    val provider: TranscriberProviderId,
+    val ok: Boolean,
+    val text: String,
+    val latencyMs: Long = 0L,
+    val model: String = "",
+    val error: String = "",
+    val isNoSpeech: Boolean = false,
+)
+
+data class EnsembleTranscriptionResult(
+    val ok: Boolean,
+    val finalText: String,
+    val isNoSpeech: Boolean,
+    val modeUsed: TranscriptionCombineMode,
+    val judgeLabel: String = "",
+    val agreementPercent: Int = 100,
+    val totalLatencyMs: Long = 0L,
+    val providerResults: List<ProviderTranscriptResult> = emptyList(),
+    val summary: String = "",
+    val error: String = "",
+    val acousticNotes: String = "",
+    val structuredEvent: StructuredTranscriptEvent? = null,
+)
+
+class TrimmedSpeechClip(
+    val samples: ShortArray,
+    val hasSpeechOrSound: Boolean,
+    val originalRmsDb: Float,
+    val activeFrameRatio: Float,
+    val trimmedSeconds: Float,
+    val speechBandRmsDb: Float = originalRmsDb,
+    val humDetected: Boolean = false,
+)
+
+data class CleanedTranscript(
+    val text: String,
+    val isNoSpeech: Boolean,
+)
+
+/**
+ * Speech-band (115 Hz hum-filtered) adaptive noise-floor Voice Activity Gate and silence trimmer.
+ * Rejects pure dead air and steady broadband room fan/AC static (stopping Whisper hallucinations)
+ * while preserving faint modulated whispers down to -68 dBFS, continuous quiet speech,
+ * hum-buried speech, and loud continuous tonal alerts (>= -38 dBFS) with 300ms edge padding.
+ */
+object AudioSpeechGate {
+    private const val FRAME_MS = 20
+    private const val EDGE_PAD_MS = 300
+    private const val MIN_KEEP_MS = 700
+
+    /**
+     * Human-readable, descriptive characterization of the acoustic environment around the
+     * speech clip — ambient level (dBFS), low-frequency hum note, speech-activity ratio,
+     * and active-audio span — used both for no-speech status lines and acoustic notes.
+     */
+    fun describeAcousticEnvironment(clip: TrimmedSpeechClip): String {
+        val db = clip.originalRmsDb
+        val levelWord = when {
+            db >= -20f -> "loud"
+            db >= -32f -> "moderate"
+            db >= -42f -> "low-level"
+            db >= -55f -> "quiet"
+            else -> "very quiet"
+        }
+        val humNote = if (clip.humDetected) "; low-frequency hum detected" else ""
+        if (!clip.hasSpeechOrSound) {
+            return "ambient level: ${db} dBFS (${levelWord} room tone)$humNote; no speech or notable sounds detected"
+        }
+        val parts = ArrayList<String>()
+        parts.add("ambient level: ${db} dBFS (${levelWord} room)")
+        if (clip.humDetected) {
+            parts.add("low-frequency hum present (speech band ${clip.speechBandRmsDb} dBFS)")
+        }
+        when {
+            clip.activeFrameRatio >= 0.5f ->
+                parts.add("speech present: about ${(clip.activeFrameRatio * 100).toInt()}% of the clip frames are active")
+            clip.activeFrameRatio > 0f ->
+                parts.add("speech present: brief activity — about ${(clip.activeFrameRatio * 100).toInt()}% of the frames are active")
+            else -> parts.add("speech detected (low-activity audio)")
+        }
+        parts.add("active audio spans ${clip.trimmedSeconds}s")
+        return parts.joinToString("; ")
+    }
+
+    fun analyzeAndTrim(
+        samples: ShortArray,
+        sampleRate: Int = 16_000,
+        trimSilence: Boolean = true,
+    ): TrimmedSpeechClip {
+        if (samples.isEmpty()) {
+            return TrimmedSpeechClip(
+                samples = ShortArray(0),
+                hasSpeechOrSound = false,
+                originalRmsDb = AudioDsp.SILENCE_DB,
+                activeFrameRatio = 0f,
+                trimmedSeconds = 0f,
+                speechBandRmsDb = AudioDsp.SILENCE_DB,
+                humDetected = false,
+            )
+        }
+
+        val overallDb = AudioDsp.computeRmsDb(samples)
+        val frameSize = maxOf(1, (sampleRate * FRAME_MS) / 1000)
+        val frameCount = (samples.size + frameSize - 1) / frameSize
+        val frameDbs = FloatArray(frameCount)
+        val frameZcrs = FloatArray(frameCount)
+
+        // Compute per-frame speech-band energy (post 115 Hz hum HPF) and ZCR in a single pass
+        // so 50/60 Hz electrical hum or AC rumble cannot blind VAD or hide quiet speech.
+        var lp1 = samples[0] / 32768f
+        var lp2 = 0f
+        var totalSpeechSumSq = 0.0
+
+        for (f in 0 until frameCount) {
+            val start = f * frameSize
+            val end = minOf(samples.size, start + frameSize)
+            val len = end - start
+            var frameSumSq = 0.0
+            var prevSign = 0
+            var crossings = 0
+            for (i in start until end) {
+                val x = samples[i] / 32768f
+                lp1 += 0.044f * (x - lp1)
+                val hp1 = x - lp1
+                lp2 += 0.044f * (hp1 - lp2)
+                val hp2 = hp1 - lp2
+                val d = hp2.toDouble()
+                frameSumSq += d * d
+                totalSpeechSumSq += d * d
+                val sign = if (hp2 >= 0f) 1 else -1
+                if (prevSign != 0 && sign != prevSign) crossings++
+                prevSign = sign
+            }
+            val fRms = kotlin.math.sqrt(frameSumSq / maxOf(1, len))
+            val fDb = (20.0 * kotlin.math.log10(maxOf(fRms, 0.000015849)))
+                .coerceIn(AudioDsp.SILENCE_DB.toDouble(), 0.0)
+            frameDbs[f] = ((fDb * 10.0).roundToInt() / 10f)
+            frameZcrs[f] = if (len > 1) crossings.toFloat() / (len - 1).toFloat() else 0f
+        }
+
+        val totalSpeechRms = kotlin.math.sqrt(totalSpeechSumSq / samples.size)
+        val speechBandDb = ((20.0 * kotlin.math.log10(maxOf(totalSpeechRms, 0.000015849)))
+            .coerceIn(AudioDsp.SILENCE_DB.toDouble(), 0.0) * 10.0).roundToInt() / 10f
+        val humDetected = (overallDb - speechBandDb) >= 4.0f && overallDb > AudioDsp.QUIET_SPEECH_GATE_DB
+
+        val sortedDbs = frameDbs.sortedArray()
+        val noiseFloorDb = sortedDbs[(sortedDbs.size * 0.10f).toInt().coerceIn(0, sortedDbs.lastIndex)]
+        val p90Db = sortedDbs[(sortedDbs.size * 0.90f).toInt().coerceIn(0, sortedDbs.lastIndex)]
+        val dynamicRangeDb = p90Db - noiseFloorDb
+
+        // ZCR standard deviation separates steady broadband fan/AC static (erratic ZCR variance)
+        // from continuous narrowband tonal alarms (near-zero ZCR variance).
+        var zcrMean = 0.0
+        for (z in frameZcrs) zcrMean += z
+        zcrMean /= maxOf(1, frameCount)
+        var zcrVar = 0.0
+        for (z in frameZcrs) {
+            val diff = z - zcrMean
+            zcrVar += diff * diff
+        }
+        val zcrStd = kotlin.math.sqrt(zcrVar / maxOf(1, frameCount)).toFloat()
+
+        // Steady broadband fan/AC static below -26 dBFS has flat frame energy (< 3.5 dB spread)
+        // and non-tonal ZCR fluctuation; reject it so ASR engines don't hallucinate on room noise.
+        val isSteadyBroadbandNoise = frameCount >= 10 &&
+            dynamicRangeDb < 3.5f &&
+            zcrStd >= 0.015f &&
+            speechBandDb < -26f
+
+        val activeThresholdDb = maxOf(AudioDsp.QUIET_SPEECH_GATE_DB, minOf(-34f, noiseFloorDb + 4.5f))
+
+        var firstActive = -1
+        var lastActive = -1
+        var activeCount = 0
+        for (f in 0 until frameCount) {
+            if (frameDbs[f] >= activeThresholdDb) {
+                activeCount++
+                if (firstActive == -1) firstActive = f
+                lastActive = f
+            }
+        }
+
+        val activeRatio = if (frameCount > 0) activeCount.toFloat() / frameCount.toFloat() else 0f
+        val hasModulatedSpeech = speechBandDb >= AudioDsp.QUIET_SPEECH_GATE_DB &&
+            (activeCount >= 2 || dynamicRangeDb >= 5.0f)
+        val hasLoudAlert = speechBandDb >= AudioDsp.AMBIENT_ALERT_DB
+        val hasActivity = !isSteadyBroadbandNoise && (hasModulatedSpeech || hasLoudAlert)
+
+        if (!hasActivity) {
+            return TrimmedSpeechClip(
+                samples = samples,
+                hasSpeechOrSound = false,
+                originalRmsDb = overallDb,
+                activeFrameRatio = activeRatio,
+                trimmedSeconds = samples.size.toFloat() / sampleRate.toFloat(),
+                speechBandRmsDb = speechBandDb,
+                humDetected = humDetected,
+            )
+        }
+
+        if (!trimSilence || firstActive == -1) {
+            return TrimmedSpeechClip(
+                samples = samples,
+                hasSpeechOrSound = true,
+                originalRmsDb = overallDb,
+                activeFrameRatio = activeRatio,
+                trimmedSeconds = samples.size.toFloat() / sampleRate.toFloat(),
+                speechBandRmsDb = speechBandDb,
+                humDetected = humDetected,
+            )
+        }
+
+        val padFrames = (EDGE_PAD_MS + FRAME_MS - 1) / FRAME_MS
+        val keepStart = maxOf(0, (firstActive - padFrames) * frameSize)
+        val keepEnd = minOf(samples.size, (lastActive + 1 + padFrames) * frameSize)
+        val minKeepSamples = (sampleRate * MIN_KEEP_MS) / 1000
+
+        val finalSamples = if (keepEnd - keepStart >= minKeepSamples && (keepStart > 0 || keepEnd < samples.size)) {
+            samples.copyOfRange(keepStart, keepEnd)
+        } else {
+            samples
+        }
+
+        return TrimmedSpeechClip(
+            samples = finalSamples,
+            hasSpeechOrSound = true,
+            originalRmsDb = overallDb,
+            activeFrameRatio = activeRatio,
+            trimmedSeconds = finalSamples.size.toFloat() / sampleRate.toFloat(),
+            speechBandRmsDb = speechBandDb,
+            humDetected = humDetected,
+        )
+    }
+}
+
+/**
+ * Deterministic post-processor that removes common Whisper / ASR hallucinations on quiet clips,
+ * strips closed or truncated reasoning `<think>` tags, removes leaked provider/judge wrappers
+ * and Whisper prompt echoes, rejects unexpected-script & repeat hallucinations, collapses
+ * degenerate single-word and multi-word repetition loops, and standardizes NO_SPEECH responses.
+ */
+object TranscriptCleaner {
+    private val THINK_BLOCK_REGEX = Regex("(?is)<think>.*?</think>")
+    private val UNCLOSED_THINK_REGEX = Regex("(?is)<think>.*$")
+    private val LEAKED_PROVIDER_PREFIX_REGEX = Regex(
+        "^\\s*\\[(?:Google Gemini|Meta Muse Voice Transcribe|Muse AI|FreeLLMAPI Router|Hugging Face Inference|NVIDIA NIM / Riva|Engine\\s*\\d+)[^\\]]*\\]\\s*:\\s*",
+        RegexOption.IGNORE_CASE,
+    )
+    private val LEAKED_JUDGE_PREAMBLE_REGEX = Regex(
+        "^\\s*(?:final\\s+transcript|reconciled\\s+transcript|transcript|output)\\s*:\\s*",
+        RegexOption.IGNORE_CASE,
+    )
+    private val PROMPT_ARTIFACT_REGEX = Regex(
+        "\\s*\\((?:English translation(?: in parentheses)?|no translation needed|verbatim English)\\)",
+        RegexOption.IGNORE_CASE,
+    )
+    private val PAREN_BLOCK_REGEX = Regex("\\([^)]*\\)")
+    private val PAREN_SOUND_CUE_ECHO_REGEX = Regex(
+        "(?i)[ \\t]*\\(\\s*(?:sound|noise)\\s*[:=][^)]*\\)",
+    )
+
+    private val NO_SPEECH_MARKERS = setOf(
+        "[no_speech]",
+        "no_speech",
+        "[blank_audio]",
+        "(blank audio)",
+        "[silence]",
+        "(silence)",
+        "[no audio]",
+        "(no audio)",
+        "[inaudible]",
+        "silence",
+        "...",
+        "..",
+        ".",
+        "-",
+        "—",
+        ",",
+    )
+
+    // Unmistakable Whisper broadcast/subtitle boilerplate that is never real room speech
+    private val UNIVERSAL_BOILERPLATE_SUBSTRINGS = listOf(
+        "subtitles by the amara.org",
+        "subtitles by amara.org",
+        "subtitles by",
+        "amara.org community",
+        "mbc 뉴스",
+        "시청해주셔서 감사합니다",
+        "ご視聴ありがとうございました",
+        "sous-titres réalisés",
+        "untertitel der amara.org",
+        "субтитры создавал",
+    )
+
+    private val KNOWN_PHANTOM_HALLUCINATIONS = setOf(
+        "thank you for watching",
+        "thanks for watching",
+        "thank you for watching!",
+        "thanks for watching!",
+        "thank you for listening",
+        "thanks for listening",
+        "please subscribe",
+        "like and subscribe",
+        "subtitles by the amara.org community",
+        "subtitles by amara.org",
+        "subtitles by",
+        "captioned by",
+        "transcribed by",
+        "you",
+        "thank you",
+        "thanks",
+        "ধন্যবাদ",
+        "ধন্যবাদ সবাইকে",
+        "দেখার জন্য ধন্যবাদ",
+        "bye",
+        "bye-bye",
+        "conexion",
+        "conexión",
+        "connection",
+        "[music]",
+        "(music)",
+        "music",
+        "mbc 뉴스 이덕영입니다",
+        "시청해주셔서 감사합니다",
+        "ご視聴ありがとうございました",
+    )
+
+    private val KNOWN_STATIC_PROMPT_ECHOES = setOf(
+        "বাংলা, english",
+        "বাংলা english",
+        "conversation may mix bengali and english",
+        "আমি বাংলা এবং english মিশিয়ে কথা বলছি",
+    )
+
+    private val QUIET_ONLY_PROMPT_ECHOES = setOf(
+        "বাংলা",
+        "english",
+    )
+
+    fun clean(
+        rawText: String,
+        clipRmsDb: Float = -40f,
+        languageMode: TranscriptLanguageMode = TranscriptLanguageMode.BENGALI_ENGLISH,
+        recentContext: List<String> = emptyList(),
+        promptHint: String = "",
+        vadPeakProb: Float = 1.0f,
+    ): CleanedTranscript {
+        var text = rawText
+            .replace(THINK_BLOCK_REGEX, "")
+            .replace(UNCLOSED_THINK_REGEX, "")
+            .trim()
+        if (text.isEmpty()) return CleanedTranscript("[NO_SPEECH]", isNoSpeech = true)
+
+        if (text.startsWith("```") && text.endsWith("```") && text.length >= 6) {
+            text = text.removePrefix("```").removeSuffix("```").trim()
+            val firstNewline = text.indexOf('\n')
+            if (firstNewline in 1..16 && text.substring(0, firstNewline).all { it.isLetterOrDigit() }) {
+                text = text.substring(firstNewline + 1).trim()
+            }
+        }
+        text = text
+            .replace(LEAKED_JUDGE_PREAMBLE_REGEX, "")
+            .replace(LEAKED_PROVIDER_PREFIX_REGEX, "")
+            .replace(PROMPT_ARTIFACT_REGEX, "")
+            .trim()
+        if ((text.startsWith("\"") && text.endsWith("\"")) || (text.startsWith("'") && text.endsWith("'"))) {
+            if (text.length >= 2) text = text.substring(1, text.length - 1).trim()
+        }
+        if (text.isEmpty()) return CleanedTranscript("[NO_SPEECH]", isNoSpeech = true)
+
+        val normalized = text.lowercase()
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val strippedPunct = normalized.trimEnd('.', '!', '?', ',', ';', ':', '।')
+        val strippedPrimary = normalized
+            .replace(PAREN_BLOCK_REGEX, " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .trimEnd('.', '!', '?', ',', ';', ':', '।')
+        val lowEnergyOrLowVad = clipRmsDb < -38f || vadPeakProb < 0.45f
+
+        if (normalized in NO_SPEECH_MARKERS ||
+            strippedPunct in NO_SPEECH_MARKERS ||
+            normalized.contains("[no_speech]")
+        ) {
+            return CleanedTranscript("[NO_SPEECH]", isNoSpeech = true)
+        }
+
+        if (strippedPunct in KNOWN_STATIC_PROMPT_ECHOES) {
+            return CleanedTranscript("[NO_SPEECH]", isNoSpeech = true)
+        }
+
+        if (strippedPunct in QUIET_ONLY_PROMPT_ECHOES && lowEnergyOrLowVad) {
+            return CleanedTranscript("[NO_SPEECH]", isNoSpeech = true)
+        }
+
+        if (promptHint.isNotBlank() && isPromptEcho(strippedPunct, promptHint, clipRmsDb)) {
+            return CleanedTranscript("[NO_SPEECH]", isNoSpeech = true)
+        }
+
+        if (UNIVERSAL_BOILERPLATE_SUBSTRINGS.any { normalized.contains(it) }) {
+            return CleanedTranscript("[NO_SPEECH]", isNoSpeech = true)
+        }
+
+        if ((strippedPunct in KNOWN_PHANTOM_HALLUCINATIONS ||
+                strippedPrimary in KNOWN_PHANTOM_HALLUCINATIONS) &&
+            lowEnergyOrLowVad
+        ) {
+            return CleanedTranscript("[NO_SPEECH]", isNoSpeech = true)
+        }
+
+        if (containsUnexpectedScriptForMode(text, languageMode)) {
+            return CleanedTranscript("[NO_SPEECH]", isNoSpeech = true)
+        }
+
+        if (isRepeatHallucination(text, recentContext, clipRmsDb)) {
+            return CleanedTranscript("[NO_SPEECH]", isNoSpeech = true)
+        }
+
+        val collapsed = collapseRepetitionLoops(
+            text.replace(PAREN_SOUND_CUE_ECHO_REGEX, "").trim(),
+        )
+        if (collapsed.isBlank()) {
+            return CleanedTranscript("[NO_SPEECH]", isNoSpeech = true)
+        }
+
+        if (lowEnergyOrLowVad && TranscriptConsensus.stripSoundCues(collapsed).isBlank()) {
+            return CleanedTranscript("[NO_SPEECH]", isNoSpeech = true)
+        }
+
+        return CleanedTranscript(collapsed, isNoSpeech = false)
+    }
+
+    /**
+     * Detects when Whisper echoed its own prompt hint verbatim (or a short contiguous slice of it)
+     * on quiet or noisy audio. Single-word substrings (e.g. "english") are only rejected on quiet
+     * clips (< -38 dBFS) so clear spoken single words are preserved.
+     */
+    private fun isPromptEcho(
+        strippedOutput: String,
+        promptHint: String,
+        clipRmsDb: Float,
+    ): Boolean {
+        val normPrompt = promptHint.lowercase()
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .trimEnd('.', '!', '?', ',', ';', ':', '।')
+        if (normPrompt.isBlank() || strippedOutput.isBlank()) return false
+        if (strippedOutput == normPrompt) return true
+        if (strippedOutput.length >= 4 && normPrompt.contains(strippedOutput)) {
+            val outTokens = strippedOutput.split(' ').filter { it.isNotBlank() }
+            if (outTokens.size in 2..6) return true
+            if (outTokens.size == 1 && clipRmsDb < -38f) return true
+        }
+        return false
+    }
+
+    /**
+     * Detects Whisper/ASR hallucinations in unrelated scripts (Japanese Kana, CJK, Hangul,
+     * Cyrillic, Arabic, Thai) when the user selected Bengali+English or English-only mode.
+     * Inspects primary text outside parenthetical translations so judge-translated Japanese
+     * hallucinations like "エルゾを入れます。 (English: I will put in Elzo.)" are caught too.
+     */
+    fun containsUnexpectedScriptForMode(text: String, mode: TranscriptLanguageMode): Boolean {
+        if (mode == TranscriptLanguageMode.ORIGINAL) return false
+        val primary = TranscriptConsensus.stripSoundCues(text)
+            .replace(Regex("(?i)\\bspeaker\\s*\\d+\\s*:"), " ")
+            .replace(PAREN_BLOCK_REGEX, " ")
+            .trim()
+        if (primary.isEmpty()) return false
+
+        var unexpectedCount = 0
+        var allowedCount = 0
+        for (ch in primary) {
+            val code = ch.code
+            when {
+                code in 0x3040..0x30FF || // Hiragana & Katakana (Japanese)
+                    code in 0x4E00..0x9FFF || // CJK Unified Ideographs
+                    code in 0xAC00..0xD7AF || // Hangul Syllables (Korean)
+                    code in 0x1100..0x11FF || // Hangul Jamo
+                    code in 0x0400..0x04FF || // Cyrillic
+                    code in 0x0600..0x06FF || // Arabic
+                    code in 0x0E00..0x0E7F -> unexpectedCount++
+                code in 0x0980..0x09FF -> {
+                    if (mode == TranscriptLanguageMode.ENGLISH_ONLY) unexpectedCount++ else allowedCount++
+                }
+                code in 0x0900..0x097F -> {
+                    // Devanagari: allow in BENGALI_ENGLISH so judge can recover phonetic Bengali -> Bengali script
+                    if (mode == TranscriptLanguageMode.ENGLISH_ONLY) unexpectedCount++ else allowedCount++
+                }
+                ch in 'A'..'Z' || ch in 'a'..'z' -> allowedCount++
+            }
+        }
+        return unexpectedCount >= 2 && unexpectedCount >= allowedCount
+    }
+
+    private fun isRepeatHallucination(text: String, recentContext: List<String>, clipRmsDb: Float): Boolean {
+        if (clipRmsDb >= -30f || recentContext.isEmpty()) return false
+        val currentClean = TranscriptConsensus.stripForContextHistory(text).lowercase()
+        if (currentClean.length < 5) return false
+        val currentTokenCount = TranscriptConsensus.tokenize(currentClean).size
+
+        for (prev in recentContext) {
+            val prevClean = TranscriptConsensus.stripForContextHistory(prev).lowercase()
+            if (prevClean.length < 5) continue
+            val sim = TranscriptConsensus.similarity(currentClean, prevClean)
+            if (sim >= 0.95 && clipRmsDb < -46f) {
+                return true
+            }
+            // Multi-word sentence echoed verbatim across consecutive ambient clips (< -30 dBFS)
+            if (sim >= 0.92 && currentTokenCount >= 4 && clipRmsDb < -30f) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun collapseRepetitionLoops(input: String): String {
+        val structuredLines = TranscriptConsensus.normalizeStructuredLines(input)
+        if (structuredLines.isEmpty()) return ""
+
+        val cleanedLines = ArrayList<String>(structuredLines.size)
+        val seenSoundCues = LinkedHashSet<String>()
+        var lastSpeechLineKey = ""
+
+        for (rawLine in structuredLines) {
+            val collapsedLine = collapseSingleLineRepetitionLoops(rawLine)
+            if (collapsedLine.isBlank()) continue
+
+            val soundMatch = TranscriptConsensus.SOUND_CUE_PREFIX_REGEX.find(collapsedLine)
+            if (soundMatch != null) {
+                val cueKey = soundMatch.groupValues[1]
+                    .lowercase()
+                    .replace(Regex("\\s+"), " ")
+                    .trim('.', ',', '!', '?', ';', ':', ' ')
+                if (cueKey.isEmpty() || cueKey in seenSoundCues || seenSoundCues.size >= 3) {
+                    continue
+                }
+                seenSoundCues.add(cueKey)
+                cleanedLines.add(collapsedLine)
+                continue
+            }
+
+            val lineKey = collapsedLine.lowercase().replace(Regex("\\s+"), " ").trim()
+            if (lineKey.isNotEmpty() && lineKey == lastSpeechLineKey) {
+                continue
+            }
+            lastSpeechLineKey = lineKey
+            cleanedLines.add(collapsedLine)
+        }
+
+        return cleanedLines.joinToString("\n").trim()
+    }
+
+    private fun collapseSingleLineRepetitionLoops(line: String): String {
+        val initialWords = line.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (initialWords.size < 6) return line.trim()
+
+        // Pass 1: Collapse consecutive single-word runs to max 3 occurrences
+        val singleCollapsed = ArrayList<String>(initialWords.size)
+        var runWord = ""
+        var runCount = 0
+        for (w in initialWords) {
+            val key = normalizeTokenKey(w)
+            if (key.isNotEmpty() && key == runWord) {
+                runCount++
+                if (runCount <= 3) singleCollapsed.add(w)
+            } else {
+                runWord = key
+                runCount = 1
+                singleCollapsed.add(w)
+            }
+        }
+
+        // Pass 2: Strip any 2–5 word Latin or Bengali (\u0980-\u09FF) n-gram repeated 3+ times consecutively
+        var current: List<String> = singleCollapsed
+        for (ngram in 2..5) {
+            if (current.size < ngram * 3) break
+            current = stripConsecutiveNgramLoops(
+                words = current,
+                ngramSize = ngram,
+                minTriggerRepeats = 3,
+                keepOccurrences = 1,
+            )
+        }
+
+        // Pass 3: Collapse long multi-word sentence/clause loops (4..24 words) to 1 occurrence,
+        // stripping any trailing truncated prefix of the same loop (e.g. token-limit cutoff).
+        for (ngram in 4..24) {
+            if (current.size < ngram * 2) break
+            current = collapsePhraseLoops(
+                words = current,
+                ngramSize = ngram,
+                maxRepeats = 1,
+                trimTrailingTruncatedPrefix = true,
+            )
+        }
+        return current.joinToString(" ").trim()
+    }
+
+    /**
+     * Unicode-aware (Latin + Bengali `\u0980-\u09FF`) consecutive n-gram loop stripper:
+     * whenever an [ngramSize]-word sequence repeats at least [minTriggerRepeats] times
+     * consecutively, collapses the run down to [keepOccurrences] occurrence(s).
+     */
+    private fun stripConsecutiveNgramLoops(
+        words: List<String>,
+        ngramSize: Int,
+        minTriggerRepeats: Int,
+        keepOccurrences: Int,
+    ): List<String> {
+        if (words.size < ngramSize * minTriggerRepeats) return words
+        val out = ArrayList<String>(words.size)
+        var i = 0
+        while (i < words.size) {
+            if (i + ngramSize * minTriggerRepeats <= words.size) {
+                val base = List(ngramSize) { offset -> normalizeTokenKey(words[i + offset]) }
+                if (base.all { it.isNotEmpty() }) {
+                    var repeats = 1
+                    while (i + (repeats + 1) * ngramSize <= words.size) {
+                        var matches = true
+                        for (offset in 0 until ngramSize) {
+                            if (normalizeTokenKey(words[i + repeats * ngramSize + offset]) != base[offset]) {
+                                matches = false
+                                break
+                            }
+                        }
+                        if (!matches) break
+                        repeats++
+                    }
+                    if (repeats >= minTriggerRepeats) {
+                        for (r in 0 until keepOccurrences) {
+                            for (offset in 0 until ngramSize) {
+                                out.add(words[i + r * ngramSize + offset])
+                            }
+                        }
+                        i += repeats * ngramSize
+                        continue
+                    }
+                }
+            }
+            out.add(words[i])
+            i++
+        }
+        return out
+    }
+
+    private fun collapsePhraseLoops(
+        words: List<String>,
+        ngramSize: Int,
+        maxRepeats: Int,
+        trimTrailingTruncatedPrefix: Boolean = false,
+    ): List<String> {
+        if (words.size < ngramSize * (maxRepeats + 1)) return words
+        val out = ArrayList<String>(words.size)
+        var i = 0
+        while (i < words.size) {
+            if (i + ngramSize * 2 <= words.size) {
+                val base = List(ngramSize) { offset -> normalizeTokenKey(words[i + offset]) }
+                if (base.all { it.isNotEmpty() }) {
+                    var repeats = 1
+                    while (i + (repeats + 1) * ngramSize <= words.size) {
+                        var matches = true
+                        for (offset in 0 until ngramSize) {
+                            if (normalizeTokenKey(words[i + repeats * ngramSize + offset]) != base[offset]) {
+                                matches = false
+                                break
+                            }
+                        }
+                        if (!matches) break
+                        repeats++
+                    }
+                    if (repeats > maxRepeats) {
+                        for (r in 0 until maxRepeats) {
+                            for (offset in 0 until ngramSize) {
+                                out.add(words[i + r * ngramSize + offset])
+                            }
+                        }
+                        i += repeats * ngramSize
+                        if (trimTrailingTruncatedPrefix && i < words.size) {
+                            val remaining = words.size - i
+                            if (remaining in 1 until ngramSize) {
+                                var matchesPrefix = true
+                                for (k in 0 until remaining) {
+                                    val tok = normalizeTokenKey(words[i + k])
+                                    val ok = if (k == remaining - 1) {
+                                        tok.isNotEmpty() && base[k].startsWith(tok)
+                                    } else {
+                                        tok == base[k]
+                                    }
+                                    if (!ok) {
+                                        matchesPrefix = false
+                                        break
+                                    }
+                                }
+                                if (matchesPrefix) {
+                                    i = words.size
+                                }
+                            }
+                        }
+                        continue
+                    }
+                }
+            }
+            out.add(words[i])
+            i++
+        }
+        return out
+    }
+
+    private fun normalizeTokenKey(word: String): String =
+        word.lowercase()
+            .trim('.', ',', '!', '?', ';', ':', '।', '“', '”', '"', '\'', '(', ')', '[', ']')
+            .filter { it.isLetterOrDigit() || it in '\u0980'..'\u09FF' || it == '\'' || it == '-' }
+}
+
+/**
+ * Multi-engine consensus voting & Gold-Standard LLM arbiter prompt synthesis.
+ */
+object TranscriptConsensus {
+    private val SOUND_LINE_REGEX = Regex("(?im)^\\s*(?:sound|noise)\\s*[:=].*$")
+    internal val SOUND_CUE_PREFIX_REGEX = Regex("(?i)^\\s*(?:sound|noise)\\s*[:=]\\s*(.+)$")
+    private val INLINE_STRUCTURED_BREAK_REGEX = Regex("(?i)\\s+(?=(?:sound|noise|speaker\\s*\\d+)\\s*[:=])")
+    private val PAREN_TRANSLATION_REGEX = Regex("\\([^)]*\\)")
+
+    /**
+     * Preserves intentional line breaks while splitting leading inline "Sound: ... Sound: ... Speaker 1: ..."
+     * sequences onto separate structured lines so Sound: notes never swallow Speaker: dialogue.
+     */
+    fun normalizeStructuredLines(text: String): List<String> {
+        val out = ArrayList<String>()
+        val rawLines = text.replace("\r\n", "\n").replace('\r', '\n').split('\n')
+        for (rawLine in rawLines) {
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty()) continue
+            if (SOUND_CUE_PREFIX_REGEX.containsMatchIn(trimmed)) {
+                trimmed.split(INLINE_STRUCTURED_BREAK_REGEX)
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .forEach { out.add(it) }
+            } else {
+                out.add(trimmed)
+            }
+        }
+        return out
+    }
+
+    /**
+     * Removes Sound:/Noise: lines without deleting Speaker: dialogue even if the model emitted them inline.
+     */
+    fun stripSoundCues(text: String): String {
+        val kept = normalizeStructuredLines(text)
+            .filterNot { SOUND_LINE_REGEX.matches(it) }
+        return kept.joinToString("\n").trim()
+    }
+
+    fun tokenize(text: String): List<String> {
+        val tokens = ArrayList<String>()
+        val current = StringBuilder()
+        for (ch in text.lowercase()) {
+            if (ch.isLetterOrDigit() || ch in '\u0980'..'\u09FF' || ch == '\'') {
+                current.append(ch)
+            } else if (current.isNotEmpty()) {
+                tokens.add(current.toString())
+                current.setLength(0)
+            }
+        }
+        if (current.isNotEmpty()) tokens.add(current.toString())
+        return tokens
+    }
+
+    /**
+     * Computes Dice/F1 token overlap similarity in [0.0, 1.0], resilient to extra punctuation,
+     * speaker tags, ambient Sound: notes, and parenthetical English translations across Bengali + English.
+     */
+    fun similarity(a: String, b: String): Double {
+        val cleanA = stripForComparison(a)
+        val cleanB = stripForComparison(b)
+        val simFull = diceSimilarity(tokenize(cleanA), tokenize(cleanB))
+        // If one engine emitted "বাংলা (English translation)" and another emitted "বাংলা" only,
+        // compare without parenthetical translations as well so agreement isn't artificially halved.
+        val hasParenA = cleanA.contains('(') && cleanA.contains(')')
+        val hasParenB = cleanB.contains('(') && cleanB.contains(')')
+        if (hasParenA != hasParenB) {
+            val noParenA = tokenize(cleanA.replace(PAREN_TRANSLATION_REGEX, " "))
+            val noParenB = tokenize(cleanB.replace(PAREN_TRANSLATION_REGEX, " "))
+            if (noParenA.isNotEmpty() && noParenB.isNotEmpty()) {
+                return maxOf(simFull, diceSimilarity(noParenA, noParenB))
+            }
+        }
+        return simFull
+    }
+
+    private fun diceSimilarity(ta: List<String>, tb: List<String>): Double {
+        if (ta.isEmpty() && tb.isEmpty()) return 1.0
+        if (ta.isEmpty() || tb.isEmpty()) return 0.0
+
+        val countsA = HashMap<String, Int>()
+        for (t in ta) countsA[t] = (countsA[t] ?: 0) + 1
+        var overlap = 0
+        for (t in tb) {
+            val remaining = countsA[t] ?: 0
+            if (remaining > 0) {
+                overlap++
+                countsA[t] = remaining - 1
+            }
+        }
+        return (2.0 * overlap) / (ta.size + tb.size).toDouble()
+    }
+
+    private fun stripForComparison(text: String): String {
+        val withoutSoundLines = stripSoundCues(text)
+        val base = if (withoutSoundLines.isNotBlank()) withoutSoundLines else text
+        return stripMetaLabels(base)
+    }
+
+    fun stripMetaLabels(text: String): String {
+        return text
+            .replace(Regex("(?i)\\bspeaker\\s*\\d+\\s*:"), " ")
+            .replace(Regex("(?i)\\bsound\\s*:"), " ")
+    }
+
+    /**
+     * Strips meta labels, Sound: lines, and parenthetical translations to extract clean
+     * spoken context suitable for rolling carryover without polluting prompts.
+     */
+    fun stripForContextHistory(text: String): String {
+        return stripSoundCues(text)
+            .replace(Regex("(?i)\\bspeaker\\s*\\d+\\s*:"), " ")
+            .replace(PAREN_TRANSLATION_REGEX, " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    /**
+     * Picks the best transcript via pairwise consensus voting when running multiple engines
+     * without an LLM judge (or as deterministic fallback if the judge fails).
+     */
+    fun resolveByVoting(
+        results: List<ProviderTranscriptResult>,
+        modeUsed: TranscriptionCombineMode,
+        totalLatencyMs: Long,
+        preferredOrder: List<TranscriberProviderId> = TranscriberProviderId.entries,
+    ): EnsembleTranscriptionResult {
+        val succeeded = results.filter { it.ok }
+        if (succeeded.isEmpty()) {
+            val errSummary = results.joinToString(" | ") { "${it.provider.shortLabel}: ${it.error.ifBlank { "failed" }}" }
+            return EnsembleTranscriptionResult(
+                ok = false,
+                finalText = "",
+                isNoSpeech = false,
+                modeUsed = modeUsed,
+                agreementPercent = 0,
+                totalLatencyMs = totalLatencyMs,
+                providerResults = results,
+                summary = "All ${results.size} engine(s) failed",
+                error = errSummary.ifBlank { "No enabled transcription providers" },
+            )
+        }
+
+        val speechResults = succeeded.filter { !it.isNoSpeech && it.text.isNotBlank() }
+        val noSpeechCount = succeeded.size - speechResults.size
+        if (speechResults.isEmpty() || noSpeechCount > speechResults.size) {
+            return EnsembleTranscriptionResult(
+                ok = true,
+                finalText = "[NO_SPEECH]",
+                isNoSpeech = true,
+                modeUsed = modeUsed,
+                judgeLabel = "Consensus",
+                agreementPercent = if (speechResults.isEmpty()) 100 else ((noSpeechCount * 100.0) / succeeded.size).roundToInt(),
+                totalLatencyMs = totalLatencyMs,
+                providerResults = results,
+                summary = "${noSpeechCount}/${results.size} engines heard no speech",
+            )
+        }
+
+        if (speechResults.size == 1) {
+            val only = speechResults.first()
+            return EnsembleTranscriptionResult(
+                ok = true,
+                finalText = only.text,
+                isNoSpeech = false,
+                modeUsed = modeUsed,
+                judgeLabel = only.provider.shortLabel,
+                agreementPercent = if (succeeded.size == 1) 100 else 50,
+                totalLatencyMs = totalLatencyMs,
+                providerResults = results,
+                summary = "${only.provider.shortLabel} (${only.latencyMs}ms)",
+            )
+        }
+
+        val n = speechResults.size
+        val scores = DoubleArray(n)
+        var pairSum = 0.0
+        var pairCount = 0
+
+        for (i in 0 until n) {
+            var sumSim = 0.0
+            for (j in 0 until n) {
+                if (i == j) continue
+                val sim = similarity(speechResults[i].text, speechResults[j].text)
+                sumSim += sim
+                if (j > i) {
+                    pairSum += sim
+                    pairCount++
+                }
+            }
+            val avgSim = sumSim / (n - 1).toDouble()
+            val richnessBonus = if (speechResults[i].text.contains("Speaker ", ignoreCase = true) ||
+                speechResults[i].text.contains("Sound:", ignoreCase = true)
+            ) 0.04 else 0.0
+            val priorityIndex = preferredOrder.indexOf(speechResults[i].provider).let { if (it < 0) 10 else it }
+            val priorityBonus = (10 - priorityIndex) * 0.003
+            scores[i] = avgSim + richnessBonus + priorityBonus
+        }
+
+        var bestIdx = 0
+        for (i in 1 until n) {
+            if (scores[i] > scores[bestIdx]) bestIdx = i
+        }
+        val winner = speechResults[bestIdx]
+        val agreementPct = ((if (pairCount > 0) pairSum / pairCount else 1.0) * 100.0)
+            .roundToInt()
+            .coerceIn(0, 100)
+
+        return EnsembleTranscriptionResult(
+            ok = true,
+            finalText = winner.text,
+            isNoSpeech = false,
+            modeUsed = modeUsed,
+            judgeLabel = "Vote (${winner.provider.shortLabel})",
+            agreementPercent = agreementPct,
+            totalLatencyMs = totalLatencyMs,
+            providerResults = results,
+            summary = "Consensus ${agreementPct}% • ${speechResults.size}/${results.size} engines • Winner: ${winner.provider.shortLabel}",
+        )
+    }
+
+    /**
+     * System-role instruction for multimodal audio LLMs (Gemini, NVIDIA Nemotron Omni).
+     * Separates strict formatting & anti-hallucination rules from the per-clip user turn
+     * so models output native Bengali Unicode script and never fabricate speech from room noise.
+     */
+    fun buildAudioSystemPrompt(
+        languageMode: TranscriptLanguageMode,
+        adaptiveHints: String = "",
+    ): String = buildString {
+        appendLine("You are a precise ambient speech transcriber listening to live phone microphone clips.")
+        appendLine(languageMode.instruction)
+        appendLine("Strict rules:")
+        when (languageMode) {
+            TranscriptLanguageMode.BENGALI_ENGLISH -> {
+                appendLine("- Transcribe ALL spoken English words verbatim (do NOT add translation parentheses for English).")
+                appendLine("- Transcribe ALL spoken Bengali words in native Bengali Unicode script (বাংলা, NEVER Romanized Banglish) followed by (natural English translation in parentheses).")
+            }
+            TranscriptLanguageMode.ENGLISH_ONLY -> {
+                appendLine("- Transcribe or translate all spoken words cleanly into English verbatim.")
+            }
+            TranscriptLanguageMode.ORIGINAL -> {
+                appendLine("- Transcribe all spoken words verbatim in their original spoken language and native script.")
+            }
+        }
+        appendLine("- Use speaker labels (Speaker 1:, Speaker 2:) only when multiple distinct voices are heard.")
+        appendLine("- Note distinct non-speech sounds when clearly audible as 'Sound: [brief description, e.g., door knock, footsteps, alarm]'. Do NOT report steady room tone, fan noise, or hum as speech.")
+        appendLine("- Never hallucinate or guess words from static, hum, fan noise, or silence. If no intelligible human speech or distinct sound is audible, reply with EXACTLY: [NO_SPEECH]")
+        appendLine("- Output ONLY the transcript text or [NO_SPEECH]. No explanations, no preamble, no markdown.")
+        if (adaptiveHints.isNotBlank()) {
+            appendLine()
+            appendLine("Adaptive vocabulary reference (apply ONLY if actually heard in the clip):")
+            appendLine(adaptiveHints.trim())
+        }
+    }
+
+    fun buildAudioPrompt(
+        durationSeconds: Float,
+        levelDb: Float,
+        languageMode: TranscriptLanguageMode,
+        recentContext: List<String>,
+    ): String = buildString {
+        val secStr = ((durationSeconds * 10f).roundToInt() / 10f).toString()
+        appendLine("Transcribe this ${secStr}s phone microphone clip (measured RMS ${levelDb} dBFS).")
+        appendLine(languageMode.instruction)
+        appendLine("Rules:")
+        appendLine("- Transcribe exact spoken words verbatim, including faint or distant speech.")
+        if (languageMode == TranscriptLanguageMode.BENGALI_ENGLISH) {
+            appendLine("- Write Bengali in native Bengali Unicode script (বাংলা, never Romanized) followed by (English translation). Write English verbatim with NO translation parentheses.")
+        }
+        appendLine("- Use speaker labels (Speaker 1:, Speaker 2:) when multiple voices are distinguishable.")
+        appendLine("- Note distinct non-speech background sounds when clearly audible as 'Sound: [name and character, e.g., door knock, footsteps, distant traffic, keyboard clicks]'. Skip steady room tone or silence.")
+        appendLine("- Never hallucinate words from fan noise, static, or silence. If no intelligible speech or distinct sound is heard, reply with exactly: [NO_SPEECH]")
+        if (recentContext.isNotEmpty()) {
+            appendLine()
+            appendLine("Previous transcript context (for continuity of names/phrases only — do NOT repeat it):")
+            recentContext.takeLast(2).forEach { line ->
+                appendLine("> ${line.take(180)}")
+            }
+        }
+    }
+
+    fun buildWhisperContextPrompt(
+        languageMode: TranscriptLanguageMode,
+        recentContext: List<String>,
+    ): String {
+        val parts = ArrayList<String>()
+        if (languageMode == TranscriptLanguageMode.BENGALI_ENGLISH) {
+            // Short native Bengali + English anchor forces Whisper to output Bengali Unicode script
+            // instead of Devanagari while keeping 0% WER on English speech.
+            parts.add("বাংলা, English.")
+        }
+        recentContext.takeLast(2).forEach { line ->
+            val cleaned = stripForContextHistory(line)
+            if (cleaned.isNotBlank() && !TranscriptCleaner.containsUnexpectedScriptForMode(cleaned, languageMode)) {
+                parts.add(cleaned.take(120))
+            }
+        }
+        return parts.joinToString(" ").take(240)
+    }
+
+    fun buildGoldFusionPrompt(
+        candidates: List<ProviderTranscriptResult>,
+        languageMode: TranscriptLanguageMode,
+        levelDb: Float,
+        recentContext: List<String>,
+        hasAttachedAudio: Boolean = false,
+        adaptiveHints: String = "",
+    ): String = buildString {
+        appendLine("You are the Gold-Standard Speech Transcription Arbiter. Multiple independent AI speech engines listened to the SAME ambient microphone clip (${levelDb} dBFS).")
+        if (hasAttachedAudio) {
+            appendLine("The actual microphone audio clip is attached. Because the engines disagreed, listen directly to the attached audio to resolve every disagreement accurately — trust what is truly spoken in the audio over conflicting or hallucinated engine text.")
+        }
+        appendLine("Combine and reconcile their outputs into ONE single, clean, accurate final transcript.")
+        appendLine()
+        appendLine("Target language policy: ${languageMode.instruction}")
+        appendLine("Adjudication rules:")
+        appendLine("1. Trust majority agreement across engines for exact wording, names, numbers, and timestamps.")
+        appendLine("2. Dedicated ASR engines (Meta Muse Voice Transcribe, Gemini Transcribe, Whisper, Parakeet) excel at exact phonetics, multi-speaker diarization, and clear wording; multimodal audio LLMs (Gemini Flash, Nemotron Omni) excel at Bengali+English code-switching, translations, and ambient sound cues.")
+        if (languageMode == TranscriptLanguageMode.BENGALI_ENGLISH) {
+            appendLine("3. For Bengali speech: fix obvious ASR phonetic typos (e.g. জাচ্ছি->যাচ্ছি, আশচ্ছি->আসছি, দর্জাটা->দরজাটা), convert any Romanized Banglish or Devanagari-written Bengali into proper Bengali Unicode script, and follow with (natural English translation). For pure English speech, output English verbatim with NO translation parentheses.")
+        } else {
+            appendLine("3. Fix obvious ASR phonetic typos and punctuation while staying strictly faithful to what was actually spoken.")
+        }
+        appendLine("4. Discard isolated noise hallucinations that only one engine invented (e.g. 'Thank you for watching', foreign-language phantom phrases when other engines say [NO_SPEECH], subtitle boilerplate, or repeated words). If engines indicate silence/hallucination only, output EXACTLY: [NO_SPEECH]")
+        appendLine("5. Preserve native speaker turn labels (Speaker 1:, Speaker 2:, etc.) whenever present in the diarized candidates, and keep genuine 'Sound: [...]' notes if supported.")
+        appendLine("6. Output ONLY the final reconciled transcript text — NEVER include provider names, brackets like [...]:, markdown, or explanations.")
+        if (adaptiveHints.isNotBlank()) {
+            appendLine()
+            appendLine("Adaptive vocabulary & correction reference (apply ONLY when supported by the speech):")
+            appendLine(adaptiveHints.trim())
+        }
+        if (recentContext.isNotEmpty()) {
+            appendLine()
+            appendLine("Previous context (for continuity only — NEVER repeat it):")
+            recentContext.takeLast(2).forEach { line ->
+                appendLine("> ${line.take(160)}")
+            }
+        }
+        appendLine()
+        appendLine("Engine candidates:")
+        candidates.forEach { res ->
+            val tag = "${res.provider.displayName} (${res.model.ifBlank { res.provider.defaultModel }})"
+            val body = if (res.isNoSpeech) "[NO_SPEECH]" else res.text
+            appendLine("[$tag]: $body")
+        }
+    }
+
+    fun computeAgreementPercent(
+        speechResults: List<ProviderTranscriptResult>,
+        totalSucceeded: Int = speechResults.size,
+    ): Int {
+        val effectiveTotal = maxOf(totalSucceeded, speechResults.size)
+        if (effectiveTotal <= 1 || speechResults.isEmpty()) return 100
+        val speechRatio = speechResults.size.toDouble() / effectiveTotal.toDouble()
+        if (speechResults.size == 1) {
+            return (speechRatio * 100.0).roundToInt().coerceIn(0, 100)
+        }
+        var sum = 0.0
+        var count = 0
+        for (i in speechResults.indices) {
+            for (j in i + 1 until speechResults.size) {
+                sum += similarity(speechResults[i].text, speechResults[j].text)
+                count++
+            }
+        }
+        val pairAvg = if (count > 0) sum / count else 1.0
+        return (pairAvg * speechRatio * 100.0).roundToInt().coerceIn(0, 100)
+    }
+
+    private val MUSE_UNKNOWN_PREFIX_REGEX = Regex("(?i)^(?:unknown|unk)\\s*:\\s*(.*)$")
+    private val MUSE_LETTER_SPEAKER_REGEX = Regex("^([A-Za-z])\\s*:\\s*(.*)$")
+    private val GENERIC_SPEAKER_LINE_REGEX = Regex("(?i)^(?:spk[_:\\s-]?|speaker[_:\\s-]?)(\\d+)\\s*:\\s*(.*)$")
+    private val EXPLICIT_SPEAKER_TAG_REGEX = Regex("(?i)^(?:spk[_:\\s-]?|speaker[_:\\s-]?)(\\d+)$")
+    private val PUNCT_NO_LEADING_SPACE = setOf('.', ',', '!', '?', ';', ':', ')', ']', '}', '।')
+
+    /**
+     * Parses Meta Muse Voice Transcribe (`/v1/asr/transcribe`, `mode = "DIARIZATION"`)
+     * `Accept: text/plain` output (`A:Hello\nB:Hi there`, `unknown: ...`) as well as JSON
+     * fallback responses into canonical `Speaker 1: ...`, `Speaker 2: ...` lines.
+     */
+    fun parseMuseDiarizedText(rawBody: String): String {
+        val trimmed = rawBody.trim()
+        if (trimmed.isEmpty()) return ""
+
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+            val parsed = runCatching { SimpleJsonParser(trimmed).parseValue() }.getOrNull()
+            if (parsed != null) {
+                val fromJson = extractDiarizedTextFromJsonValue(parsed, isMuseFormat = true)
+                if (fromJson.isNotBlank()) return fromJson
+            }
+        }
+
+        return formatMusePlainDiarizedLines(trimmed)
+    }
+
+    private fun formatMusePlainDiarizedLines(text: String): String {
+        val outLines = ArrayList<String>()
+        for (rawLine in text.split(Regex("\\r?\\n"))) {
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+
+            val unknownMatch = MUSE_UNKNOWN_PREFIX_REGEX.matchEntire(line)
+            if (unknownMatch != null) {
+                val body = unknownMatch.groupValues[1].trim()
+                if (body.isNotEmpty()) outLines.add(body)
+                continue
+            }
+
+            val letterMatch = MUSE_LETTER_SPEAKER_REGEX.matchEntire(line)
+            if (letterMatch != null) {
+                val letter = letterMatch.groupValues[1].uppercase()[0]
+                val body = letterMatch.groupValues[2].trim()
+                if (body.isNotEmpty()) {
+                    val speakerNum = (letter - 'A') + 1
+                    outLines.add("Speaker $speakerNum: $body")
+                }
+                continue
+            }
+
+            val numberedMatch = GENERIC_SPEAKER_LINE_REGEX.matchEntire(line)
+            if (numberedMatch != null) {
+                val rawDigits = numberedMatch.groupValues[1]
+                val body = numberedMatch.groupValues[2].trim()
+                if (body.isNotEmpty()) {
+                    val speakerNum = normalizeSpeakerNumber(rawDigits, zeroBasedShift = rawDigits.startsWith("0"))
+                    outLines.add("Speaker $speakerNum: $body")
+                }
+                continue
+            }
+
+            outLines.add(line)
+        }
+        return outLines.joinToString("\n").trim()
+    }
+
+    /**
+     * Parses Google `gemini-3.5-transcribe` Interactions API JSON (`outputs`, `segments`,
+     * or `words` with `spk_1` / `spk_2` / `spk:0` speaker tags) into canonical
+     * `Speaker 1: ...`, `Speaker 2: ...` lines, falling back to plain `text` when no speaker
+     * tags are present.
+     */
+    fun parseGeminiTranscribeResponse(jsonText: String): String {
+        val trimmed = jsonText.trim()
+        if (trimmed.isEmpty()) return ""
+        if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+            return formatMusePlainDiarizedLines(trimmed)
+        }
+        val parsed = runCatching { SimpleJsonParser(trimmed).parseValue() }.getOrNull() ?: return ""
+        return extractDiarizedTextFromJsonValue(parsed, isMuseFormat = false)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun extractDiarizedTextFromJsonValue(value: Any?, isMuseFormat: Boolean): String {
+        when (value) {
+            is String -> {
+                val inner = value.trim()
+                if (inner.isEmpty()) return ""
+                if (inner.startsWith("{") || inner.startsWith("[")) {
+                    val nested = runCatching { SimpleJsonParser(inner).parseValue() }.getOrNull()
+                    if (nested != null) {
+                        val res = extractDiarizedTextFromJsonValue(nested, isMuseFormat)
+                        if (res.isNotBlank()) return res
+                    }
+                }
+                return formatMusePlainDiarizedLines(inner)
+            }
+
+            is List<*> -> {
+                val asSegments = extractSpeakerRunsFromItems(value)
+                if (asSegments.isNotBlank()) return asSegments
+                val parts = value.mapNotNull { item ->
+                    val s = extractDiarizedTextFromJsonValue(item, isMuseFormat)
+                    s.takeIf { it.isNotBlank() }
+                }
+                return parts.joinToString("\n").trim()
+            }
+
+            is Map<*, *> -> {
+                val map = value as Map<String, Any?>
+
+                // 1. Direct `segments` / `utterances` / `diarization` / `results` arrays
+                for (key in listOf("segments", "utterances", "diarization", "results")) {
+                    val arr = map[key] as? List<*>
+                    if (!arr.isNullOrEmpty()) {
+                        val formatted = extractSpeakerRunsFromItems(arr)
+                        if (formatted.isNotBlank()) return formatted
+                    }
+                }
+
+                // 2. Direct `words` array (e.g., word-level diarization with `spk_1` / `spk_2`)
+                val wordsArr = map["words"] as? List<*>
+                if (!wordsArr.isNullOrEmpty()) {
+                    val formatted = extractSpeakerRunsFromItems(wordsArr)
+                    if (formatted.isNotBlank()) return formatted
+                }
+
+                // 3. Interactions API `outputs` array (each entry may contain segments, words, or text)
+                val outputsArr = map["outputs"] as? List<*>
+                if (!outputsArr.isNullOrEmpty()) {
+                    val outputTexts = ArrayList<String>()
+                    for (entry in outputsArr) {
+                        val entryText = extractDiarizedTextFromJsonValue(entry, isMuseFormat)
+                        if (entryText.isNotBlank()) outputTexts.add(entryText)
+                    }
+                    if (outputTexts.isNotEmpty()) {
+                        return outputTexts.joinToString("\n").trim()
+                    }
+                }
+
+                // 4. Nested `result` / `transcription` / `content` / `annotations` objects
+                for (key in listOf("transcription", "result", "content", "annotations")) {
+                    val nested = map[key]
+                    if (nested != null) {
+                        val formatted = extractDiarizedTextFromJsonValue(nested, isMuseFormat)
+                        if (formatted.isNotBlank()) return formatted
+                    }
+                }
+
+                // 5. Plain `text` or `transcript` string fallback
+                for (key in listOf("text", "transcript", "value")) {
+                    val str = map[key] as? String
+                    if (!str.isNullOrBlank()) {
+                        val trimmedStr = str.trim()
+                        if (trimmedStr.startsWith("{") || trimmedStr.startsWith("[")) {
+                            val nested = runCatching { SimpleJsonParser(trimmedStr).parseValue() }.getOrNull()
+                            if (nested != null) {
+                                val res = extractDiarizedTextFromJsonValue(nested, isMuseFormat)
+                                if (res.isNotBlank()) return res
+                            }
+                        }
+                        return formatMusePlainDiarizedLines(trimmedStr)
+                    }
+                }
+            }
+        }
+        return ""
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun extractSpeakerRunsFromItems(items: List<*>): String {
+        data class RawPiece(val rawSpeaker: String?, val text: String)
+
+        val pieces = ArrayList<RawPiece>(items.size)
+        for (item in items) {
+            val obj = item as? Map<String, Any?> ?: continue
+            val text = (obj["text"] as? String)
+                ?: (obj["word"] as? String)
+                ?: (obj["transcript"] as? String)
+                ?: (obj["content"] as? String)
+                ?: continue
+            val cleanText = text.trim()
+            if (cleanText.isEmpty()) continue
+
+            val rawSpeakerAny = obj["speaker"]
+                ?: obj["speaker_id"]
+                ?: obj["speakerId"]
+                ?: obj["speaker_tag"]
+                ?: obj["speakerTag"]
+                ?: obj["speaker_label"]
+                ?: obj["speakerLabel"]
+            val rawSpeaker = when (rawSpeakerAny) {
+                is String -> rawSpeakerAny.trim().takeIf { it.isNotEmpty() }
+                is Number -> rawSpeakerAny.toInt().toString()
+                else -> null
+            }
+            pieces.add(RawPiece(rawSpeaker = rawSpeaker, text = cleanText))
+        }
+        if (pieces.isEmpty()) return ""
+
+        // Detect whether any speaker id uses 0-based indexing (e.g., `spk:0`, `spk_0`, `SPEAKER_00`, `0`)
+        val usesZeroBasedNumbers = pieces.any { piece ->
+            val raw = piece.rawSpeaker ?: return@any false
+            val numMatch = EXPLICIT_SPEAKER_TAG_REGEX.matchEntire(raw)
+            when {
+                raw == "0" -> true
+                numMatch != null -> numMatch.groupValues[1].toIntOrNull() == 0
+                else -> false
+            }
+        }
+
+        val hasAnyKnownSpeaker = pieces.any { normalizeSpeakerTag(it.rawSpeaker, usesZeroBasedNumbers) != null }
+
+        val lines = ArrayList<String>()
+        var currentSpeaker: String? = null
+        val currentText = StringBuilder()
+
+        fun flush() {
+            val content = currentText.toString().trim()
+            if (content.isNotEmpty()) {
+                if (hasAnyKnownSpeaker && currentSpeaker != null) {
+                    lines.add("$currentSpeaker: $content")
+                } else {
+                    lines.add(content)
+                }
+            }
+            currentText.setLength(0)
+        }
+
+        for (piece in pieces) {
+            val normalizedSpeaker = normalizeSpeakerTag(piece.rawSpeaker, usesZeroBasedNumbers)
+            if (currentText.isNotEmpty() && normalizedSpeaker != currentSpeaker) {
+                flush()
+            }
+            currentSpeaker = normalizedSpeaker
+            appendPieceText(currentText, piece.text)
+        }
+        flush()
+
+        return lines.joinToString("\n").trim()
+    }
+
+    private fun appendPieceText(sb: StringBuilder, piece: String) {
+        if (sb.isEmpty()) {
+            sb.append(piece)
+        } else if (piece.isNotEmpty() && piece[0] in PUNCT_NO_LEADING_SPACE) {
+            sb.append(piece)
+        } else {
+            sb.append(' ').append(piece)
+        }
+    }
+
+    private fun normalizeSpeakerTag(raw: String?, zeroBasedShift: Boolean): String? {
+        val tag = raw?.trim().orEmpty()
+        if (tag.isEmpty()) return null
+        if (tag.equals("unknown", ignoreCase = true) || tag.equals("unk", ignoreCase = true)) {
+            return null
+        }
+        if (tag.length == 1 && tag[0].isLetter()) {
+            val num = (tag[0].uppercaseChar() - 'A') + 1
+            return "Speaker $num"
+        }
+        val tagMatch = EXPLICIT_SPEAKER_TAG_REGEX.matchEntire(tag)
+        if (tagMatch != null) {
+            val digits = tagMatch.groupValues[1]
+            val num = normalizeSpeakerNumber(digits, zeroBasedShift || digits.startsWith("0"))
+            return "Speaker $num"
+        }
+        tag.toIntOrNull()?.let { n ->
+            val resolved = if (zeroBasedShift || n == 0) n + 1 else n
+            return "Speaker ${resolved.coerceAtLeast(1)}"
+        }
+        return tag
+    }
+
+    private fun normalizeSpeakerNumber(digits: String, zeroBasedShift: Boolean): Int {
+        val parsed = digits.toIntOrNull() ?: 1
+        return if (zeroBasedShift || parsed == 0) parsed + 1 else parsed
+    }
+}
