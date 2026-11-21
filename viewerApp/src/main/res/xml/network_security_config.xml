@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Enforce HTTPS for all cloud transcription APIs (Gemini, NVIDIA, Hugging Face, etc.). -->
+    <base-config cleartextTrafficPermitted="false" />
+
+    <!-- Allow cleartext HTTP only for local loopback LLM/ASR router instances.
+         Host<->Viewer streaming uses raw TCP sockets (unaffected by this policy).
+         Remote routers (LAN/Tailscale IPs) MUST be reached via an https:// relay or a
+         loopback forward (Tailscale Serve / adb reverse); plain http:// to a remote IP
+         is rejected up front in MultiProviderTranscriber with an actionable error. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">10.0.2.2</domain>
+    </domain-config>
+</network-security-config>
