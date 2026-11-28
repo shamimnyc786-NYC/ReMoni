@@ -23,4 +23,35 @@ class AsrHintResolutionTest {
         val blank = resolveAsrHints(" ", listOf("  "), "fallback", listOf("শামিম"), emptyList())
         assertTrue(blank.whisperPrompt.contains("শামিম"))
     }
+
+    @Test
+    fun resolveAsrHintsFiltersNegativeSamplesFromHistoryAndVocabulary() {
+        val hints = resolveAsrHints(
+            "",
+            listOf("normal_word", "bad_bleed_phrase"),
+            "fallback",
+            emptyList(),
+            listOf("পরিষ্কার ইতিহাস", "bad_bleed_phrase ইতিহাস"),
+            listOf("bad_bleed_phrase")
+        )
+        assertFalse(hints.whisperPrompt.contains("bad_bleed_phrase"))
+        assertTrue(hints.whisperPrompt.contains("normal_word"))
+        assertTrue(hints.whisperPrompt.contains("পরিষ্কার"))
+        assertFalse(hints.whisperPrompt.contains("bad_bleed_phrase ইতিহাস"))
+    }
+
+    @Test
+    fun lowSnrClipOmitsVocabularyAndHistoryHints() {
+        val hints = resolveAsrHints(
+            "",
+            listOf("vocab1"),
+            "fallback",
+            emptyList(),
+            listOf("history1"),
+            emptyList(),
+            lowSnrClip = true
+        )
+        assertFalse(hints.whisperPrompt.contains("vocab1"))
+        assertFalse(hints.whisperPrompt.contains("history1"))
+    }
 }

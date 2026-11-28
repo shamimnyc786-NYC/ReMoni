@@ -1173,4 +1173,26 @@ class TranscriptEnsembleTest {
             "Speech-band RMS must reflect quiet speech rather than loud crickets (got ${mixedGate.speechBandRmsDb})",
         )
     }
+
+    @Test
+    fun normalizeForComparisonAndSimilarityTreatsDecomposedAndPrecomposedBengaliAsIdentical() {
+        val precomposed = "তোমরা ছেলে মেয়ে গাড়ি"
+        // decomposed versions: ো -> ে + া (U+09C7 + U+09BE), ড় -> ড + ় (U+09A1 + U+09BC)
+        val decomposed = "ত\u09C7\u09BEমরা ছেলে মেয়ে গাড\u09BCি"
+        assertEquals(TranscriptConsensus.normalizeForComparison(precomposed), TranscriptConsensus.normalizeForComparison(decomposed))
+        assertEquals(1.0, TranscriptConsensus.similarity(precomposed, decomposed), 1e-6)
+    }
+
+    @Test
+    fun buildWhisperContextPromptNeverSlicesBengaliWordMidCharacterAtCharLimit() {
+        val longVocab = (1..30).map { "শব্দদীর্ঘনাম$it" }
+        val prompt = TranscriptConsensus.buildWhisperContextPrompt(
+            TranscriptLanguageMode.BENGALI_ONLY,
+            listOf("খুব লম্বা একটা বাক্য যা অনেক শব্দের সমন্বয়ে তৈরি হয়েছে এবং লিমিট ক্রস করতে পারে"),
+            longVocab
+        )
+        assertTrue(prompt.length <= 320)
+        val lastWord = prompt.split(Regex("\\s+")).lastOrNull() ?: ""
+        assertTrue(prompt.endsWith(lastWord))
+    }
 }
