@@ -281,4 +281,37 @@ class DistilledHintsEngineTest {
         assertTrue(json.contains("\"en_translation\":null"))
         assertTrue(json.contains("\"confidence\":0.0000"))
     }
+
+    @Test
+    fun loadHintsFromTextHandlesValidBlankAndMalformed() {
+        val json = """{"schema_version":1,"generated_at":"2026-01-01","top_bengali_vocab":["শামিম"],"negative_hallucination_and_bleed_samples":["[crying]"]}"""
+        val hints = DistilledHintsEngine.loadHintsFromText(json, "custom_source")
+        assertEquals(1, hints.schemaVersion)
+        assertEquals("শামিম", hints.topBengaliVocab.first())
+        assertEquals("[crying]", hints.negativeHallucinationSamples.first())
+        assertEquals("custom_source", hints.sourcePath)
+
+        val blankHints = DistilledHintsEngine.loadHintsFromText("   ", "blank_source")
+        assertTrue(blankHints.topBengaliVocab.isEmpty())
+        assertEquals("blank_source", blankHints.sourcePath)
+
+        val malformedHints = DistilledHintsEngine.loadHintsFromText("not json", "bad_source")
+        assertTrue(malformedHints.topBengaliVocab.isEmpty())
+        assertEquals("bad_source", malformedHints.sourcePath)
+    }
+
+    @Test
+    fun loadPackFromTextHandlesValidBlankAndMalformed() {
+        val markdown = "- [00:00:01,000 --> 00:00:03,000] (Morium) BN: কথাটা হচ্ছে | EN: It's happening"
+        val pack = CalibrationPackLoader.loadPackFromText(markdown, "custom_pack")
+        assertEquals(1, pack.examples.size)
+        assertEquals("Morium", pack.examples.first().speaker)
+        assertEquals("কথাটা হচ্ছে", pack.examples.first().bn)
+        assertEquals("It's happening", pack.examples.first().en)
+        assertEquals("custom_pack", pack.sourcePath)
+
+        val blankPack = CalibrationPackLoader.loadPackFromText("", "blank_pack")
+        assertTrue(blankPack.examples.isEmpty())
+        assertEquals("blank_pack", blankPack.sourcePath)
+    }
 }

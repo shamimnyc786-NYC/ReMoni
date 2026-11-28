@@ -1,0 +1,55 @@
+# Verified Household Calibration Examples (v2 Distilled + Motion Logger)
+# Generated: 2026-11-22T15:00:00+00:00
+# Source Files: 14 | Gold: 740 | Quarantined: 53
+# Motion-logger recordings merged: 11 (Bengali speech events: 647)
+
+- [00:00:52,700 --> 00:00:57,700] (Morium) BN: কথাটা হচ্ছে | EN: It's happening
+- [00:02:51,400 --> 00:02:56,400] (Morium) BN: এটা দেখছে | EN: It's watching
+- [00:03:49,000 --> 00:03:54,000] (Lubna) BN: আর শনিবার | EN: And Saturday
+- [00:04:23,800 --> 00:04:28,800] (Parvin) BN: মজা লাগছে | EN: It's fun
+- [00:04:27,600 --> 00:04:32,600] (Morium) BN: না কি | EN: what not
+- [00:04:31,400 --> 00:04:36,400] (Morium) BN: কি কি | EN: what what
+- [00:04:39,000 --> 00:04:44,000] (Morium) BN: না নতুন খাবারে না | EN: No new food
+- [00:04:42,800 --> 00:04:47,700] (Morium) BN: খাটে না | EN: not fit
+- [00:06:07,800 --> 00:06:08,700] (Parvin) BN: এই যে দেখেন | EN: Look at this
+- [00:06:13,200 --> 00:06:14,500] (Resme) BN: হ্যালো হ্যালো (Hello hello) | EN: Hello hello
+- [00:07:42,500 --> 00:07:47,500] (Resme) BN: সাবান নিয়ে মনে হয় | EN: Think about soap
+- [01:13:27,800 --> 01:13:32,900] (Parvin) BN: সব সোনা | EN: all gold
+- [01:13:34,000 --> 01:13:36,600] (Lubna) BN: মিষ্টি দে তো খাইলাম না | EN: Didn't even eat the sweets
+- [01:13:48,100 --> 01:13:52,800] (Parvin) BN: কই তোমার বাড়ি কই | EN: where is your house
+- [01:14:16,600 --> 01:14:21,100] (Lubna) BN: সব তুমি কি ভাত খাইছো | EN: Are you eating rice?
+- [01:14:22,800 --> 01:14:23,600] (hidding) BN: আরে তুমিও? (Are tumio?) | EN: Hey, you too?
+- [01:14:25,300 --> 01:14:26,300] (Parvin) BN: ভালো না হইবো? (Bhalo na hoibo?) | EN: Won't it be good?
+- [01:15:47,500 --> 01:15:48,700] (hidding) BN: নাম তুলে দেখমু নি | EN: I will take down the name and check
+- [01:15:48,800 --> 01:15:50,700] (hidding) BN: কার লেগে পাঠাইব হেইডা | EN: for whom it will be sent
+- [01:16:22,200 --> 01:16:23,800] (Shamim) BN: ওদের কাছে যাইস না | EN: Don't go near them
+- [00:00:34,000 --> 00:00:41,500] (UNKNOWN) BN: মোরা সাগরে সাতার কাটছি | EN: We are swimming in the ocean
+- [00:05:03,900 --> 00:05:08,900] (UNKNOWN) BN: কি খবর বলো | EN: What's the news?
+- [00:05:18,000 --> 00:05:19,000] (UNKNOWN) BN: এই আমি বলছি তো | EN: Hey, I am telling you
+- [00:05:22,000 --> 00:05:23,000] (UNKNOWN) BN: এই তো বসে গেলে | EN: Hey, you sat down
+- [00:05:34,000 --> 00:05:35,000] (UNKNOWN) BN: এই তো বসে | EN: Hey, you sat
+- [00:05:41,400 --> 00:05:42,600] (UNKNOWN) BN: বসো | EN: Sit
+- [00:08:14,200 --> 00:08:16,200] (UNKNOWN) BN: মা | EN: Mom
+- [00:12:07,200 --> 00:12:15,300] (UNKNOWN) BN: আসো আসো আসো আসো আসো আসো | EN: come come come come come
+- [00:12:16,500 --> 00:12:17,400] (UNKNOWN) BN: আসো | EN: come
+- [00:12:17,800 --> 00:12:18,800] (UNKNOWN) BN: আনো | EN: bring
+- [00:12:19,300 --> 00:12:21,800] (UNKNOWN) BN: গ্যারান্টি গ্যারান্টি গ্যারান্টি | EN: guarantee guarantee guarantee
+- [00:12:20,300 --> 00:12:21,600] (UNKNOWN) BN: আনা গেছি গ্যা | EN: bring went gu
+- [00:12:53,700 --> 00:12:55,200] (UNKNOWN) BN: হেহেম | EN: hehem
+- [00:13:25,900 --> 00:13:35,100] (UNKNOWN) BN: হেহেম (hehem) [crying] | EN: hehem [crying]
+- [00:13:36,000 --> 00:13:38,500] (UNKNOWN) BN: এই দেখ বাউ এই দেখ বাউ এই দেখ শুনু শুনু শুনু | EN: Look here, sister. Look here, sister. Listen, listen, listen
+- [00:13:38,500 --> 00:13:42,200] (UNKNOWN) BN: বাইরে বাইরে একটা বাউ একটা বাউ আছে তালকাদি আছে যাবি তুই তালকাদিতে | EN: Outside, outside there is a sister, there is a sister. There is talkadi. Will you go to talkadi?
+- [00:13:43,000 --> 00:13:45,300] (UNKNOWN) BN: যা তালকাদিতে যাবি না একটা তালকাদি আছে | EN: Go to talkadi, no. There is a talkadi
+- [00:13:46,300 --> 00:13:48,500] (UNKNOWN) BN: আয় তালকাদি আয় | EN: Come to talkadi, come
+- [00:15:17,600 --> 00:15:33,100] (UNKNOWN) BN: কিরে | EN: What
+- [00:15:55,500 --> 00:15:57,000] (UNKNOWN) BN: হুম | EN: Hmm
+- [00:17:19,900 --> 00:17:22,900] (UNKNOWN) BN: কি হলো সোনা এইদিকে আয় | EN: What happened son, come this way
+- [00:17:39,200 --> 00:17:44,900] (UNKNOWN) BN: কাদা কাদা কাদা | EN: Cry, cry, cry
+- [00:17:51,900 --> 00:17:59,400] (UNKNOWN) BN: কাঁদা কাঁদা কাঁদা | EN: Cry, cry, cry
+- [00:18:17,900 --> 00:18:27,700] (UNKNOWN) BN: হাসো একটু চুপ করে না | EN: Don't shut up
+- [00:18:26,400 --> 00:18:34,700] (UNKNOWN) BN: তুই কোথায় যাবা | EN: where are you going
+- [00:18:47,900 --> 00:18:56,200] (UNKNOWN) BN: আবারো | EN: again
+- [00:18:54,900 --> 00:18:56,200] (UNKNOWN) BN: আব্বা [Father] | EN: Abba [Father]
+- [00:18:56,200 --> 00:18:58,800] (UNKNOWN) BN: আব্বা মা [Father mother] | EN: Abba Ma [Father mother]
+- [00:18:59,800 --> 00:19:03,400] (UNKNOWN) BN: আব্বা আসমানী আসমানী [Father Asmani Asmani] | EN: Abba Asmani Asmani [Father Asmani Asmani]
+- [00:19:02,700 --> 00:19:03,200] (UNKNOWN) BN: আসিছি [I am coming] | EN: Asisichi [I am coming]
