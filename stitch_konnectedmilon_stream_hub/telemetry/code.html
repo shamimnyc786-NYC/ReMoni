@@ -1,0 +1,345 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Telemetry — KonnectedMilon</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#D0BCFF',
+        'on-primary': '#381E72',
+        'primary-container': '#4F378B',
+        'on-primary-container': '#EADDFF',
+        'secondary': '#CCC2DC',
+        'on-secondary': '#332D41',
+        'secondary-container': '#4A4458',
+        'on-secondary-container': '#E8DEF8',
+        'tertiary': '#EFB8C8',
+        'on-tertiary': '#492532',
+        'tertiary-container': '#633B48',
+        'on-tertiary-container': '#FFD8E4',
+        'error': '#F2B8B5',
+        'on-error': '#601410',
+        'error-container': '#8C1D18',
+        'on-error-container': '#F9DEDC',
+        'surface': '#141218',
+        'on-surface': '#E6E0E9',
+        'on-surface-variant': '#CAC4D0',
+        'surface-container-low': '#1D1B20',
+        'surface-container': '#211F26',
+        'surface-container-high': '#2B2930',
+        'surface-container-highest': '#36343B',
+        'outline': '#938F99',
+        'outline-variant': '#49454F',
+        'success': '#8DD8A1',
+        'on-success': '#00391C',
+        'success-container': '#00522B',
+        'on-success-container': '#A8F5BC',
+        'warning': '#F5BF48',
+        'on-warning': '#3D2B00',
+        'warning-container': '#5C4200',
+        'on-warning-container': '#FFE08B',
+        'nav-pill-active': '#005046',
+        'on-nav-pill-active': '#66FFE6',
+        'nav-icon-active': '#66FFE6',
+        'dock-surface': '#0D0E11',
+        'caption-primary': '#E3E2E6',
+        'caption-secondary': '#B9CAC5',
+        'telemetry-bg': '#121316',
+        'telemetry-card': '#1F1F23',
+        'telemetry-sheet': '#292A2D',
+        'telemetry-widget': '#1B1B1F',
+        'telemetry-widget-border': '#3F4947',
+        'teal-cta': '#00E5C9',
+        'on-teal-cta': '#003830',
+        'teal-muted': '#344B48',
+        'teal-confidence': '#70FFE5',
+        'failover-bg': '#634000',
+        'failover-text': '#FFDDB5',
+        'failover-progress': '#FFB951',
+        'alert-border': '#FFB4AB',
+        'alert-badge': '#93000A',
+        'status-direct': '#34D399',
+        'on-status-direct': '#022C22',
+        'status-direct-bg': '#064E3B',
+        'status-derp': '#22D3EE',
+        'on-status-derp': '#083344',
+        'status-derp-bg': '#164E63',
+        'status-fallback': '#FBBF24',
+        'on-status-fallback': '#451A03',
+        'status-fallback-bg': '#78350F',
+        'status-reconnecting': '#FDBA74',
+        'on-status-reconnecting': '#431407',
+        'status-reconnecting-bg': '#4A1A06',
+        'status-offline': '#FCA5A5',
+        'on-status-offline': '#450A0A',
+        'status-offline-bg': '#4B1010',
+      },
+      borderRadius: {
+        'xs': '4px',
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '28px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Roboto"', 'sans-serif'],
+        'headline': ['"Roboto"', 'sans-serif'],
+        'title': ['"Roboto"', 'sans-serif'],
+        'body': ['"Roboto"', 'sans-serif'],
+        'label': ['"Roboto"', 'sans-serif'],
+        'mono': ['"Roboto Mono"', 'monospace'],
+        'caption': ['"Noto Sans Bengali"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-sm': ['36px', { lineHeight: '44px', letterSpacing: '0px', fontWeight: '400' }],
+        'display-sm-mobile': ['32px', { lineHeight: '40px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-lg': ['32px', { lineHeight: '40px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-md': ['28px', { lineHeight: '36px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-sm': ['24px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-lg': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0.15px', fontWeight: '500' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0.5px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0.25px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.4px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.5px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '16px', letterSpacing: '0.5px', fontWeight: '500' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'caption-en': ['16px', { lineHeight: '24px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'caption-bn': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '250ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&amp;family=Roboto+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-surface text-on-surface antialiased">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-surface flex flex-col" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Top App Bar -->
+    <header class="sticky top-0 z-20 bg-surface/95 backdrop-blur-sm px-page-margin py-gutter-md flex items-center justify-between gap-gutter-sm border-b border-outline-variant/40">
+      <h1 class="font-headline text-headline-md text-on-surface font-medium" data-design-text-token="headline-md">Telemetry</h1>
+      <div class="flex items-center gap-gutter-sm">
+        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Diagnostics" class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-surface-container-high text-on-surface hover:bg-surface-container-highest transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-[24px]" aria-hidden="true">monitoring</span>
+        </button>
+        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Profile" class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-surface-container-high overflow-hidden border border-outline-variant hover:border-primary transition-colors duration-state-change ease-state-change">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrBzRUFjQkF5nEg0UtEYwl5noYBLNMqkXScm2uzj-RS9B2l99lCx05H67l5tJazW624aiec2Th9De0qswfnId12I3E9DFe3rphQpmznAejMbsoJV6zs2_13Aj34jn-_Ts84PykKKIttqHokymfW0NjE4GWDN1plFUfrkRjSgvqdKAuO7VSNS27siReBO4wXpOUf-P1wmZriEvTkXOBeD6YtgDQma_brfr-TOb3lfT3KUW8iDjXGx" alt="Rahim profile" class="w-full h-full object-cover">
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 px-page-margin pt-gutter-lg pb-28 flex flex-col gap-gutter-xl">
+
+      <!-- Filter Chips -->
+      <section aria-label="Stream Filters" class="flex items-center gap-gutter-sm overflow-x-auto pb-gutter-xs">
+        <button data-component-id="chip-filter-selected" data-component-type="chip" data-component-variant="filter" aria-pressed="true" type="button" class="shrink-0 inline-flex items-center justify-center h-8 px-gutter-md rounded-sm bg-secondary-container text-on-secondary-container font-label text-label-md">
+          <span data-design-text-token="label-md">All Streams</span>
+        </button>
+        <button data-component-id="chip-action" data-component-type="chip" data-component-variant="action" type="button" class="shrink-0 inline-flex items-center justify-center h-8 px-gutter-md rounded-sm bg-surface-container-low border border-outline-variant text-on-surface-variant font-label text-label-md">
+          <span data-design-text-token="label-md">Living Room</span>
+        </button>
+        <button data-component-id="chip-action" data-component-type="chip" data-component-variant="action" type="button" class="shrink-0 inline-flex items-center justify-center h-8 px-gutter-md rounded-sm bg-surface-container-low border border-outline-variant text-on-surface-variant font-label text-label-md">
+          <span data-design-text-token="label-md">Gateway Hub</span>
+        </button>
+        <button data-component-id="chip-action" data-component-type="chip" data-component-variant="action" type="button" class="shrink-0 inline-flex items-center justify-center h-8 px-gutter-md rounded-sm bg-surface-container-low border border-outline-variant text-on-surface-variant font-label text-label-md">
+          <span data-design-text-token="label-md">Backyard Arc</span>
+        </button>
+      </section>
+
+      <!-- 4 Stat Tiles (2x2 grid, >=14px labels, inline trend sparklines) -->
+      <section aria-label="Key Telemetry Metrics" class="grid grid-cols-2 gap-gutter-md items-stretch">
+        <!-- Tile 1: Bitrate -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="h-full rounded-md bg-surface-container-low border border-outline-variant p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+          <div class="flex items-center justify-between gap-gutter-xs">
+            <span class="font-label text-label-lg text-on-surface-variant" data-design-text-token="label-lg">Bitrate</span>
+            <span class="font-mono text-mono-sm text-success tabular-nums" data-design-text-token="mono-sm">+0.3 Mbps</span>
+          </div>
+          <p class="font-headline text-headline-sm text-on-surface tabular-nums" data-design-text-token="headline-sm">2.4 Mbps</p>
+          <svg viewBox="0 0 120 24" class="w-full h-6 text-primary" fill="none" aria-hidden="true">
+            <polyline points="2,18 24,14 48,16 72,9 96,11 118,5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></polyline>
+          </svg>
+          <p class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">of 4.0 Mbps max</p>
+        </article>
+
+        <!-- Tile 2: Latency -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="h-full rounded-md bg-surface-container-low border border-outline-variant p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+          <div class="flex items-center justify-between gap-gutter-xs">
+            <span class="font-label text-label-lg text-on-surface-variant" data-design-text-token="label-lg">Latency</span>
+            <span class="font-mono text-mono-sm text-success tabular-nums" data-design-text-token="mono-sm">-4ms</span>
+          </div>
+          <p class="font-headline text-headline-sm text-on-surface tabular-nums" data-design-text-token="headline-sm">24ms</p>
+          <svg viewBox="0 0 120 24" class="w-full h-6 text-success" fill="none" aria-hidden="true">
+            <polyline points="2,6 24,9 48,8 72,14 96,12 118,18" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></polyline>
+          </svg>
+          <p class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">under 50ms cap</p>
+        </article>
+
+        <!-- Tile 3: Active Zones -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="h-full rounded-md bg-surface-container-low border border-outline-variant p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+          <div class="flex items-center justify-between gap-gutter-xs">
+            <span class="font-label text-label-lg text-on-surface-variant" data-design-text-token="label-lg">Active Zones</span>
+            <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">0</span>
+          </div>
+          <p class="font-headline text-headline-sm text-on-surface tabular-nums" data-design-text-token="headline-sm">4</p>
+          <svg viewBox="0 0 120 24" class="w-full h-6 text-secondary" fill="none" aria-hidden="true">
+            <polyline points="2,12 24,12 48,12 72,12 96,12 118,12" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></polyline>
+          </svg>
+          <p class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">of 4 connected</p>
+        </article>
+
+        <!-- Tile 4: Alert Level -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="h-full rounded-md bg-surface-container-low border border-outline-variant p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+          <div class="flex items-center justify-between gap-gutter-xs">
+            <span class="font-label text-label-lg text-on-surface-variant" data-design-text-token="label-lg">Alert Level</span>
+            <span class="font-label text-label-sm text-success" data-design-text-token="label-sm">Stable</span>
+          </div>
+          <p class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Low</p>
+          <svg viewBox="0 0 120 24" class="w-full h-6 text-tertiary" fill="none" aria-hidden="true">
+            <polyline points="2,16 24,15 48,17 72,14 96,15 118,16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></polyline>
+          </svg>
+          <p class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">Low sensitivity</p>
+        </article>
+      </section>
+
+      <!-- Chart Card -->
+      <section aria-label="Bitrate and Latency Over Time">
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-md bg-surface-container-low border border-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <header class="flex items-center justify-between gap-gutter-sm">
+            <div>
+              <h2 class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Bitrate and Latency Over Time</h2>
+              <p class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Last 24 Hours · 100.66.253.120:8765</p>
+            </div>
+            <span class="font-mono text-mono-sm text-primary tabular-nums" data-design-text-token="mono-sm">24h</span>
+          </header>
+
+          <!-- Multi-series SVG Chart -->
+          <div class="w-full pt-gutter-sm">
+            <svg viewBox="0 0 320 140" class="w-full h-36" fill="none" role="img" aria-label="Bitrate Mbps, Latency ms, and Packet Loss % over 24 hours">
+              <!-- Grid lines -->
+              <line x1="0" y1="28" x2="320" y2="28" stroke="#49454F" stroke-dasharray="3 3" stroke-width="1"></line>
+              <line x1="0" y1="68" x2="320" y2="68" stroke="#49454F" stroke-dasharray="3 3" stroke-width="1"></line>
+              <line x1="0" y1="108" x2="320" y2="108" stroke="#49454F" stroke-dasharray="3 3" stroke-width="1"></line>
+              <!-- Bitrate Mbps (Primary) -->
+              <polyline points="8,76 56,64 104,58 152,66 200,48 248,52 312,42" stroke="#D0BCFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></polyline>
+              <!-- Latency ms (Success) -->
+              <polyline points="8,48 56,52 104,44 152,58 200,62 248,54 312,68" stroke="#8DD8A1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></polyline>
+              <!-- Packet Loss % (Tertiary) -->
+              <polyline points="8,118 56,116 104,119 152,115 200,118 248,117 312,118" stroke="#EFB8C8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></polyline>
+            </svg>
+            <div class="flex items-center justify-between font-mono text-mono-sm text-on-surface-variant pt-gutter-xs tabular-nums">
+              <span>00:00</span>
+              <span>06:00</span>
+              <span>12:00</span>
+              <span>18:00</span>
+              <span>Now</span>
+            </div>
+          </div>
+
+          <!-- Legend -->
+          <div class="flex flex-wrap items-center gap-gutter-lg pt-gutter-xs border-t border-outline-variant/60">
+            <span class="inline-flex items-center gap-gutter-xs font-label text-label-md text-on-surface">
+              <span class="w-2.5 h-2.5 rounded-full bg-primary" aria-hidden="true"></span>
+              <span data-design-text-token="label-md">Bitrate Mbps</span>
+            </span>
+            <span class="inline-flex items-center gap-gutter-xs font-label text-label-md text-on-surface">
+              <span class="w-2.5 h-2.5 rounded-full bg-success" aria-hidden="true"></span>
+              <span data-design-text-token="label-md">Latency ms</span>
+            </span>
+            <span class="inline-flex items-center gap-gutter-xs font-label text-label-md text-on-surface">
+              <span class="w-2.5 h-2.5 rounded-full bg-tertiary" aria-hidden="true"></span>
+              <span data-design-text-token="label-md">Packet Loss %</span>
+            </span>
+          </div>
+        </article>
+      </section>
+    </main>
+
+    <!-- Bottom Navigation Bar -->
+    <nav aria-label="Primary Navigation" class="fixed bottom-0 left-0 right-0 z-30 max-w-[390px] mx-auto bg-surface-container border-t border-outline-variant/60 px-gutter-sm py-gutter-sm">
+      <ul class="grid grid-cols-5 items-center">
+        <li>
+          <a href="#host" class="min-h-[48px] flex flex-col items-center justify-center gap-gutter-xs text-on-surface-variant hover:text-on-surface">
+            <span class="w-16 h-8 rounded-full flex items-center justify-center">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">home</span>
+            </span>
+            <span class="font-label text-label-md" data-design-text-token="label-md">Host</span>
+          </a>
+        </li>
+        <li>
+          <a href="#telemetry" aria-current="page" class="min-h-[48px] flex flex-col items-center justify-center gap-gutter-xs text-on-surface">
+            <span class="w-16 h-8 rounded-full bg-nav-pill-active flex items-center justify-center text-nav-icon-active">
+              <span class="material-symbols-outlined text-[22px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">analytics</span>
+            </span>
+            <span class="font-label text-label-md text-on-surface" data-design-text-token="label-md">Telemetry</span>
+          </a>
+        </li>
+        <li>
+          <a href="#devices" class="min-h-[48px] flex flex-col items-center justify-center gap-gutter-xs text-on-surface-variant hover:text-on-surface">
+            <span class="w-16 h-8 rounded-full flex items-center justify-center">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">router</span>
+            </span>
+            <span class="font-label text-label-md" data-design-text-token="label-md">Devices</span>
+          </a>
+        </li>
+        <li>
+          <a href="#settings" class="min-h-[48px] flex flex-col items-center justify-center gap-gutter-xs text-on-surface-variant hover:text-on-surface">
+            <span class="w-16 h-8 rounded-full flex items-center justify-center">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">settings</span>
+            </span>
+            <span class="font-label text-label-md" data-design-text-token="label-md">Settings</span>
+          </a>
+        </li>
+        <li>
+          <a href="#zones" class="min-h-[48px] flex flex-col items-center justify-center gap-gutter-xs text-on-surface-variant hover:text-on-surface">
+            <span class="w-16 h-8 rounded-full flex items-center justify-center">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">grid_view</span>
+            </span>
+            <span class="font-label text-label-md" data-design-text-token="label-md">Zones</span>
+          </a>
+        </li>
+      </ul>
+    </nav>
+
+  </div>
+
+
+</body></html>

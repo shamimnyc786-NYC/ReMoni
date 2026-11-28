@@ -1,4 +1,4 @@
-package com.example.remotemonitor.host
+package com.shamim.remotemonitor.host
 
 import android.Manifest
 import android.app.Activity
@@ -14,6 +14,8 @@ import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -21,13 +23,22 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
-import com.example.remotemonitor.MainActivity
-import com.example.remotemonitor.R
+import com.shamim.remotemonitor.MainActivity
+import com.shamim.remotemonitor.R
+import com.shamim.remotemonitor.host.direct.DirectServer
+import java.net.ServerSocket
+import java.io.IOException
 
 class HostMonitorService : Service(), LifecycleOwner {
     private val lifecycleRegistry = LifecycleRegistry(this)
     private var wifiLock: WifiManager.WifiLock? = null
-    override val lifecycle: Lifecycle get() = lifecycleRegistry
+    @Volatile
+    private var foregroundPromoted: Boolean = false
+    @Volatile
+    private var activeFgsTypeMask: Int = 0
+    private var lastNotificationNotifyMs = 0L
+    override val lifecycle: Lifecycle
+        get() = lifecycleRegistry
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -41,6 +52,7 @@ class HostMonitorService : Service(), LifecycleOwner {
         val controller = HostController.getInstance(applicationContext)
         when (intent?.action) {
             ACTION_START -> {
+                wasExplicitlyStopped = false
                 isServiceRunning = true
                 lifecycleRegistry.currentState = Lifecycle.State.RESUMED
                 acquireWifiLock()
@@ -49,6 +61,7 @@ class HostMonitorService : Service(), LifecycleOwner {
                 )
                 controller.attachServiceLifecycle(this, cameraFgsActive)
                 controller.startServer()
+                DirectServer.get(applicationContext).start()
                 return START_STICKY
             }
 
@@ -76,7 +89,8 @@ class HostMonitorService : Service(), LifecycleOwner {
                     @Suppress("DEPRECATION")
                     intent.getParcelableExtra(EXTRA_PROJECTION_DATA)
                 }
-                if (resultCode == Activity.RESULT_OK && projectionData != null) {
+                if ((resultCode == Activity.RESULT_OK) && (projectionData != null)) {
+                    wasExplicitlyStopped = false
                     isServiceRunning = true
                     lifecycleRegistry.currentState = Lifecycle.State.RESUMED
                     acquireWifiLock()
@@ -108,50 +122,61 @@ class HostMonitorService : Service(), LifecycleOwner {
 
             ACTION_STOP_PROJECTION -> {
                 controller.stopScreenCapture()
-                if (controller.uiState.value.serverRunning) {
+                return if (controller.uiState.value.serverRunning) {
                     val cameraFgsActive = promoteForeground(withMediaProjection = false)
                     controller.attachServiceLifecycle(this, cameraFgsActive)
-                    return START_STICKY
+                    START_STICKY
                 } else {
                     isServiceRunning = false
                     releaseWifiLock()
                     stopForegroundAndSelf()
-                    return START_NOT_STICKY
+                    START_NOT_STICKY
                 }
             }
 
             ACTION_STOP -> {
+                wasExplicitlyStopped = true
                 isServiceRunning = false
                 controller.attachServiceLifecycle(null, hasCameraFgs = false)
                 controller.stopAll()
+                DirectServer.get(applicationContext).stop()
                 releaseWifiLock()
                 stopForegroundAndSelf()
                 return START_NOT_STICKY
             }
 
             else -> {
+                wasExplicitlyStopped = false
                 isServiceRunning = true
                 lifecycleRegistry.currentState = Lifecycle.State.RESUMED
                 acquireWifiLock()
                 val cameraFgsActive = promoteForeground(withMediaProjection = false)
                 controller.attachServiceLifecycle(this, cameraFgsActive)
                 controller.startServer()
+                DirectServer.get(applicationContext).start()
                 return START_STICKY
             }
+        }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (!wasExplicitlyStopped) {
+            Log.i(TAG, "Task removed from recents; ensuring HostMonitorService stays alive")
+            startService(applicationContext)
         }
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         Log.w(TAG, "FGS timeout received (startId=$startId, type=$fgsType); gracefully re-evaluating FGS")
         val controller = HostController.getInstance(applicationContext)
-        val hasCameraOrAudio = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
-            PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
+        val hasCameraOrAudio = (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED) ||
+            (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED)
         if (hasCameraOrAudio || controller.uiState.value.screenStreaming) {
             val camActive = promoteForeground(
                 withMediaProjection = controller.uiState.value.screenStreaming,
-                allowDataSyncFallback = false,
             )
             controller.attachServiceLifecycle(this, camActive)
         } else {
@@ -164,6 +189,9 @@ class HostMonitorService : Service(), LifecycleOwner {
 
     override fun onDestroy() {
         isServiceRunning = false
+        hasCameraFgsCapability = false
+        foregroundPromoted = false
+        activeFgsTypeMask = 0
         HostController.getInstance(applicationContext)
             .attachServiceLifecycle(null, hasCameraFgs = false)
         releaseWifiLock()
@@ -171,10 +199,27 @@ class HostMonitorService : Service(), LifecycleOwner {
         super.onDestroy()
     }
 
+    private inline fun <T> withFgsPromoteWakeLock(block: () -> T): T {
+        val pm = applicationContext.getSystemService(POWER_SERVICE) as? PowerManager
+        val wakeLock = runCatching {
+            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RemoteMonitor:FgsPromote")?.apply {
+                setReferenceCounted(false)
+                acquire(FGS_PROMOTE_WAKE_LOCK_TIMEOUT_MS)
+            }
+        }.getOrNull()
+        return try {
+            block()
+        } finally {
+            runCatching {
+                if (wakeLock?.isHeld == true) wakeLock.release()
+            }
+        }
+    }
+
     private fun acquireWifiLock() {
         runCatching {
             if (wifiLock?.isHeld == true) return
-            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+            val wm = (applicationContext.getSystemService(WIFI_SERVICE) as? WifiManager) ?: return
             val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 WifiManager.WIFI_MODE_FULL_LOW_LATENCY
             } else {
@@ -188,87 +233,138 @@ class HostMonitorService : Service(), LifecycleOwner {
         }
     }
 
-    private fun releaseWifiLock() {
-        runCatching {
-            if (wifiLock?.isHeld == true) wifiLock?.release()
-        }
+        private fun releaseWifiLock() {
+        if (wifiLock?.isHeld == true) wifiLock?.release()
         wifiLock = null
     }
 
-    private fun promoteForeground(
-        withMediaProjection: Boolean,
-        allowDataSyncFallback: Boolean = true,
-    ): Boolean {
+
+
+    private fun promoteForeground(withMediaProjection: Boolean): Boolean = withFgsPromoteWakeLock {
         val state = HostController.getInstance(applicationContext).uiState.value
         val notification = buildNotification(
             screenSharing = withMediaProjection,
             audioStreaming = state.audioStreaming,
             cameraStreaming = state.cameraStreaming,
         )
-        val hasCameraPerm = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.CAMERA,
-        ) == PackageManager.PERMISSION_GRANTED
-        val hasAudioPerm = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.RECORD_AUDIO,
-        ) == PackageManager.PERMISSION_GRANTED
+
+        val hasCameraPerm = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        val hasAudioPerm = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             runCatching { ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, 0) }
-            return hasCameraPerm
+            foregroundPromoted = true
+            activeFgsTypeMask = 0
+            hasCameraFgsCapability = hasCameraPerm
+            return@withFgsPromoteWakeLock hasCameraPerm
         }
 
-        val mediaProjBit = if (withMediaProjection) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-        } else {
-            0
-        }
+        val desiredMask = BackgroundCameraPolicy.computeForegroundServiceMask(
+            sdkInt = Build.VERSION.SDK_INT,
+            hasCameraPermission = hasCameraPerm,
+            hasAudioPermission = hasAudioPerm,
+            withMediaProjection = withMediaProjection,
+        )
 
-        // Prefer camera/microphone FGS types WITHOUT dataSync on Android 15+ so the OS 6-hour
-        // dataSync timeout does not interrupt 24/7 standalone monitoring.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val candidates = buildList {
-                if (hasCameraPerm && hasAudioPerm) {
-                    add(
-                        (mediaProjBit or
-                            ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
-                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) to true,
-                    )
-                }
-                if (hasAudioPerm) {
-                    add((mediaProjBit or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) to false)
-                }
-                if (hasCameraPerm) {
-                    add((mediaProjBit or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA) to true)
-                }
-                if (withMediaProjection) {
-                    add(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION to false)
+        // Android 14+ (API 34+): always declare explicit FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        // on the initial startForeground() call before layering camera/microphone/mediaProjection.
+        // Never uses dataSync (6h cap).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val baseType = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            if (!foregroundPromoted) {
+                try {
+                    ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, baseType)
+                    foregroundPromoted = true
+                    activeFgsTypeMask = baseType
+                } catch (e: Exception) {
+                    Log.e(TAG, "Initial promoteForeground(SPECIAL_USE) failed: ${e.message}", e)
+                    hasCameraFgsCapability = false
+                    return@withFgsPromoteWakeLock false
                 }
             }
-            for ((typeMask, includesCamera) in candidates) {
-                val ok = runCatching {
-                    ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, typeMask)
-                    true
-                }.onFailure { e ->
-                    Log.w(TAG, "FGS promotion (mask=$typeMask) deferred: ${e.message}")
-                }.getOrDefault(false)
-                if (ok) return includesCamera
+
+            val result = BackgroundCameraPolicy.resolveApi34ForegroundPromotion(
+                currentMask = activeFgsTypeMask,
+                desiredMask = desiredMask,
+                tryApplyMask = { candidateMask ->
+                    runCatching {
+                        ServiceCompat.startForeground(
+                            this,
+                            NOTIFICATION_ID,
+                            notification,
+                            candidateMask,
+                        )
+                        true
+                    }.onFailure { e ->
+                        Log.w(
+                            TAG,
+                            "promoteForeground(mask=$candidateMask) failed: ${e.message}",
+                        )
+                    }.getOrDefault(defaultValue = false)
+                },
+                updateNotificationOnly = {
+                    val nm = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
+                    if (nm != null) {
+                        runCatching { nm.notify(NOTIFICATION_ID, notification) }
+                    } else {
+                        runCatching {
+                            ServiceCompat.startForeground(
+                                this,
+                                NOTIFICATION_ID,
+                                notification,
+                                activeFgsTypeMask,
+                            )
+                        }
+                    }
+                },
+            )
+            activeFgsTypeMask = result.activeMask
+            hasCameraFgsCapability = result.hasCameraFgsCapability
+            return@withFgsPromoteWakeLock result.hasCameraFgsCapability
+        }
+
+        if (foregroundPromoted && activeFgsTypeMask == desiredMask) {
+            val nm = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
+            if (nm != null) {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastNotificationNotifyMs >= 1000L) {
+                    lastNotificationNotifyMs = now
+                    runCatching { nm.notify(NOTIFICATION_ID, notification) }
+                }
+                val camActive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    (activeFgsTypeMask and ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA) != 0
+                } else {
+                    hasCameraPerm
+                }
+                hasCameraFgsCapability = camActive
+                return@withFgsPromoteWakeLock camActive
             }
         }
 
-        if (!allowDataSyncFallback) return false
-
-        val fallbackType = mediaProjBit or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        runCatching {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fallbackType)
-        }.onFailure { e ->
-            Log.e(TAG, "promoteForeground(mediaProjection=$withMediaProjection) failed: ${e.message}", e)
+        return@withFgsPromoteWakeLock try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, desiredMask)
+            foregroundPromoted = true
+            activeFgsTypeMask = desiredMask
+            val camActive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                (desiredMask and ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA) != 0
+            } else {
+                hasCameraPerm
+            }
+            hasCameraFgsCapability = camActive
+            camActive
+        } catch (e: Exception) {
+            Log.e(TAG, "promoteForeground(typeMask=$desiredMask) failed: ${e.message}", e)
+            hasCameraFgsCapability = false
+            false
         }
-        return false
     }
 
     private fun stopForegroundAndSelf() {
+        hasCameraFgsCapability = false
+        foregroundPromoted = false
+        activeFgsTypeMask = 0
         runCatching {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         }
@@ -276,15 +372,13 @@ class HostMonitorService : Service(), LifecycleOwner {
     }
 
     private fun ensureChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-            val channel = NotificationChannel(
-                SERVICE_CHANNEL_ID,
-                "RemoteMonitor Host Service",
-                NotificationManager.IMPORTANCE_LOW,
-            )
-            nm.createNotificationChannel(channel)
-        }
+        val nm = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val channel = NotificationChannel(
+            SERVICE_CHANNEL_ID,
+            "RemoteMonitor Host Service",
+            NotificationManager.IMPORTANCE_LOW,
+        )
+        nm.createNotificationChannel(channel)
     }
 
     private fun buildNotification(
@@ -330,15 +424,27 @@ class HostMonitorService : Service(), LifecycleOwner {
         private const val TAG = "RemoteMonitorHost"
         private const val SERVICE_CHANNEL_ID = "remotemonitor_host_service"
         private const val NOTIFICATION_ID = 1001
+        private const val FGS_PROMOTE_WAKE_LOCK_TIMEOUT_MS = 10_000L
 
         @Volatile
         private var isServiceRunning: Boolean = false
 
-        const val ACTION_START = "com.example.remotemonitor.action.START"
-        const val ACTION_REFRESH_FOREGROUND = "com.example.remotemonitor.action.REFRESH_FOREGROUND"
-        const val ACTION_START_PROJECTION = "com.example.remotemonitor.action.START_PROJECTION"
-        const val ACTION_STOP_PROJECTION = "com.example.remotemonitor.action.STOP_PROJECTION"
-        const val ACTION_STOP = "com.example.remotemonitor.action.STOP"
+        @Volatile
+        var wasExplicitlyStopped: Boolean = false
+            private set
+
+        @Volatile
+        var hasCameraFgsCapability: Boolean = false
+            private set
+
+        val isRunning: Boolean
+            get() = isServiceRunning
+
+        const val ACTION_START = "com.shamim.remotemonitor.action.START"
+        const val ACTION_REFRESH_FOREGROUND = "com.shamim.remotemonitor.action.REFRESH_FOREGROUND"
+        const val ACTION_START_PROJECTION = "com.shamim.remotemonitor.action.START_PROJECTION"
+        const val ACTION_STOP_PROJECTION = "com.shamim.remotemonitor.action.STOP_PROJECTION"
+        const val ACTION_STOP = "com.shamim.remotemonitor.action.STOP"
 
         private const val EXTRA_RESULT_CODE = "extra_result_code"
         private const val EXTRA_PROJECTION_DATA = "extra_projection_data"
@@ -346,11 +452,7 @@ class HostMonitorService : Service(), LifecycleOwner {
         fun startService(context: Context) {
             val intent = Intent(context, HostMonitorService::class.java).setAction(ACTION_START)
             runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
+                context.startForegroundService(intent)
             }.onFailure { e ->
                 Log.e(TAG, "Failed to start HostMonitorService: ${e.message}", e)
                 HostController.getInstance(context).startServer()
@@ -374,11 +476,7 @@ class HostMonitorService : Service(), LifecycleOwner {
                 .setAction(ACTION_START_PROJECTION)
                 .putExtra(EXTRA_RESULT_CODE, resultCode)
                 .putExtra(EXTRA_PROJECTION_DATA, data)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            context.startForegroundService(intent)
         }
 
         fun stopScreenProjection(context: Context) {

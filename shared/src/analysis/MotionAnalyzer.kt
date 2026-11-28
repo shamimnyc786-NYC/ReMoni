@@ -1,7 +1,7 @@
-package com.example.remotemonitor.analysis
+package com.shamim.remotemonitor.analysis
 
-import com.example.remotemonitor.protocol.MotionSceneSummary
-import com.example.remotemonitor.protocol.TrackedRegion
+import com.shamim.remotemonitor.protocol.MotionSceneSummary
+import com.shamim.remotemonitor.protocol.TrackedRegion
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -21,6 +21,8 @@ data class SemanticDetection(
     val top: Float,
     val right: Float,
     val bottom: Float,
+    val labelSource: String = "LOCAL",
+    val attributes: List<String> = emptyList(),
 )
 
 data class MotionFrameResult(
@@ -678,6 +680,8 @@ class MotionAnalyzer(
                 top = det.top,
                 right = det.right,
                 bottom = det.bottom,
+                labelSource = det.labelSource,
+                attributes = det.attributes,
                 vx = linkedTrack?.vx ?: 0f,
                 vy = linkedTrack?.vy ?: 0f,
                 areaPercent = ((det.right - det.left) * (det.bottom - det.top) * 100f).coerceIn(0f, 100f),

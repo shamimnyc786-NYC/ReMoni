@@ -1,4 +1,4 @@
-package com.example.remotemonitor.protocol
+package com.shamim.remotemonitor.protocol
 
 import kotlin.test.Test
 import kotlin.test.assertContentEquals

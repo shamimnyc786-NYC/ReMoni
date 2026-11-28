@@ -3,14 +3,20 @@
     <!-- Enforce HTTPS for all cloud transcription APIs (Gemini, NVIDIA, Hugging Face, etc.). -->
     <base-config cleartextTrafficPermitted="false" />
 
-    <!-- Allow cleartext HTTP only for local loopback LLM/ASR router instances.
+    <!-- Allow cleartext HTTP for local loopback LLM/ASR router instances.
          Host<->Viewer streaming uses raw TCP sockets (unaffected by this policy).
-         Remote routers (LAN/Tailscale IPs) MUST be reached via an https:// relay or a
-         loopback forward (Tailscale Serve / adb reverse); plain http:// to a remote IP
-         is rejected up front in MultiProviderTranscriber with an actionable error. -->
+         Other LAN IPs MUST be reached via an https:// relay or a loopback forward
+         (Tailscale Serve / adb reverse); plain http:// to them is rejected up front
+         in MultiProviderTranscriber with an actionable error. -->
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">localhost</domain>
         <domain includeSubdomains="false">127.0.0.1</domain>
         <domain includeSubdomains="false">10.0.2.2</domain>
+        <!-- PC router over Tailscale (100.64.0.0/10). Tailscale is a WireGuard-encrypted
+             overlay, so http:// here is still encrypted on the wire. Android domain-config
+             cannot express IP ranges, so each Tailscale IP must be listed literally here
+             (Tailscale node IPs are stable); the matching range check lives in
+             MultiProviderTranscriber.isCleartextHttpAllowedHost. -->
+        <domain includeSubdomains="false">100.72.200.126</domain>
     </domain-config>
 </network-security-config>

@@ -1,4 +1,4 @@
-package com.example.remotemonitor.protocol
+package com.shamim.remotemonitor.protocol
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -87,7 +87,7 @@ class WireCodecTest {
             streamQuality = StreamQuality.HIGH,
             uptimeMinutes = 1495L,
             screenOn = false,
-            allAddresses = "192.168.1.42, 100.66.253.120",
+            allAddresses = "192.168.1.42, 100.80.120.118",
             activeCameraKey = "camera:2",
             activeCameraLabel = "ID 2 · Rear Ultra-Wide 13mm",
             cameraZoomRatio = 0.5f,
@@ -198,7 +198,7 @@ class WireCodecTest {
             storageUsedGb = 42.0f,
             storageTotalGb = 256.0f,
             networkType = "Wi-Fi",
-            ipAddress = "100.66.253.120",
+            ipAddress = "100.80.120.118",
             cameraStreaming = true,
             cameraLens = CameraLens.BACK,
             screenStreaming = false,
@@ -248,6 +248,92 @@ class WireCodecTest {
             detail = "Invalid pairing PIN",
         )
         assertEquals(rejected, WireCodec.decodeMessage(WireCodec.encodeMessage(rejected)))
+    }
+
+    @Test
+    fun hostHealthTelemetryRoundTripsAndSanitizesNaNAndSpecialChars() {
+        val full = WireMessage.HostHealthTelemetry(
+            deviceModel = "SM-A566B \"Test\"\\Unit",
+            batteryPercent = 87,
+            isCharging = true,
+            chargeSource = "USB",
+            batteryTempC = 32.4f,
+            thermalStatus = "LIGHT",
+            thermalHeadroom = 0.42f,
+            hostServiceUptimeSec = 3665L,
+            deviceBootUptimeSec = 123456L,
+            motionState = "ACTIVE",
+            accelPeakG = 0.37f,
+            proximityNear = false,
+            proximityCm = 5.0f,
+            timestampMs = 1_750_000_009_000L,
+        )
+        val decodedFull = WireCodec.decodeMessage(WireCodec.encodeMessage(full))
+        assertEquals(full, decodedFull)
+
+        // Android PowerManager.getThermalHeadroom() returns Float.NaN when rate-limited.
+        // Encoding must omit non-finite floats so trailing fields (uptime, motion, proximity) survive intact.
+        val withNaN = full.copy(
+            thermalHeadroom = Float.NaN,
+            batteryTempC = Float.POSITIVE_INFINITY,
+        )
+        val decodedNaN = WireCodec.decodeMessage(WireCodec.encodeMessage(withNaN)) as WireMessage.HostHealthTelemetry
+        assertNull(decodedNaN.thermalHeadroom)
+        assertNull(decodedNaN.batteryTempC)
+        assertEquals("SM-A566B \"Test\"\\Unit", decodedNaN.deviceModel)
+        assertEquals(87, decodedNaN.batteryPercent)
+        assertEquals("LIGHT", decodedNaN.thermalStatus)
+        assertEquals(3665L, decodedNaN.hostServiceUptimeSec)
+        assertEquals(123456L, decodedNaN.deviceBootUptimeSec)
+        assertEquals("ACTIVE", decodedNaN.motionState)
+        assertEquals(0.37f, decodedNaN.accelPeakG)
+        assertEquals(false, decodedNaN.proximityNear)
+        assertEquals(5.0f, decodedNaN.proximityCm)
+        assertEquals(1_750_000_009_000L, decodedNaN.timestampMs)
+    }
+
+    @Test
+    fun hevcFlagRoundTripsInH264AccessUnit() {
+        val hevcCsd = H264AccessUnit(
+            width = 1280,
+            height = 720,
+            flags = H264AccessUnit.FLAG_CODEC_CONFIG or H264AccessUnit.FLAG_CODEC_HEVC,
+            ptsUs = 0L,
+            data = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x40, 0x01),
+        )
+        val decoded = WireCodec.decodeH264AccessUnit(WireCodec.encodeH264AccessUnit(hevcCsd))
+        assertEquals(hevcCsd, decoded)
+        assertEquals(true, decoded?.isCodecConfig)
+        assertEquals(true, decoded?.isHevc)
+        assertEquals(false, decoded?.isKeyFrame)
+    }
+
+    @Test
+    fun hudControlMessagesRoundTrip() {
+        val messages = listOf<WireMessage>(
+            WireMessage.TeachHudObject(42, "Mug", "cup", listOf("blue", "ceramic")),
+            WireMessage.ForgetHudObject(42, "Mug"),
+            WireMessage.UpdateVisionProxyConfig("http://tailnet:31415/v1", "vision-model", false),
+        )
+        messages.forEach { expected ->
+            assertEquals(expected, WireCodec.decodeMessage(WireCodec.encodeMessage(expected)))
+        }
+    }
+
+    @Test
+    fun trackedRegionSourceAndAttributesRoundTrip() {
+        val summary = MotionSceneSummary(
+            regions = listOf(
+                TrackedRegion(
+                    id = 7, kind = "object", label = "Mug", confidence = 1f,
+                    left = .1f, top = .2f, right = .4f, bottom = .6f,
+                    labelSource = "USER_TAUGHT", attributes = listOf("blue", "ceramic"),
+                )
+            )
+        )
+        val decoded = MotionSceneSummary.decode(summary.encode())
+        assertEquals("USER_TAUGHT", decoded?.regions?.single()?.labelSource)
+        assertEquals(listOf("blue", "ceramic"), decoded?.regions?.single()?.attributes)
     }
 
     @Test

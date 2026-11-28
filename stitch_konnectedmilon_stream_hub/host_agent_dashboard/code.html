@@ -1,0 +1,268 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Host Agent Dashboard — KonnectedHost</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#8ED5FF',
+        'on-primary': '#00354A',
+        'surface': '#0B1326',
+        'on-surface': '#DAE2FD',
+        'on-surface-variant': '#BDC8D1',
+        'surface-row': '#131B2E',
+        'surface-card': '#171F33',
+        'surface-control': '#222A3D',
+        'outline-variant': '#3E484F',
+        'listening': '#4DE082',
+        'on-listening': '#052E16',
+        'warning': '#FFC42F',
+        'on-warning': '#402D00',
+        'surface-terminal': '#060E20',
+        'error-container': '#93000A',
+        'on-error-container': '#FFDAD6',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"Roboto Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-md': ['28px', { lineHeight: '36px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'headline-sm': ['24px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['20px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '600' }],
+        'mono-xl': ['24px', { lineHeight: '32px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;family=Roboto+Mono:wght@400;500;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-surface text-on-surface antialiased font-body">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-surface flex flex-col" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Top App Bar: 48x48 circular Diagnostics, Permissions, and Profile buttons on #222A3D -->
+    <header class="sticky top-0 z-20 bg-surface/95 backdrop-blur-sm px-page-margin py-gutter-md flex items-center justify-between gap-gutter-sm border-b border-outline-variant/60">
+      <div class="flex flex-col">
+        <h1 class="font-title text-title-lg text-on-surface" data-design-text-token="title-lg">Agent Dashboard</h1>
+        <span class="font-mono text-mono-sm text-listening tabular-nums" data-design-text-token="mono-sm">● NODE ACTIVE</span>
+      </div>
+
+      <div class="flex items-center gap-gutter-xs shrink-0">
+        <button type="button" aria-label="Diagnostics" onclick="window.location.href=&#39;../host-sensor-fusion/HostSensorFusion.html&#39;" class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-surface-control border border-outline-variant text-on-surface hover:border-primary transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[22px]" aria-hidden="true">monitoring</span>
+        </button>
+        <button type="button" aria-label="Permissions" onclick="window.location.href=&#39;../host-pairing-permissions/HostPairingPermissions.html&#39;" class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-surface-control border border-outline-variant text-on-surface hover:border-primary transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[22px]" aria-hidden="true">verified_user</span>
+        </button>
+        <button type="button" aria-label="Profile" class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-surface-control border border-outline-variant overflow-hidden hover:border-primary transition-colors duration-state-change">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrBzRUFjQkF5nEg0UtEYwl5noYBLNMqkXScm2uzj-RS9B2l99lCx05H67l5tJazW624aiec2Th9De0qswfnId12I3E9DFe3rphQpmznAejMbsoJV6zs2_13Aj34jn-_Ts84PykKKIttqHokymfW0NjE4GWDN1plFUfrkRjSgvqdKAuO7VSNS27siReBO4wXpOUf-P1wmZriEvTkXOBeD6YtgDQma_brfr-TOb3lfT3KUW8iDjXGx" alt="Host operator profile" class="w-full h-full object-cover">
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 px-page-margin pt-gutter-lg pb-gutter-lg flex flex-col gap-gutter-lg">
+
+      <!-- Pass 1: Top Node Identity Card (24px rounded corners, Tailscale & LAN fallback with 48x48 Copy buttons) -->
+      <section aria-label="Node Identity">
+        <article class="rounded-xl bg-surface-card border border-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm">
+              <span class="w-9 h-9 rounded-md bg-surface-terminal border border-outline-variant flex items-center justify-center text-listening shrink-0">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">dns</span>
+              </span>
+              <h2 class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Studio Milon Node</h2>
+            </div>
+            <span class="inline-flex items-center h-6 px-gutter-sm rounded-full bg-listening text-on-listening font-label text-label-md" data-design-text-token="label-md">ONLINE</span>
+          </div>
+
+          <div class="flex flex-col gap-gutter-sm">
+            <!-- Tailscale IP Row -->
+            <div class="rounded-md bg-surface-row border border-outline-variant/80 pl-gutter-md pr-gutter-xs py-gutter-xs flex items-center justify-between gap-gutter-sm">
+              <div class="min-w-0 flex flex-col">
+                <span class="font-label text-label-md text-on-surface-variant" data-design-text-token="label-md">Tailscale IP</span>
+                <span class="font-mono text-mono-md text-primary tabular-nums" data-design-text-token="mono-md">100.66.253.120:8765</span>
+              </div>
+              <button type="button" aria-label="Copy Tailscale IP" data-copy="100.66.253.120:8765" class="copy-btn shrink-0 w-12 h-12 rounded-full bg-surface-terminal border border-outline-variant text-primary hover:border-primary flex items-center justify-center transition-colors duration-state-change">
+                <span class="material-symbols-outlined text-[20px]" aria-hidden="true">content_copy</span>
+              </button>
+            </div>
+
+            <!-- LAN Fallback Row -->
+            <div class="rounded-md bg-surface-row border border-outline-variant/80 pl-gutter-md pr-gutter-xs py-gutter-xs flex items-center justify-between gap-gutter-sm">
+              <div class="min-w-0 flex flex-col">
+                <span class="font-label text-label-md text-on-surface-variant" data-design-text-token="label-md">LAN Fallback</span>
+                <span class="font-mono text-mono-md text-on-surface tabular-nums" data-design-text-token="mono-md">192.168.1.42:8765</span>
+              </div>
+              <button type="button" aria-label="Copy LAN Fallback IP" data-copy="192.168.1.42:8765" class="copy-btn shrink-0 w-12 h-12 rounded-full bg-surface-terminal border border-outline-variant text-primary hover:border-primary flex items-center justify-center transition-colors duration-state-change">
+                <span class="material-symbols-outlined text-[20px]" aria-hidden="true">content_copy</span>
+              </button>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <!-- Pass 2: 2-Column Device Health & Telemetry Metric Grid (16px rounded corners, #171F33 surface) -->
+      <section aria-label="Device Health and Telemetry" class="grid grid-cols-2 gap-gutter-md items-stretch">
+        <!-- Metric 1: Battery Level -->
+        <article class="h-full rounded-lg bg-surface-card border border-outline-variant p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+          <div class="flex items-center justify-between gap-gutter-xs">
+            <span class="font-label text-label-lg text-on-surface-variant" data-design-text-token="label-lg">Battery Level</span>
+            <span class="w-8 h-8 rounded-sm bg-surface-terminal border border-outline-variant flex items-center justify-center text-listening shrink-0">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">battery_charging_80</span>
+            </span>
+          </div>
+          <p class="font-mono text-mono-xl text-on-surface tabular-nums" data-design-text-token="mono-xl">86%</p>
+          <span class="self-start inline-flex items-center h-6 px-gutter-sm rounded-full bg-listening text-on-listening font-label text-label-md" data-design-text-token="label-md">Charging</span>
+        </article>
+
+        <!-- Metric 2: Thermal State (#FFC42F pill with #402D00 text) -->
+        <article onclick="window.location.href=&#39;../host-thermal-survival/HostThermalSurvival.html&#39;" class="cursor-pointer h-full rounded-lg bg-surface-card border border-outline-variant p-gutter-lg flex flex-col justify-between gap-gutter-sm hover:border-warning transition-colors duration-state-change">
+          <div class="flex items-center justify-between gap-gutter-xs">
+            <span class="font-label text-label-lg text-on-surface-variant" data-design-text-token="label-lg">Thermal State</span>
+            <span class="w-8 h-8 rounded-sm bg-surface-terminal border border-outline-variant flex items-center justify-center text-primary shrink-0">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">thermostat</span>
+            </span>
+          </div>
+          <p class="font-mono text-mono-xl text-on-surface tabular-nums" data-design-text-token="mono-xl">41.2°C</p>
+          <span class="self-start inline-flex items-center h-6 px-gutter-sm rounded-full bg-warning text-on-warning font-label text-label-md" data-design-text-token="label-md">Warm • 41°C</span>
+        </article>
+
+        <!-- Metric 3: Active Bitrate -->
+        <article class="h-full rounded-lg bg-surface-card border border-outline-variant p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+          <div class="flex items-center justify-between gap-gutter-xs">
+            <span class="font-label text-label-lg text-on-surface-variant" data-design-text-token="label-lg">Active Bitrate</span>
+            <span class="w-8 h-8 rounded-sm bg-surface-terminal border border-outline-variant flex items-center justify-center text-primary shrink-0">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">speed</span>
+            </span>
+          </div>
+          <p class="font-mono text-mono-xl text-on-surface tabular-nums" data-design-text-token="mono-xl">2.4 Mbps</p>
+          <span class="self-start inline-flex items-center h-6 px-gutter-sm rounded-full bg-listening text-on-listening font-label text-label-md" data-design-text-token="label-md">Healthy</span>
+        </article>
+
+        <!-- Metric 4: IMU Motion Status -->
+        <article onclick="window.location.href=&#39;../host-sensor-fusion/HostSensorFusion.html&#39;" class="cursor-pointer h-full rounded-lg bg-surface-card border border-outline-variant p-gutter-lg flex flex-col justify-between gap-gutter-sm hover:border-primary transition-colors duration-state-change">
+          <div class="flex items-center justify-between gap-gutter-xs">
+            <span class="font-label text-label-lg text-on-surface-variant" data-design-text-token="label-lg">IMU Motion</span>
+            <span class="w-8 h-8 rounded-sm bg-surface-terminal border border-outline-variant flex items-center justify-center text-listening shrink-0">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">sensors</span>
+            </span>
+          </div>
+          <p class="font-mono text-mono-xl text-on-surface tabular-nums" data-design-text-token="mono-xl">0.02 g</p>
+          <span class="self-start inline-flex items-center h-6 px-gutter-sm rounded-full bg-listening text-on-listening font-label text-label-md" data-design-text-token="label-md">Stationary</span>
+        </article>
+      </section>
+
+      <!-- Pass 3: Live Agent Log Card with Inset #060E20 Terminal Panel & 48x48 Copy Logs Icon Button -->
+      <section aria-label="Live Agent Log">
+        <article class="rounded-lg bg-surface-card border border-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <header class="flex items-center justify-between gap-gutter-sm">
+            <div class="flex flex-col">
+              <h2 class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Live Agent Log</h2>
+              <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">TCP 8765 &amp; UDP 8766 discovery</span>
+            </div>
+            <button id="copy-logs-btn" type="button" aria-label="Copy Logs" class="shrink-0 w-12 h-12 rounded-full bg-surface-control border border-outline-variant text-on-surface hover:border-primary hover:text-primary flex items-center justify-center transition-colors duration-state-change">
+              <span id="copy-logs-icon" class="material-symbols-outlined text-[20px]" aria-hidden="true">content_copy</span>
+            </button>
+          </header>
+
+          <!-- Inset #060E20 Terminal Panel -->
+          <div id="agent-log-terminal" class="rounded-md bg-surface-terminal border border-outline-variant/70 p-gutter-md flex flex-col gap-gutter-sm font-mono text-mono-sm text-on-surface-variant break-words">
+            <p class="leading-relaxed tabular-nums"><span class="text-listening">[17:44:02]</span> TCP 8765 bound on 100.66.253.120:8765 (TLS mutual auth ready)</p>
+            <p class="leading-relaxed tabular-nums"><span class="text-primary">[17:44:05]</span> UDP 8766 LAN beacon broadcast on 192.168.1.255:8766 (24ms RTT)</p>
+            <p class="leading-relaxed tabular-nums"><span class="text-listening">[17:44:11]</span> TCP 8765 peer viewer connected: KonnectedMilon-Pixel8 (2.4 Mbps H.264)</p>
+            <p class="leading-relaxed tabular-nums"><span class="text-warning">[17:44:19]</span> Thermal monitor: SoC 41.2°C — bitrate profile locked at 1080p</p>
+          </div>
+        </article>
+      </section>
+
+    </main>
+
+    <!-- Pass 3: Full-Width 48px Primary #8ED5FF "Open Host Control Panel" CTA -->
+    <footer class="w-full bg-surface border-t border-outline-variant px-page-margin py-gutter-md">
+      <button type="button" onclick="window.location.href=&#39;../host-control-panel/HostControlPanel.html&#39;" class="w-full min-h-[48px] px-gutter-xl rounded-full bg-primary text-on-primary font-label text-label-lg inline-flex items-center justify-center gap-gutter-sm hover:opacity-90 transition-opacity duration-state-change">
+        <span class="material-symbols-outlined text-[20px]" aria-hidden="true">tune</span>
+        <span data-design-text-token="label-lg">Open Host Control Panel</span>
+      </button>
+    </footer>
+
+  </div>
+
+  <script>
+    (function () {
+      document.querySelectorAll('.copy-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var icon = btn.querySelector('.material-symbols-outlined');
+          if (icon) {
+            icon.textContent = 'check';
+            btn.classList.add('text-listening');
+            setTimeout(function () {
+              icon.textContent = 'content_copy';
+              btn.classList.remove('text-listening');
+            }, 1200);
+          }
+        });
+      });
+
+      var copyLogsBtn = document.getElementById('copy-logs-btn');
+      var copyLogsIcon = document.getElementById('copy-logs-icon');
+      if (copyLogsBtn && copyLogsIcon) {
+        copyLogsBtn.addEventListener('click', function () {
+          copyLogsIcon.textContent = 'check';
+          copyLogsBtn.classList.add('text-listening', 'border-listening');
+          setTimeout(function () {
+            copyLogsIcon.textContent = 'content_copy';
+            copyLogsBtn.classList.remove('text-listening', 'border-listening');
+          }, 1200);
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

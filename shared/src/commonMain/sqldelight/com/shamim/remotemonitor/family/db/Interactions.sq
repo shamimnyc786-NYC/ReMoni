@@ -1,0 +1,244 @@
+CREATE TABLE interactions (
+  interaction_id TEXT PRIMARY KEY NOT NULL,
+  room_id TEXT,
+  started_at_ms INTEGER NOT NULL,
+  ended_at_ms INTEGER,
+  interaction_type TEXT NOT NULL,
+  corroborated INTEGER NOT NULL DEFAULT 0,
+  summary_text TEXT NOT NULL DEFAULT '',
+  transcript_text TEXT NOT NULL DEFAULT '',
+  forensic_segment_id TEXT,
+  updated_at_ms INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX interactions_started ON interactions(started_at_ms);
+
+CREATE TABLE deleted_interactions (
+  interaction_id TEXT PRIMARY KEY NOT NULL,
+  deleted_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE interaction_participants (
+  interaction_id TEXT NOT NULL REFERENCES interactions(interaction_id) ON DELETE CASCADE,
+  member_id TEXT NOT NULL REFERENCES family_members(member_id) ON DELETE CASCADE,
+  role TEXT NOT NULL,
+  turn_count INTEGER NOT NULL DEFAULT 0,
+  speaking_ms INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (interaction_id, member_id, role)
+);
+
+CREATE TABLE interaction_edges (
+  edge_id TEXT PRIMARY KEY NOT NULL,
+  from_member_id TEXT NOT NULL REFERENCES family_members(member_id) ON DELETE CASCADE,
+  to_member_id TEXT NOT NULL REFERENCES family_members(member_id) ON DELETE CASCADE,
+  interaction_id TEXT REFERENCES interactions(interaction_id) ON DELETE CASCADE,
+  room_id TEXT,
+  edge_type TEXT NOT NULL,
+  weight REAL NOT NULL DEFAULT 1.0,
+  timestamp_ms INTEGER NOT NULL
+);
+
+CREATE INDEX interaction_edges_from_to ON interaction_edges(from_member_id, to_member_id);
+CREATE INDEX interaction_edges_ts ON interaction_edges(timestamp_ms);
+
+-- FTS5 lives in this same file (after its base table) so schema creation
+-- order is guaranteed regardless of cross-file ordering.
+CREATE VIRTUAL TABLE interactions_fts USING fts5(
+  interaction_id UNINDEXED,
+  summary_text,
+  transcript_text,
+  tokenize='unicode61'
+);
+
+CREATE TRIGGER interactions_fts_after_insert AFTER INSERT ON interactions BEGIN
+  INSERT INTO interactions_fts(interaction_id, summary_text, transcript_text)
+  VALUES (new.interaction_id, new.summary_text, new.transcript_text);
+END;
+
+CREATE TRIGGER interactions_fts_after_delete AFTER DELETE ON interactions BEGIN
+  DELETE FROM interactions_fts WHERE interaction_id = old.interaction_id;
+END;
+
+CREATE TRIGGER interactions_fts_after_update AFTER UPDATE ON interactions BEGIN
+  DELETE FROM interactions_fts WHERE interaction_id = old.interaction_id;
+  INSERT INTO interactions_fts(interaction_id, summary_text, transcript_text)
+  VALUES (new.interaction_id, new.summary_text, new.transcript_text);
+END;
+
+insertInteraction:
+INSERT INTO interactions(interaction_id, room_id, started_at_ms, ended_at_ms, interaction_type, corroborated, summary_text, transcript_text, forensic_segment_id, updated_at_ms)
+VALUES (:interactionId, :roomId, :startedAtMs, :endedAtMs, :interactionType, :corroborated, :summaryText, :transcriptText, :forensicSegmentId, :updatedAtMs);
+
+selectInteractionById:
+SELECT
+  interaction_id AS interactionId,
+  room_id AS roomId,
+  started_at_ms AS startedAtMs,
+  ended_at_ms AS endedAtMs,
+  interaction_type AS interactionType,
+  corroborated AS corroborated,
+  summary_text AS summaryText,
+  transcript_text AS transcriptText,
+  forensic_segment_id AS forensicSegmentId,
+  updated_at_ms AS updatedAtMs
+FROM interactions
+WHERE interaction_id = :interactionId;
+
+selectRecentInteractions:
+SELECT
+  interaction_id AS interactionId,
+  room_id AS roomId,
+  started_at_ms AS startedAtMs,
+  ended_at_ms AS endedAtMs,
+  interaction_type AS interactionType,
+  corroborated AS corroborated,
+  summary_text AS summaryText,
+  transcript_text AS transcriptText,
+  forensic_segment_id AS forensicSegmentId,
+  updated_at_ms AS updatedAtMs
+FROM interactions
+ORDER BY started_at_ms DESC
+LIMIT :limit;
+
+finishInteraction:
+UPDATE interactions
+SET ended_at_ms = :endedAtMs, summary_text = :summaryText, transcript_text = :transcriptText, updated_at_ms = :updatedAtMs
+WHERE interaction_id = :interactionId;
+
+updateCorroborated:
+UPDATE interactions SET corroborated = :corroborated, updated_at_ms = :updatedAtMs WHERE interaction_id = :interactionId;
+
+deleteInteraction:
+DELETE FROM interactions WHERE interaction_id = :interactionId;
+
+insertDeletedInteractionTombstone:
+INSERT OR REPLACE INTO deleted_interactions(interaction_id, deleted_at_ms)
+VALUES (:interactionId, :deletedAtMs);
+
+deleteDeletedInteractionTombstone:
+DELETE FROM deleted_interactions WHERE interaction_id = :interactionId;
+
+selectDeletedInteractionTombstone:
+SELECT interaction_id AS interactionId, deleted_at_ms AS deletedAtMs
+FROM deleted_interactions WHERE interaction_id = :interactionId;
+
+selectDeletedInteractionTombstonesSince:
+SELECT interaction_id AS interactionId, deleted_at_ms AS deletedAtMs
+FROM deleted_interactions
+WHERE deleted_at_ms > :sinceMs
+ORDER BY deleted_at_ms;
+
+selectInteractionsUpdatedSince:
+SELECT
+  interaction_id AS interactionId,
+  room_id AS roomId,
+  started_at_ms AS startedAtMs,
+  ended_at_ms AS endedAtMs,
+  interaction_type AS interactionType,
+  corroborated AS corroborated,
+  summary_text AS summaryText,
+  transcript_text AS transcriptText,
+  forensic_segment_id AS forensicSegmentId,
+  updated_at_ms AS updatedAtMs
+FROM interactions
+WHERE updated_at_ms > :sinceMs
+ORDER BY updated_at_ms;
+
+selectParticipantsUpdatedSince:
+SELECT
+  interaction_id AS interactionId,
+  member_id AS memberId,
+  role AS role,
+  turn_count AS turnCount,
+  speaking_ms AS speakingMs,
+  speaking_ms AS updatedAtMs
+FROM interaction_participants;
+
+selectEdgesUpdatedSince:
+SELECT
+  edge_id AS edgeId,
+  from_member_id AS fromMemberId,
+  to_member_id AS toMemberId,
+  interaction_id AS interactionId,
+  room_id AS roomId,
+  edge_type AS edgeType,
+  weight AS weight,
+  timestamp_ms AS timestampMs,
+  timestamp_ms AS updatedAtMs
+FROM interaction_edges
+WHERE timestamp_ms > :sinceMs
+ORDER BY timestamp_ms;
+
+countStaleForensicLinks:
+SELECT COUNT(*) FROM interactions WHERE forensic_segment_id IS NOT NULL AND started_at_ms < :olderThanMs;
+
+clearStaleForensicLinks:
+UPDATE interactions SET forensic_segment_id = NULL
+WHERE forensic_segment_id IS NOT NULL AND started_at_ms < :olderThanMs;
+
+upsertParticipant:
+INSERT OR REPLACE INTO interaction_participants(interaction_id, member_id, role, turn_count, speaking_ms)
+VALUES (:interactionId, :memberId, :role, :turnCount, :speakingMs);
+
+selectParticipant:
+SELECT
+  interaction_id AS interactionId,
+  member_id AS memberId,
+  role AS role,
+  turn_count AS turnCount,
+  speaking_ms AS speakingMs
+FROM interaction_participants
+WHERE interaction_id = :interactionId AND member_id = :memberId AND role = :role;
+
+selectParticipantsForInteraction:
+SELECT
+  interaction_id AS interactionId,
+  member_id AS memberId,
+  role AS role,
+  turn_count AS turnCount,
+  speaking_ms AS speakingMs
+FROM interaction_participants
+WHERE interaction_id = :interactionId;
+
+deleteParticipantsForInteraction:
+DELETE FROM interaction_participants WHERE interaction_id = :interactionId;
+
+deleteParticipantsForMember:
+DELETE FROM interaction_participants WHERE member_id = :memberId;
+
+insertEdge:
+INSERT INTO interaction_edges(edge_id, from_member_id, to_member_id, interaction_id, room_id, edge_type, weight, timestamp_ms)
+VALUES (:edgeId, :fromMemberId, :toMemberId, :interactionId, :roomId, :edgeType, :weight, :timestampMs);
+
+selectEdgesForInteraction:
+SELECT
+  edge_id AS edgeId,
+  from_member_id AS fromMemberId,
+  to_member_id AS toMemberId,
+  interaction_id AS interactionId,
+  room_id AS roomId,
+  edge_type AS edgeType,
+  weight AS weight,
+  timestamp_ms AS timestampMs
+FROM interaction_edges
+WHERE interaction_id = :interactionId
+ORDER BY timestamp_ms;
+
+deleteEdgesForInteraction:
+DELETE FROM interaction_edges WHERE interaction_id = :interactionId;
+
+deleteEdgesForMember:
+DELETE FROM interaction_edges WHERE from_member_id = :memberId OR to_member_id = :memberId;
+
+interactionMatrix:
+SELECT
+  (timestamp_ms / 86400000) AS dayBucket,
+  from_member_id AS fromMemberId,
+  to_member_id AS toMemberId,
+  edge_type AS edgeType,
+  SUM(weight) AS totalWeight,
+  COUNT(*) AS edgeCount
+FROM interaction_edges
+WHERE timestamp_ms >= :fromMs AND timestamp_ms < :toMs
+GROUP BY (timestamp_ms / 86400000), from_member_id, to_member_id, edge_type
+ORDER BY (timestamp_ms / 86400000), SUM(weight) DESC;

@@ -1,14 +1,19 @@
-package com.example.remotemonitor.host
+package com.shamim.remotemonitor.host
 
 import android.util.Log
-import com.example.remotemonitor.network.AuthHandshake
-import com.example.remotemonitor.network.FrameSocket
-import com.example.remotemonitor.network.WireFrame
-import com.example.remotemonitor.protocol.FrameType
-import com.example.remotemonitor.protocol.H264AccessUnit
-import com.example.remotemonitor.protocol.MonitorProtocol
-import com.example.remotemonitor.protocol.WireCodec
-import com.example.remotemonitor.protocol.WireMessage
+import com.shamim.remotemonitor.analysis.StreamBackpressureSnapshot
+import com.shamim.remotemonitor.network.AuthHandshake
+import com.shamim.remotemonitor.network.FrameSocket
+import com.shamim.remotemonitor.network.SessionCrypto
+import com.shamim.remotemonitor.network.SessionSecurityChannel
+import com.shamim.remotemonitor.network.WireFrame
+import com.shamim.remotemonitor.protocol.FrameType
+import com.shamim.remotemonitor.protocol.H264AccessUnit
+import com.shamim.remotemonitor.protocol.MonitorProtocol
+import com.shamim.remotemonitor.protocol.PayloadSecurityPolicy
+import com.shamim.remotemonitor.protocol.VideoCodec
+import com.shamim.remotemonitor.protocol.WireCodec
+import com.shamim.remotemonitor.protocol.WireMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -30,28 +35,46 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class HostServer(
     private val onClientConnected: (String) -> Unit,
     private val onClientDisconnected: (String) -> Unit,
     private val onCommandReceived: suspend (WireMessage.RemoteCommand) -> WireMessage.CommandAck,
     private val onInitialSnapshot: () -> WireMessage.TelemetrySnapshot?,
+    private val onKeyFrameRequested: () -> Unit = {},
     private val pairingTokenProvider: () -> String = { "" },
+    private val onSyncMessage: suspend (WireMessage) -> Unit = {},
 ) {
+    private data class AuthFailureWindow(
+        val consecutiveFailures: Int,
+        val lockedUntilMs: Long,
+        val lastAttemptMs: Long,
+    )
+
     private var scope: CoroutineScope? = null
     private var serverSocket: ServerSocket? = null
     private var acceptJob: Job? = null
     private var watchdogJob: Job? = null
     private val clients = CopyOnWriteArrayList<ClientSession>()
+    private val authFailuresByIp = ConcurrentHashMap<String, AuthFailureWindow>()
     private val startingOrRunning = AtomicBoolean(false)
+    private val droppedVideoFrames = AtomicLong(0L)
+    private val sentVideoFrames = AtomicLong(0L)
+    private val droppedAudioChunks = AtomicLong(0L)
+    private val stalledWrites = AtomicLong(0L)
+    private val securityRejections = AtomicLong(0L)
 
-    private val _isRunning = MutableStateFlow(false)
+    private val _isRunning = MutableStateFlow(value = false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
     private val _listeningPort = MutableStateFlow(MonitorProtocol.DEFAULT_PORT)
@@ -59,6 +82,30 @@ class HostServer(
 
     private val _connectedClients = MutableStateFlow(0)
     val connectedClients: StateFlow<Int> = _connectedClients.asStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun getBackpressureSnapshot(): StreamBackpressureSnapshot {
+        var pendingVideo = 0
+        for (client in clients) {
+            if (!client.h264Channel.isEmpty) pendingVideo++
+            if (!client.cameraChannel.isEmpty) pendingVideo++
+        }
+        return StreamBackpressureSnapshot(
+            droppedVideoFrames = droppedVideoFrames.get(),
+            droppedAudioChunks = droppedAudioChunks.get(),
+            stalledWrites = stalledWrites.get(),
+            activeViewers = clients.size,
+            pendingVideoFrames = pendingVideo,
+        )
+    }
+
+    fun getSecuritySummary(): String {
+        val secured = clients.count { it.peerSupportsSecureEnvelope }
+        return "securedViewers=$secured/${clients.size}, replayOrAuthRejects=${securityRejections.get()}"
+    }
+
+    fun getVideoSendStats(): String =
+        "sentVideo=${sentVideoFrames.get()}, droppedVideo=${droppedVideoFrames.get()}, viewers=${clients.size}"
 
     fun start(
         preferredPort: Int = MonitorProtocol.DEFAULT_PORT,
@@ -78,6 +125,7 @@ class HostServer(
         val serverScope = CoroutineScope(SupervisorJob() + handler + Dispatchers.IO)
         scope = serverScope
 
+
         // Watchdog evicts clients whose blocking socket writes stall past WRITE_TIMEOUT_MS.
         watchdogJob = serverScope.launch {
             while (isActive) {
@@ -85,7 +133,8 @@ class HostServer(
                 val now = System.nanoTime()
                 for (client in clients) {
                     val startedAt = client.writeStartedAtNs
-                    if (startedAt != 0L && (now - startedAt) > WRITE_TIMEOUT_NS) {
+                    if ((startedAt != 0L) && ((now - startedAt) > WRITE_TIMEOUT_NS)) {
+                        stalledWrites.incrementAndGet()
                         Log.w(TAG, "Evicting stalled client ${client.remoteLabel} (write blocked > ${WRITE_TIMEOUT_MS}ms)")
                         removeBrokenClient(client)
                     }
@@ -94,86 +143,165 @@ class HostServer(
         }
 
         acceptJob = serverScope.launch {
-            val server = bindServerSocket(preferredPort)
-            if (server == null) {
-                startingOrRunning.set(false)
-                _isRunning.value = false
-                onError("Failed to bind server socket on port $preferredPort")
-                watchdogJob?.cancel()
-                watchdogJob = null
-                scope?.cancel()
-                scope = null
-                return@launch
-            }
-
-            serverSocket = server
-            val boundPort = server.localPort
-            _listeningPort.value = boundPort
-            _isRunning.value = true
-            Log.i(TAG, "HostServer bound on 0.0.0.0:$boundPort")
-            runCatching { onStarted(boundPort) }.onFailure { e ->
-                Log.w(TAG, "onStarted callback failed: ${e.message}")
-            }
-
-            while (isActive && !server.isClosed) {
-                val socket = try {
-                    server.accept()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (!server.isClosed) {
-                        Log.w(TAG, "accept() error: ${e.message}")
-                    }
-                    break
-                }
-                runCatching {
-                    socket.tcpNoDelay = true
-                    socket.keepAlive = true
-                    // Cap OS TCP send buffer to 64 KB so low-priority forensic chunks cannot
-                    // accumulate multi-second kernel bufferbloat on constrained Cellular LTE uplinks.
-                    socket.sendBufferSize = SOCKET_SEND_BUFFER_BYTES
-                    socket.soTimeout = AUTH_TIMEOUT_MS
-                }
-                val session = try {
-                    ClientSession(socket)
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed to create session for ${socket.inetAddress}: ${e.message}")
-                    runCatching { socket.close() }
-                    // One bad socket must not kill the accept loop for all future viewers.
+            var rebindAttempt = 0
+            while (isActive) {
+                val server = bindServerSocket(preferredPort)
+                if (server == null) {
+                    rebindAttempt++
+                    val backoff = computeRebindBackoffMs(rebindAttempt)
+                    Log.w(TAG, "Bind failed; rebinding in ${backoff}ms (attempt #$rebindAttempt)")
+                    if (!sleepInterruptibly(backoff)) break
                     continue
                 }
-                launch {
-                    handleClient(session)
+
+                serverSocket = server
+                val boundPort = server.localPort
+                val localAddr = server.localSocketAddress
+                _listeningPort.value = boundPort
+                _isRunning.value = true
+                rebindAttempt = 0
+                Log.i(TAG, "HostServer bound on $localAddr (wildcard 0.0.0.0:$boundPort)")
+                runCatching { onStarted(boundPort) }.onFailure { e ->
+                    Log.w(TAG, "onStarted callback failed: ${e.message}")
                 }
+
+                var consecutiveAcceptErrors = 0
+                try {
+                    while (isActive && !server.isClosed) {
+                        val socket = try {
+                            val accepted = server.accept()
+                            consecutiveAcceptErrors = 0
+                            accepted
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            if (server.isClosed || !isActive) break
+                            consecutiveAcceptErrors++
+                            Log.w(TAG, "accept() error #$consecutiveAcceptErrors: ${e.message}")
+                            if (consecutiveAcceptErrors >= MAX_CONSECUTIVE_ACCEPT_ERRORS) {
+                                Log.e(TAG, "Accept loop exceeded max consecutive errors; stopping listener")
+                                break
+                            }
+                            delay((250L * consecutiveAcceptErrors).coerceAtMost(2_000L))
+                            continue
+                        }
+                        runCatching {
+                            socket.tcpNoDelay = true
+                            socket.keepAlive = true
+                            socket.sendBufferSize = SOCKET_SEND_BUFFER_BYTES
+                            socket.soTimeout = AUTH_TIMEOUT_MS
+                        }
+                        val session = try {
+                            ClientSession(socket)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Failed to create session for ${socket.inetAddress}: ${e.message}")
+                            runCatching { socket.close() }
+                            continue
+                        }
+                        launch {
+                            handleClient(session)
+                        }
+                    }
+                } finally {
+                    if (serverSocket === server) {
+                        runCatching { server.close() }
+                        serverSocket = null
+                    }
+                }
+
+                // Accept loop exited. If we're still supposed to be running, rebind with jittered backoff.
+                // stop() sets startingOrRunning=false and cancels this job, so we won't reach here.
+                if (!isActive) break
+                _isRunning.value = false
+                startingOrRunning.set(false)
+                rebindAttempt++
+                val backoff = computeRebindBackoffMs(rebindAttempt)
+                Log.w(TAG, "Accept loop exited; rebinding in ${backoff}ms (attempt #$rebindAttempt)")
+                if (!sleepInterruptibly(backoff)) break
             }
+            _isRunning.value = false
+            startingOrRunning.set(false)
+            scope?.cancel()
+            scope = null
+            Log.i(TAG, "HostServer accept loop terminated")
         }
     }
 
     private suspend fun bindServerSocket(preferredPort: Int): ServerSocket? {
-        repeat(3) { attempt ->
+        // Bind all interfaces (Tailscale VPN, Wi-Fi LAN, and loopback).
+        // Enforce preferredPort (8765) strictly in production so viewers and ADB reverse
+        // tunnels (adb reverse tcp:8765 tcp:8765) never drift to random ephemeral ports.
+        val maxAttempts = if (preferredPort == 0) 1 else 5
+        repeat(maxAttempts) { attempt ->
             try {
                 return ServerSocket().apply {
                     reuseAddress = true
-                    bind(InetSocketAddress(preferredPort))
+                    bind(InetSocketAddress(InetAddress.getByName("0.0.0.0"), preferredPort))
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Bind attempt ${attempt + 1} on :$preferredPort failed: ${e.message}")
-                if (attempt < 2) delay(250L)
+                Log.w(TAG, "Bind attempt ${attempt + 1}/$maxAttempts on :$preferredPort failed: ${e.message}")
+                if (attempt < maxAttempts - 1) delay(300L * (attempt + 1))
             }
         }
-        return runCatching {
-            ServerSocket().apply {
-                reuseAddress = true
-                bind(InetSocketAddress(0))
+        if (preferredPort == 0) {
+            return runCatching {
+                ServerSocket().apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(0))
+                }
+            }.getOrNull()
+        }
+        Log.e(TAG, "HostServer strictly requires port :$preferredPort — refusing to drift to ephemeral port.")
+        return null
+    }
+
+    private fun checkAuthLockoutRemainingMs(remoteIp: String, nowMs: Long): Long {
+        val state = authFailuresByIp[remoteIp] ?: return 0L
+        if (nowMs >= state.lockedUntilMs) return 0L
+        return state.lockedUntilMs - nowMs
+    }
+
+    private fun recordAuthFailure(remoteIp: String, nowMs: Long) {
+        if (authFailuresByIp.size > MAX_TRACKED_AUTH_IPS) {
+            authFailuresByIp.entries.removeIf { nowMs - it.value.lastAttemptMs > AUTH_FAILURE_TTL_MS }
+        }
+        authFailuresByIp.compute(remoteIp) { _, prev ->
+            val count = if (prev != null && nowMs - prev.lastAttemptMs <= AUTH_FAILURE_TTL_MS) {
+                prev.consecutiveFailures + 1
+            } else {
+                1
             }
-        }.onFailure { e ->
-            Log.e(TAG, "Ephemeral ServerSocket bind failed", e)
-        }.getOrNull()
+            val lockMs = if (count >= MAX_AUTH_FAILURES_BEFORE_LOCKOUT) {
+                val shift = (count - MAX_AUTH_FAILURES_BEFORE_LOCKOUT).coerceAtMost(4)
+                (AUTH_LOCKOUT_BASE_MS shl shift).coerceAtMost(AUTH_LOCKOUT_MAX_MS)
+            } else {
+                0L
+            }
+            AuthFailureWindow(
+                consecutiveFailures = count,
+                lockedUntilMs = if (lockMs > 0L) nowMs + lockMs else 0L,
+                lastAttemptMs = nowMs,
+            )
+        }
     }
 
     private fun authenticateClient(session: ClientSession, expectedToken: String): Boolean {
+        val remoteIp = session.socket.inetAddress?.hostAddress ?: session.remoteLabel
+        val nowMs = System.currentTimeMillis()
+        val lockoutRemaining = checkAuthLockoutRemainingMs(remoteIp, nowMs)
+        if (lockoutRemaining > 0L) {
+            securityRejections.incrementAndGet()
+            Log.w(TAG, "Rate-limited auth attempt from $remoteIp (${lockoutRemaining / 1000L}s remaining)")
+            runCatching {
+                FrameSocket.writeMessage(
+                    session.output,
+                    WireMessage.AuthResult(authenticated = false, detail = "Too many failed attempts; retry in ${(lockoutRemaining / 1000L).coerceAtLeast(1L)}s"),
+                )
+            }
+            return false
+        }
         val nonce = AuthHandshake.generateNonceHex()
         val challenge = WireMessage.AuthChallenge(nonce)
         try {
@@ -198,6 +326,8 @@ class HostServer(
                 }
                 val valid = AuthHandshake.verifyHmacHex(expectedToken, nonce, decoded.hmacHex)
                 if (!valid) {
+                    securityRejections.incrementAndGet()
+                    recordAuthFailure(remoteIp, System.currentTimeMillis())
                     Log.w(TAG, "Rejected unauthenticated client ${session.remoteLabel}")
                     FrameSocket.writeMessage(
                         session.output,
@@ -205,9 +335,19 @@ class HostServer(
                     )
                     return false
                 }
+                authFailuresByIp.remove(remoteIp)
+                val keys = SessionCrypto.deriveDirectionalKeys(expectedToken, nonce)
+                try {
+                    session.securityChannel = SessionSecurityChannel(
+                        txKey = keys.hostToViewerKey,
+                        rxKey = keys.viewerToHostKey,
+                    )
+                } finally {
+                    keys.zeroize()
+                }
                 FrameSocket.writeMessage(
                     session.output,
-                    WireMessage.AuthResult(true, "Authenticated"),
+                    WireMessage.AuthResult(true, "Authenticated|${SessionCrypto.PROTOCOL_CAPABILITY_TOKEN}"),
                 )
                 return true
             }
@@ -257,12 +397,34 @@ class HostServer(
             }
 
             while (currentScope.isActive && !session.socket.isClosed) {
-                val frame = try {
+                val rawFrame = try {
                     FrameSocket.readFrame(session.input)
                 } catch (_: SocketTimeoutException) {
                     Log.w(TAG, "Client ${session.remoteLabel} timed out (no heartbeat for ${CLIENT_READ_TIMEOUT_MS}ms)")
                     break
                 } ?: break
+
+                if (rawFrame.type != FrameType.SECURE_ENVELOPE &&
+                    !PayloadSecurityPolicy.allowsPlainFrame(rawFrame.type, session.peerSupportsSecureEnvelope)
+                ) {
+                    securityRejections.incrementAndGet()
+                    Log.w(TAG, "Rejected plaintext sensitive ${rawFrame.type} frame after SEC_V1 negotiation")
+                    continue
+                }
+
+                val frame = if (rawFrame.type == FrameType.SECURE_ENVELOPE) {
+                    val sec = session.securityChannel
+                    val opened = sec?.open(rawFrame.payload)
+                    if (opened == null) {
+                        securityRejections.incrementAndGet()
+                        Log.w(TAG, "Rejected forged or replayed secure envelope from ${session.remoteLabel}")
+                        continue
+                    }
+                    session.peerSupportsSecureEnvelope = true
+                    WireFrame(opened.innerFrameType, opened.payload)
+                } else {
+                    rawFrame
+                }
 
                 when (frame.type) {
                     FrameType.HEARTBEAT -> Unit
@@ -281,12 +443,20 @@ class HostServer(
                             }
                             if (!session.enqueueControl(WireCodec.encodeMessage(ack))) break
                         }
+                        if (decoded is WireMessage.SyncRequest || decoded is WireMessage.SyncBatch ||
+                            decoded is WireMessage.TeachHudObject || decoded is WireMessage.ForgetHudObject ||
+                            decoded is WireMessage.UpdateVisionProxyConfig
+                        ) {
+                            runCatching { onSyncMessage(decoded) }
+                                .onFailure { Log.w(TAG, "onSyncMessage failed: ${it.message}") }
+                        }
                     }
                     FrameType.CAMERA_JPEG,
                     FrameType.CAMERA_H264,
                     FrameType.SCREEN_JPEG,
                     FrameType.AUDIO_PCM,
                     FrameType.FORENSIC_CHUNK,
+                    FrameType.SECURE_ENVELOPE,
                     -> Unit
                 }
             }
@@ -317,9 +487,33 @@ class HostServer(
                 }
                 if (nextFrame == null) break
 
+                val sec = session.securityChannel
+                val outType: FrameType
+                val outPayload: ByteArray
+                if (sec != null &&
+                    session.peerSupportsSecureEnvelope &&
+                    nextFrame.type != FrameType.HEARTBEAT &&
+                    nextFrame.type != FrameType.SECURE_ENVELOPE
+                ) {
+                    outType = FrameType.SECURE_ENVELOPE
+                    outPayload = sec.seal(nextFrame.type, nextFrame.payload)
+                } else {
+                    outType = nextFrame.type
+                    outPayload = nextFrame.payload
+                }
+
                 session.writeStartedAtNs = System.nanoTime()
                 try {
-                    FrameSocket.writeFrame(session.output, nextFrame.type, nextFrame.payload)
+                    FrameSocket.writeFrame(session.output, outType, outPayload)
+                    if (nextFrame.type == FrameType.CAMERA_H264 || nextFrame.type == FrameType.CAMERA_JPEG) {
+                        val totalSent = sentVideoFrames.incrementAndGet()
+                        if (totalSent == 1L || totalSent % 150L == 0L) {
+                            Log.i(
+                                TAG,
+                                "HostServer sent video frame #$totalSent (${nextFrame.type.name}, ${nextFrame.payload.size}B, encrypted=${outType == FrameType.SECURE_ENVELOPE}, droppedVideo=${droppedVideoFrames.get()}) to ${session.remoteLabel}",
+                            )
+                        }
+                    }
                 } finally {
                     session.writeStartedAtNs = 0L
                 }
@@ -376,8 +570,8 @@ class HostServer(
 
     /**
      * Keyframe-aware H.264 queueing: never corrupts a P-frame dependency chain on Tailscale
-     * congestion. If a client's H.264 buffer fills up, P-frames are skipped until the next IDR
-     * keyframe or SPS/PPS config packet arrives, which flushes stale frames and resumes cleanly.
+     * congestion and never drops a freshly queued SPS/PPS codec-config packet when the
+     * following IDR keyframe flushes stale P-frames.
      */
     private fun enqueueH264Frame(client: ClientSession, frame: WireFrame) {
         // WireCodec.encodeH264AccessUnit layout: width(4) + height(4) + flags(1)
@@ -386,22 +580,64 @@ class HostServer(
         } else {
             0
         }
-        val isKeyOrConfig =
-            (flags and (H264AccessUnit.FLAG_KEY_FRAME or H264AccessUnit.FLAG_CODEC_CONFIG)) != 0
-        if (isKeyOrConfig) {
-            // Drain stale queued P-frames before queuing a fresh keyframe/config
-            if ((flags and H264AccessUnit.FLAG_KEY_FRAME) != 0) {
-                while (client.h264Channel.tryReceive().isSuccess) {
-                    // discard stale pre-keyframe frames
+        val isConfig = (flags and H264AccessUnit.FLAG_CODEC_CONFIG) != 0
+        val isKey = (flags and H264AccessUnit.FLAG_KEY_FRAME) != 0
+
+        if (isConfig && !isKey) {
+            // Preserve SPS/PPS config packet without prematurely unblocking P-frames before an IDR.
+            if (!client.h264Channel.trySend(frame).isSuccess) {
+                if (client.h264Channel.tryReceive().isSuccess) {
+                    droppedVideoFrames.incrementAndGet()
+                }
+                if (!client.h264Channel.trySend(frame).isSuccess) {
+                    droppedVideoFrames.incrementAndGet()
                 }
             }
-            client.waitForH264KeyFrame = false
-            client.h264Channel.trySend(frame)
             return
         }
-        if (client.waitForH264KeyFrame) return
+
+        if (isKey) {
+            // Drain stale queued P-frames before queuing a fresh keyframe, while preserving
+            // the latest queued SPS/PPS codec-config packet so decoders receive CSD before IDR.
+            var preservedConfig: WireFrame? = null
+            while (true) {
+                val queued = client.h264Channel.tryReceive().getOrNull() ?: break
+                val qFlags = if (queued.payload.size > H264_FLAGS_OFFSET) {
+                    queued.payload[H264_FLAGS_OFFSET].toInt() and 0xFF
+                } else {
+                    0
+                }
+                if ((qFlags and H264AccessUnit.FLAG_CODEC_CONFIG) != 0 &&
+                    (qFlags and H264AccessUnit.FLAG_KEY_FRAME) == 0
+                ) {
+                    preservedConfig = queued
+                } else {
+                    droppedVideoFrames.incrementAndGet()
+                }
+            }
+            if (preservedConfig != null) {
+                client.h264Channel.trySend(preservedConfig)
+            }
+            client.waitForH264KeyFrame = false
+            client.keyFrameRequestIssued = false
+            if (!client.h264Channel.trySend(frame).isSuccess) {
+                droppedVideoFrames.incrementAndGet()
+            }
+            return
+        }
+
+        if (client.waitForH264KeyFrame) {
+            droppedVideoFrames.incrementAndGet()
+            if (!client.keyFrameRequestIssued) {
+                client.keyFrameRequestIssued = true
+                runCatching { onKeyFrameRequested() }
+            }
+            return
+        }
         if (!client.h264Channel.trySend(frame).isSuccess) {
+            droppedVideoFrames.incrementAndGet()
             client.waitForH264KeyFrame = true
+            runCatching { onKeyFrameRequested() }
         }
     }
 
@@ -412,6 +648,8 @@ class HostServer(
             val result = client.audioChannel.trySend(frame)
             if (result.isClosed) {
                 removeBrokenClient(client)
+            } else if (!result.isSuccess) {
+                droppedAudioChunks.incrementAndGet()
             }
         }
     }
@@ -503,10 +741,19 @@ class HostServer(
         var waitForH264KeyFrame: Boolean = true
 
         @Volatile
+        var keyFrameRequestIssued: Boolean = false
+
+        @Volatile
         var writerJob: Job? = null
 
         @Volatile
         var writeStartedAtNs: Long = 0L
+
+        @Volatile
+        var securityChannel: SessionSecurityChannel? = null
+
+        @Volatile
+        var peerSupportsSecureEnvelope: Boolean = false
 
         fun enqueueControl(encodedMessage: ByteArray): Boolean {
             return controlChannel.trySend(WireFrame(FrameType.MESSAGE, encodedMessage)).isSuccess
@@ -522,6 +769,8 @@ class HostServer(
             forensicChannel.close()
             writerJob?.cancel()
             writerJob = null
+            securityChannel?.close()
+            securityChannel = null
             runCatching { socket.close() }
         }
     }
@@ -529,6 +778,12 @@ class HostServer(
     private companion object {
         const val TAG = "RemoteMonitorHost"
         const val AUTH_TIMEOUT_MS = 12_000
+        const val MAX_CONSECUTIVE_ACCEPT_ERRORS = 12
+        const val MAX_AUTH_FAILURES_BEFORE_LOCKOUT = 5
+        const val AUTH_LOCKOUT_BASE_MS = 30_000L
+        const val AUTH_LOCKOUT_MAX_MS = 300_000L
+        const val AUTH_FAILURE_TTL_MS = 10 * 60_000L
+        const val MAX_TRACKED_AUTH_IPS = 64
         // Heartbeat contract: the viewer sends HEARTBEAT every 5s (ViewerClient
         // HEARTBEAT_INTERVAL); 30s tolerates ~6 missed beats across GC pauses and
         // Tailscale/LTE stalls. (Viewer read timeout is 20s vs the host 2s telemetry
@@ -541,8 +796,36 @@ class HostServer(
         const val WATCHDOG_INTERVAL_MS = 1_000L
         const val SOCKET_SEND_BUFFER_BYTES = 64 * 1024
         const val CONTROL_QUEUE_CAPACITY = 64
-        const val H264_QUEUE_CAPACITY = 8
+        const val H264_QUEUE_CAPACITY = 128
         const val AUDIO_QUEUE_CAPACITY = 16
         const val FORENSIC_QUEUE_CAPACITY = 2
+
+        // Rebind backoff: jittered exponential, base 1s -> 2s -> 4s -> 8s -> 15s cap, +/-25% jitter.
+        private const val REBIND_BASE_MS = 1_000L
+        private const val REBIND_MAX_MS = 15_000L
+
+        /** Jittered exponential backoff in ms for server-socket rebind attempts. */
+        fun computeRebindBackoffMs(attempt: Int): Long {
+            val base = when (attempt) {
+                1 -> REBIND_BASE_MS
+                2 -> 2_000L
+                3 -> 4_000L
+                4 -> 8_000L
+                else -> REBIND_MAX_MS
+            }
+            val jitter = (base * ThreadLocalRandom.current().nextDouble(0.75, 1.25)).toLong()
+            return (base + jitter).coerceAtLeast(500L).coerceAtMost(REBIND_MAX_MS)
+        }
+
+        /** Sleeps interruptibly; returns false if interrupted (break out of rebind loop). */
+        fun sleepInterruptibly(ms: Long): Boolean {
+            return try {
+                Thread.sleep(ms)
+                true
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
+            }
+        }
     }
 }

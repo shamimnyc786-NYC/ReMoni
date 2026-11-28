@@ -1,9 +1,9 @@
-package com.example.remotemonitor.network
+package com.shamim.remotemonitor.network
 
-import com.example.remotemonitor.protocol.FrameType
-import com.example.remotemonitor.protocol.MonitorProtocol
-import com.example.remotemonitor.protocol.WireCodec
-import com.example.remotemonitor.protocol.WireMessage
+import com.shamim.remotemonitor.protocol.FrameType
+import com.shamim.remotemonitor.protocol.MonitorProtocol
+import com.shamim.remotemonitor.protocol.WireCodec
+import com.shamim.remotemonitor.protocol.WireMessage
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
@@ -18,8 +18,9 @@ data class WireFrame(
     val payload: ByteArray,
 ) {
     override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        return (other is WireFrame) && (type == other.type) && payload.contentEquals(other.payload)
+        return this === other || (other is WireFrame) && (type == other.type) && payload.contentEquals(
+            other.payload
+        )
     }
 
     override fun hashCode(): Int = 31 * type.hashCode() + payload.contentHashCode()
@@ -53,7 +54,10 @@ object FrameSocket {
             } catch (_: EOFException) {
                 return null
             } catch (e: SocketTimeoutException) {
-                throw e
+                // Socket read timeout: treat as a liveness probe. Returning null lets the
+                // caller's read loop break cleanly and trigger recovery (reconnect / rebind)
+                // instead of surfacing an unhandled exception.
+                return null
             } catch (_: IOException) {
                 // Stream closed or interrupted; treat as EOF for robustness
                 return null

@@ -1,0 +1,650 @@
+package com.shamim.remotemonitor.viewer
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.io.Closeable
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.math.min
+
+data class ConnectionCandidate(
+    val host: String,
+    val port: Int
+)
+
+data class DiscoveredEndpoint(
+    val host: String,
+    val port: Int,
+    val hostId: String? = null
+)
+
+enum class RoutePreference {
+    /** Keeps the explicit (host, port) first, then ranks fallback addresses LAN -> Tailscale -> Loopback -> Other. */
+    PRIMARY_FIRST,
+    /** Prefers RFC1918 LAN addresses first, then Tailscale CGNAT (100.64.0.0/10), Loopback, Other. */
+    LAN_FIRST,
+    /** Prefers Tailscale CGNAT (100.64.0.0/10) first, then RFC1918 LAN, Loopback, Other. */
+    TAILSCALE_FIRST
+}
+
+enum class AddressClass {
+    LAN,
+    TAILSCALE,
+    LOOPBACK,
+    OTHER
+}
+
+object AddressClassifier {
+    fun classify(rawHost: String): AddressClass {
+        val host = rawHost.trim().lowercase()
+        if (host == "localhost" || host == "::1") return AddressClass.LOOPBACK
+
+        val octets = parseIpv4Octets(host) ?: return AddressClass.OTHER
+        val o0 = octets[0]
+        val o1 = octets[1]
+
+        return when {
+            o0 == 127 -> AddressClass.LOOPBACK
+            o0 == 100 && o1 in 64..127 -> AddressClass.TAILSCALE // Tailscale CGNAT 100.64.0.0/10
+            o0 == 10 -> AddressClass.LAN
+            o0 == 192 && o1 == 168 -> AddressClass.LAN
+            o0 == 172 && o1 in 16..31 -> AddressClass.LAN
+            else -> AddressClass.OTHER
+        }
+    }
+
+    private fun parseIpv4Octets(host: String): IntArray? {
+        val parts = host.split('.')
+        if (parts.size != 4) return null
+        val out = IntArray(4)
+        for (i in 0..3) {
+            val value = parts[i].toIntOrNull() ?: return null
+            if (value !in 0..255) return null
+            out[i] = value
+        }
+        return out
+    }
+}
+
+interface ClientSocket : Closeable {
+    val isClosed: Boolean
+
+    /**
+     * Suspends until the next payload frame arrives.
+     * Returns null on clean EOF, or throws on transport failure.
+     */
+    suspend fun readFrame(): ByteArray?
+
+    override fun close()
+}
+
+interface SocketFactory {
+    suspend fun open(candidate: ConnectionCandidate, timeoutMs: Int = 3_000): ClientSocket
+}
+
+interface LanDiscovery {
+    fun currentEndpoints(): List<DiscoveredEndpoint>
+}
+
+sealed interface ViewerConnectionState {
+    data object Disconnected : ViewerConnectionState
+    data class Connecting(val candidate: ConnectionCandidate, val attempt: Int) : ViewerConnectionState
+    data class Connected(val endpoint: ConnectionCandidate) : ViewerConnectionState
+    data class Failed(val lastError: String?) : ViewerConnectionState
+}
+
+class ViewerClient(
+    private val scope: CoroutineScope,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val socketFactory: SocketFactory = JvmSocketFactory(dispatcher),
+    private val lanDiscovery: LanDiscovery,
+    var routePreference: RoutePreference = RoutePreference.PRIMARY_FIRST,
+    private val baseReconnectDelayMs: Long = 1_000L,
+    private val maxReconnectDelayMs: Long = 15_000L,
+    private val maxReconnectAttempts: Int = 5,
+    private val heartbeatTimeoutMs: Long = 10_000L,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val onFrameReceived: (ByteArray) -> Unit = {}
+) {
+    // User/UI-owned target state: never overwritten by background failover cycles.
+    var hostIpInput: String = ""
+    var currentTarget: ConnectionCandidate? = null
+
+    private val _connectionState = MutableStateFlow<ViewerConnectionState>(ViewerConnectionState.Disconnected)
+    val connectionState: StateFlow<ViewerConnectionState> = _connectionState.asStateFlow()
+
+    var activeEndpoint: ConnectionCandidate? = null
+        private set
+
+    internal var candidateJob: Job? = null
+        private set
+
+    internal var sessionJob: Job? = null
+        private set
+
+    private val socketLock = Any()
+    private var activeSocket: ClientSocket? = null
+    private var inFlightSocket: ClientSocket? = null
+
+    // Latest host addresses learned from telemetry frames for live reconnect failover.
+    private val latestTelemetryAddresses = AtomicReference<List<String>>(emptyList())
+
+    @Volatile
+    private var lastHeartbeatAtMs: Long = 0L
+
+    @Volatile
+    private var isUserDisconnected: Boolean = false
+
+    /**
+     * Explicit user-initiated connect. Updates UI target fields, resets stale telemetry
+     * if switching hosts, and launches immediate candidate evaluation.
+     */
+    fun connect(
+        host: String,
+        port: Int,
+        telemetryAllAddresses: List<String> = latestTelemetryAddresses.get(),
+        preference: RoutePreference = routePreference
+    ) {
+        val normalizedHost = host.trim()
+        require(normalizedHost.isNotEmpty()) { "Host must not be blank" }
+        require(port in 1..65535) { "Port out of range: $port" }
+
+        val target = ConnectionCandidate(normalizedHost, port)
+        val switchingHosts = currentTarget != null && currentTarget != target
+        if (switchingHosts) {
+            latestTelemetryAddresses.set(emptyList())
+        }
+
+        isUserDisconnected = false
+        hostIpInput = normalizedHost
+        currentTarget = target
+
+        val sanitizedTelemetry = sanitizeAddresses(telemetryAllAddresses)
+        if (sanitizedTelemetry.isNotEmpty()) {
+            latestTelemetryAddresses.set(sanitizedTelemetry)
+        }
+
+        startCandidateEvaluation(
+            host = normalizedHost,
+            port = port,
+            telemetryAllAddresses = latestTelemetryAddresses.get(),
+            preference = preference,
+            initialDelayMs = 0L,
+            autoRetry = true
+        )
+    }
+
+    /**
+     * Updates cached telemetry.allAddresses and refreshes the liveness heartbeat timestamp.
+     * Subsequent live reconnects automatically fold these addresses into candidate ranking.
+     */
+    fun onTelemetryUpdate(allAddresses: List<String>) {
+        latestTelemetryAddresses.set(sanitizeAddresses(allAddresses))
+        lastHeartbeatAtMs = clockMs()
+    }
+
+    /**
+     * Refreshes heartbeat timestamp when non-telemetry keepalive frames arrive.
+     */
+    fun onHeartbeatReceived() {
+        lastHeartbeatAtMs = clockMs()
+    }
+
+    /**
+     * Pure candidate ranking driven strictly by explicit (host, port) inputs and RoutePreference.
+     * Deduplicates candidates deterministically while preserving tie-break priority:
+     * explicit primary -> telemetry.allAddresses -> matching discovered LAN endpoints.
+     */
+    fun rankCandidates(
+        host: String,
+        port: Int,
+        telemetryAllAddresses: List<String> = emptyList(),
+        preference: RoutePreference = routePreference
+    ): List<ConnectionCandidate> {
+        val normalizedHost = host.trim()
+        if (normalizedHost.isEmpty() || port !in 1..65535) return emptyList()
+
+        val primary = ConnectionCandidate(normalizedHost, port)
+        val ordered = LinkedHashSet<ConnectionCandidate>()
+
+        ordered += primary
+
+        sanitizeAddresses(telemetryAllAddresses).forEach { address ->
+            ordered += ConnectionCandidate(address, port)
+        }
+
+        lanDiscovery.currentEndpoints()
+            .asSequence()
+            .filter { it.port == port }
+            .map { it.host.trim() }
+            .filter { it.isNotEmpty() }
+            .forEach { lanHost ->
+                ordered += ConnectionCandidate(lanHost, port)
+            }
+
+        val uniqueList = ordered.toList()
+
+        return when (preference) {
+            RoutePreference.PRIMARY_FIRST -> {
+                val head = uniqueList.first()
+                val tail = uniqueList.drop(1).sortedBy { priorityForLanFirst(it.host) }
+                listOf(head) + tail
+            }
+            RoutePreference.LAN_FIRST -> {
+                uniqueList.sortedBy { priorityForLanFirst(it.host) }
+            }
+            RoutePreference.TAILSCALE_FIRST -> {
+                uniqueList.sortedBy { priorityForTailscaleFirst(it.host) }
+            }
+        }
+    }
+
+    /**
+     * Schedules background candidate cycling for the same host without mutating
+     * hostIpInput or currentTarget. Uses explicit telemetryAllAddresses when provided,
+     * falling back to the latest live telemetry addresses.
+     */
+    fun maybeScheduleAutoReconnect(
+        host: String,
+        port: Int,
+        telemetryAllAddresses: List<String>? = null,
+        preference: RoutePreference = routePreference
+    ) {
+        if (isUserDisconnected) return
+
+        val normalizedHost = host.trim()
+        if (normalizedHost.isEmpty() || port !in 1..65535) return
+
+        startCandidateEvaluation(
+            host = normalizedHost,
+            port = port,
+            telemetryAllAddresses = telemetryAllAddresses,
+            preference = preference,
+            initialDelayMs = baseReconnectDelayMs,
+            autoRetry = true
+        )
+    }
+
+    /**
+     * Starts a cancellable candidate sweep on candidateJob.
+     * Cancels any existing candidateJob and closes in-flight sockets before starting.
+     */
+    fun startCandidateEvaluation(
+        host: String,
+        port: Int,
+        telemetryAllAddresses: List<String>? = null,
+        preference: RoutePreference = routePreference,
+        initialDelayMs: Long = 0L,
+        autoRetry: Boolean = false
+    ) {
+        isUserDisconnected = false
+        cancelCandidateJobAndCloseInFlight()
+
+        val attemptOffset = if (initialDelayMs > 0L) 1 else 0
+
+        candidateJob = scope.launch(dispatcher) {
+            var attempt = 0
+            var nextDelayMs = initialDelayMs
+            var lastError: String? = null
+
+            try {
+                while (!isUserDisconnected) {
+                    currentCoroutineContext().ensureActive()
+
+                    if (nextDelayMs > 0L) {
+                        delay(nextDelayMs)
+                    }
+
+                    // Merge explicit override (if any) with the latest live telemetry addresses.
+                    val effectiveTelemetry = mergeTelemetryAddresses(telemetryAllAddresses)
+                    val candidates = rankCandidates(
+                        host = host,
+                        port = port,
+                        telemetryAllAddresses = effectiveTelemetry,
+                        preference = preference
+                    )
+                    if (candidates.isEmpty()) {
+                        _connectionState.value = ViewerConnectionState.Failed("No connection candidates available")
+                        return@launch
+                    }
+
+                    attempt++
+                    var connected = false
+
+                    for (candidate in candidates) {
+                        currentCoroutineContext().ensureActive()
+                        _connectionState.value = ViewerConnectionState.Connecting(candidate, attempt)
+
+                        val socket = tryOpenCandidate(candidate) { error ->
+                            lastError = error.message ?: error::class.simpleName
+                        }
+
+                        if (socket != null) {
+                            promoteActiveSocketAndStartSession(
+                                newSocket = socket,
+                                endpoint = candidate,
+                                reconnectAnchor = ConnectionCandidate(host.trim(), port),
+                                preference = preference
+                            )
+                            connected = true
+                            break
+                        }
+                    }
+
+                    if (connected || !autoRetry || attempt >= maxReconnectAttempts) {
+                        if (!connected) {
+                            _connectionState.value = ViewerConnectionState.Failed(lastError)
+                        }
+                        return@launch
+                    }
+
+                    nextDelayMs = computeBackoffMs(attempt + attemptOffset)
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    closeInFlightSocket()
+                }
+            }
+        }
+    }
+
+    /**
+     * Cancels failover and active session jobs and closes all sockets without erasing
+     * the user's saved hostIpInput or currentTarget.
+     */
+    fun disconnect() {
+        isUserDisconnected = true
+        cancelCandidateJobAndCloseInFlight()
+        cancelSessionJob()
+        closeActiveSocket()
+        activeEndpoint = null
+        _connectionState.value = ViewerConnectionState.Disconnected
+    }
+
+    private fun promoteActiveSocketAndStartSession(
+        newSocket: ClientSocket,
+        endpoint: ConnectionCandidate,
+        reconnectAnchor: ConnectionCandidate,
+        preference: RoutePreference
+    ) {
+        val previousSocket: ClientSocket?
+        val previousSession: Job?
+        synchronized(socketLock) {
+            previousSocket = activeSocket
+            previousSession = sessionJob
+            activeSocket = newSocket
+            if (inFlightSocket === newSocket) {
+                inFlightSocket = null
+            }
+            activeEndpoint = endpoint
+            lastHeartbeatAtMs = clockMs()
+        }
+
+        previousSession?.cancel()
+        if (previousSocket !== newSocket) {
+            previousSocket.closeQuietly()
+        }
+
+        _connectionState.value = ViewerConnectionState.Connected(endpoint)
+
+        sessionJob = scope.launch(dispatcher) {
+            monitorActiveSession(
+                socket = newSocket,
+                reconnectAnchor = reconnectAnchor,
+                preference = preference
+            )
+        }
+    }
+
+    private suspend fun monitorActiveSession(
+        socket: ClientSocket,
+        reconnectAnchor: ConnectionCandidate,
+        preference: RoutePreference
+    ) {
+        try {
+            coroutineScope {
+                val watchdog = if (heartbeatTimeoutMs > 0L) {
+                    launch {
+                        while (isActive) {
+                            val remainingMs = (lastHeartbeatAtMs + heartbeatTimeoutMs) - clockMs()
+                            if (remainingMs <= 0L) {
+                                handleTransportDrop(
+                                    droppedSocket = socket,
+                                    reconnectAnchor = reconnectAnchor,
+                                    preference = preference,
+                                    reason = "Heartbeat timeout after ${heartbeatTimeoutMs}ms"
+                                )
+                                break
+                            }
+                            delay(remainingMs)
+                        }
+                    }
+                } else {
+                    null
+                }
+
+                try {
+                    while (isActive) {
+                        val frame = socket.readFrame()
+                        if (frame == null) {
+                            handleTransportDrop(
+                                droppedSocket = socket,
+                                reconnectAnchor = reconnectAnchor,
+                                preference = preference,
+                                reason = "Socket EOF"
+                            )
+                            break
+                        }
+                        lastHeartbeatAtMs = clockMs()
+                        onFrameReceived(frame)
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    handleTransportDrop(
+                        droppedSocket = socket,
+                        reconnectAnchor = reconnectAnchor,
+                        preference = preference,
+                        reason = t.message ?: t::class.simpleName ?: "Socket error"
+                    )
+                } finally {
+                    watchdog?.cancel()
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        }
+    }
+
+    private fun handleTransportDrop(
+        droppedSocket: ClientSocket,
+        reconnectAnchor: ConnectionCandidate,
+        preference: RoutePreference,
+        reason: String
+    ) {
+        val shouldReconnect = synchronized(socketLock) {
+            // Ignore late EOF/errors from an already replaced or closed socket.
+            if (activeSocket !== droppedSocket) return@synchronized false
+            activeSocket = null
+            activeEndpoint = null
+            !isUserDisconnected
+        }
+
+        droppedSocket.closeQuietly()
+
+        if (!shouldReconnect) return
+
+        _connectionState.value = ViewerConnectionState.Failed(reason)
+
+        // Anchor reconnects on the saved target (host, port) without mutating hostIpInput/currentTarget.
+        val anchor = currentTarget ?: reconnectAnchor
+        maybeScheduleAutoReconnect(
+            host = anchor.host,
+            port = anchor.port,
+            telemetryAllAddresses = null, // pull freshest latestTelemetryAddresses on each attempt
+            preference = preference
+        )
+    }
+
+    private suspend fun tryOpenCandidate(
+        candidate: ConnectionCandidate,
+        onError: (Throwable) -> Unit
+    ): ClientSocket? {
+        var opened: ClientSocket? = null
+        return try {
+            opened = socketFactory.open(candidate)
+            synchronized(socketLock) {
+                inFlightSocket = opened
+            }
+            currentCoroutineContext().ensureActive()
+            opened
+        } catch (ce: CancellationException) {
+            opened.closeQuietly()
+            closeInFlightSocket()
+            throw ce
+        } catch (t: Throwable) {
+            opened.closeQuietly()
+            closeInFlightSocket()
+            onError(t)
+            null
+        }
+    }
+
+    private fun mergeTelemetryAddresses(explicit: List<String>?): List<String> {
+        val merged = LinkedHashSet<String>()
+        if (explicit != null) {
+            merged += sanitizeAddresses(explicit)
+        }
+        merged += latestTelemetryAddresses.get()
+        return merged.toList()
+    }
+
+    private fun sanitizeAddresses(addresses: List<String>): List<String> =
+        addresses
+            .asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .toList()
+
+    private fun priorityForLanFirst(host: String): Int = when (AddressClassifier.classify(host)) {
+        AddressClass.LAN -> 0
+        AddressClass.TAILSCALE -> 1
+        AddressClass.LOOPBACK -> 2
+        AddressClass.OTHER -> 3
+    }
+
+    private fun priorityForTailscaleFirst(host: String): Int = when (AddressClassifier.classify(host)) {
+        AddressClass.TAILSCALE -> 0
+        AddressClass.LAN -> 1
+        AddressClass.LOOPBACK -> 2
+        AddressClass.OTHER -> 3
+    }
+
+    private fun cancelCandidateJobAndCloseInFlight() {
+        candidateJob?.cancel()
+        candidateJob = null
+        closeInFlightSocket()
+    }
+
+    private fun cancelSessionJob() {
+        sessionJob?.cancel()
+        sessionJob = null
+    }
+
+    private fun closeInFlightSocket() {
+        val toClose: ClientSocket?
+        synchronized(socketLock) {
+            toClose = inFlightSocket
+            inFlightSocket = null
+        }
+        toClose.closeQuietly()
+    }
+
+    private fun closeActiveSocket() {
+        val toClose: ClientSocket?
+        synchronized(socketLock) {
+            toClose = activeSocket
+            activeSocket = null
+        }
+        toClose.closeQuietly()
+    }
+
+    private fun computeBackoffMs(step: Int): Long {
+        val shift = (step - 1).coerceIn(0, 10)
+        return min(baseReconnectDelayMs shl shift, maxReconnectDelayMs)
+    }
+
+    private fun ClientSocket?.closeQuietly() {
+        try {
+            this?.close()
+        } catch (_: Throwable) {
+            // Suppress close exceptions during teardown
+        }
+    }
+}
+
+class JvmSocketFactory(
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+) : SocketFactory {
+
+    override suspend fun open(candidate: ConnectionCandidate, timeoutMs: Int): ClientSocket =
+        withContext(ioDispatcher) {
+            suspendCancellableCoroutine { cont ->
+                val rawSocket = Socket()
+                cont.invokeOnCancellation {
+                    runCatching { rawSocket.close() }
+                }
+                try {
+                    rawSocket.connect(InetSocketAddress(candidate.host, candidate.port), timeoutMs)
+                    if (cont.isActive) {
+                        cont.resume(JvmClientSocket(rawSocket, ioDispatcher))
+                    } else {
+                        runCatching { rawSocket.close() }
+                    }
+                } catch (t: Throwable) {
+                    runCatching { rawSocket.close() }
+                    if (cont.isActive) {
+                        cont.resumeWithException(t)
+                    }
+                }
+            }
+        }
+}
+
+private class JvmClientSocket(
+    private val socket: Socket,
+    private val ioDispatcher: CoroutineDispatcher
+) : ClientSocket {
+    override val isClosed: Boolean
+        get() = socket.isClosed
+
+    override suspend fun readFrame(): ByteArray? = withContext(ioDispatcher) {
+        val input = socket.getInputStream()
+        val buffer = ByteArray(4096)
+        val bytesRead = input.read(buffer)
+        if (bytesRead < 0) null else buffer.copyOf(bytesRead)
+    }
+
+    override fun close() {
+        socket.close()
+    }
+}

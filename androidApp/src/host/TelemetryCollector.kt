@@ -1,4 +1,4 @@
-package com.example.remotemonitor.host
+package com.shamim.remotemonitor.host
 
 import android.app.ActivityManager
 import android.content.Context
@@ -13,16 +13,64 @@ import android.os.PowerManager
 import android.os.StatFs
 import android.os.SystemClock
 import android.provider.Settings
-import com.example.remotemonitor.network.FrameSocket
-import com.example.remotemonitor.protocol.CameraBrightnessMode
-import com.example.remotemonitor.protocol.CameraLens
-import com.example.remotemonitor.protocol.CameraSourceInfo
-import com.example.remotemonitor.protocol.StreamQuality
-import com.example.remotemonitor.protocol.VideoCodecMode
-import com.example.remotemonitor.protocol.WireMessage
+import com.shamim.remotemonitor.network.FrameSocket
+import com.shamim.remotemonitor.protocol.CameraBrightnessMode
+import com.shamim.remotemonitor.protocol.CameraLens
+import com.shamim.remotemonitor.protocol.CameraSourceInfo
+import com.shamim.remotemonitor.protocol.StreamQuality
+import com.shamim.remotemonitor.protocol.VideoCodecMode
+import com.shamim.remotemonitor.protocol.WireMessage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class TelemetryCollector(private val context: Context) {
     private val appContext = context.applicationContext
+
+    suspend fun collectAsync(
+        cameraStreaming: Boolean,
+        cameraLens: CameraLens,
+        screenStreaming: Boolean,
+        flashlightOn: Boolean,
+        streamQuality: StreamQuality,
+        audioStreaming: Boolean = false,
+        audioLevelDb: Float = -96f,
+        audioActive: Boolean = false,
+        motionTrackingEnabled: Boolean = false,
+        motionDetected: Boolean = false,
+        motionScore: Float = 0f,
+        activeCameraKey: String = "",
+        activeCameraLabel: String = "",
+        cameraZoomRatio: Float = 1f,
+        availableCameras: List<CameraSourceInfo> = emptyList(),
+        cameraBrightnessMode: CameraBrightnessMode = CameraBrightnessMode.AUTO,
+        sceneBrightnessPercent: Int = 0,
+        motionSensitivity: Int = 60,
+        motionSummaryEncoded: String = "",
+        videoCodecMode: VideoCodecMode = VideoCodecMode.H264,
+    ): WireMessage.TelemetrySnapshot = withContext(Dispatchers.IO) {
+        collect(
+            cameraStreaming = cameraStreaming,
+            cameraLens = cameraLens,
+            screenStreaming = screenStreaming,
+            flashlightOn = flashlightOn,
+            streamQuality = streamQuality,
+            audioStreaming = audioStreaming,
+            audioLevelDb = audioLevelDb,
+            audioActive = audioActive,
+            motionTrackingEnabled = motionTrackingEnabled,
+            motionDetected = motionDetected,
+            motionScore = motionScore,
+            activeCameraKey = activeCameraKey,
+            activeCameraLabel = activeCameraLabel,
+            cameraZoomRatio = cameraZoomRatio,
+            availableCameras = availableCameras,
+            cameraBrightnessMode = cameraBrightnessMode,
+            sceneBrightnessPercent = sceneBrightnessPercent,
+            motionSensitivity = motionSensitivity,
+            motionSummaryEncoded = motionSummaryEncoded,
+            videoCodecMode = videoCodecMode,
+        )
+    }
 
     fun collect(
         cameraStreaming: Boolean,
@@ -46,13 +94,9 @@ class TelemetryCollector(private val context: Context) {
         motionSummaryEncoded: String = "",
         videoCodecMode: VideoCodecMode = VideoCodecMode.H264,
     ): WireMessage.TelemetrySnapshot {
-        val deviceName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
-            runCatching {
-                Settings.Global.getString(appContext.contentResolver, Settings.Global.DEVICE_NAME)
-            }.getOrNull().orEmpty()
-        } else {
-            ""
-        }.ifBlank { Build.MODEL }
+        val deviceName = runCatching {
+            Settings.Global.getString(appContext.contentResolver, Settings.Global.DEVICE_NAME)
+        }.getOrNull().orEmpty().ifBlank { Build.MODEL }
 
         val batteryIntent = appContext.registerReceiver(
             null,

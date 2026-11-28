@@ -1,4 +1,4 @@
-package com.example.remotemonitor.host
+package com.shamim.remotemonitor.host
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -9,7 +9,9 @@ import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
 import android.graphics.Matrix
 import android.graphics.Rect
+import android.graphics.SurfaceTexture
 import android.graphics.YuvImage
+import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
@@ -22,9 +24,11 @@ import android.media.ImageReader
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.util.Range
+import android.view.Surface
 import androidx.camera.camera2.interop.cameraId
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -35,17 +39,25 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.scale
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
-import com.example.remotemonitor.analysis.LowLightEnhancer
-import com.example.remotemonitor.analysis.MotionAnalyzer
-import com.example.remotemonitor.analysis.MotionFrameResult
-import com.example.remotemonitor.protocol.CameraBrightnessMode
-import com.example.remotemonitor.protocol.CameraLens
-import com.example.remotemonitor.protocol.CameraSourceInfo
-import com.example.remotemonitor.protocol.MonitorEventType
-import com.example.remotemonitor.protocol.StreamQuality
-import com.example.remotemonitor.protocol.VideoCodecMode
-import com.example.remotemonitor.protocol.WireMessage
+import com.shamim.remotemonitor.analysis.AdaptiveStreamController
+import com.shamim.remotemonitor.analysis.AdaptiveStreamProfile
+import com.shamim.remotemonitor.analysis.LowLightEnhancer
+import com.shamim.remotemonitor.analysis.MotionAnalyzer
+import com.shamim.remotemonitor.analysis.MotionFrameResult
+import com.shamim.remotemonitor.analysis.PresenceAssessment
+import com.shamim.remotemonitor.analysis.VisualMotionObservation
+import com.shamim.remotemonitor.neural.FaceAnalysisFrame
+import com.shamim.remotemonitor.protocol.CameraBrightnessMode
+import com.shamim.remotemonitor.protocol.CameraLens
+import com.shamim.remotemonitor.protocol.CameraSourceInfo
+import com.shamim.remotemonitor.protocol.H264AccessUnit
+import com.shamim.remotemonitor.protocol.MonitorEventType
+import com.shamim.remotemonitor.protocol.StreamQuality
+import com.shamim.remotemonitor.protocol.VideoCodecMode
+import com.shamim.remotemonitor.protocol.WireCodec
+import com.shamim.remotemonitor.protocol.WireMessage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,6 +86,8 @@ class CameraStreamer(
     private val onMotionState: (MotionFrameResult) -> Unit,
     private val onMotionEvent: (WireMessage.MonitorEvent) -> Unit,
     private val onStatusChange: (CameraRuntimeInfo) -> Unit,
+    onFacesAnalyzed: ((FaceAnalysisFrame) -> Unit)? = null,
+    private val onVisualPresenceEvaluate: ((VisualMotionObservation) -> PresenceAssessment)? = null,
 ) {
     private data class CameraEntry(
         val key: String,
@@ -104,11 +118,127 @@ class CameraStreamer(
     private val bindSeq = AtomicInteger(0)
     private val motionAnalyzer = MotionAnalyzer(sensitivity = 60)
     private val sceneVisionAnalyzer = SceneVisionAnalyzer()
-    private val h264Encoder = H264HardwareEncoder(onEncodedPacket = onH264Frame)
+
+    init {
+        sceneVisionAnalyzer.onFacesAnalyzed = onFacesAnalyzed
+    }
+    private val eglAnalysisBridge = EglAnalysisBridge()
+    private val eglPipelineLock = Any()
+    @Volatile
+    private var eglPipeline: CameraEglPipeline? = null
+    private var localPreviewSurface: Surface? = null
+    private var localPreviewWidth: Int = 0
+    private var localPreviewHeight: Int = 0
+    private var camera2ActiveSurface: Surface? = null
+
+    private val zeroCopyLumaBuffer = ByteArray(64 * 48)
+
+    private fun getOrCreateEglPipelineLocked(encoderW: Int, encoderH: Int): CameraEglPipeline {
+        val (analysisW, analysisH) = EglAnalysisBridge.computeMatchedAnalysisSize(
+            encoderWidth = encoderW.coerceAtLeast(16),
+            encoderHeight = encoderH.coerceAtLeast(16),
+            maxWidth = 480,
+        )
+        val existing = eglPipeline
+        if (existing != null &&
+            !existing.isReleased &&
+            existing.analysisWidth == analysisW &&
+            existing.analysisHeight == analysisH
+        ) {
+            return existing
+        }
+        if (existing != null) {
+            eglPipeline = null
+            runCatching { existing.swapEncoderSurface(null, 0, 0) }
+            runCatching { existing.setPreviewSurface(null, 0, 0) }
+            runCatching { existing.release() }
+        }
+        val created = CameraEglPipeline(
+            analysisWidth = analysisW,
+            analysisHeight = analysisH,
+            analysisIntervalMs = 250L,
+        ) { image, releaseGate ->
+            try {
+                val now = SystemClock.elapsedRealtime()
+                val extractedOk = synchronized(zeroCopyLumaBuffer) {
+                    StreamingFormatChecker.extractLumaGridDirect(image, 64, 48, zeroCopyLumaBuffer)
+                }
+
+                if (motionTrackingEnabled && extractedOk && ((now - lastMotionAnalyzeElapsedMs) >= MOTION_INTERVAL_MS)) {
+                    lastMotionAnalyzeElapsedMs = now
+                    val lumaCopy = synchronized(zeroCopyLumaBuffer) { zeroCopyLumaBuffer.copyOf() }
+                    runMotionAnalysisDirect(lumaCopy, now)
+                }
+
+                val (inputImage, bitmap) = eglAnalysisBridge.rgbaImageToInputImage(image)
+
+                // Release EGL surface / ImageReader buffer IMMEDIATELY in <1ms
+                releaseGate()
+
+                val diag = h264Encoder.getDiagnostics()
+                val curEncoderW = diag.configuredWidth.coerceAtLeast(1)
+                val curEncoderH = diag.configuredHeight.coerceAtLeast(1)
+                sceneVisionAnalyzer.analyzeEglFrame(
+                    inputImage = inputImage,
+                    bitmap = bitmap,
+                    encoderWidth = curEncoderW,
+                    encoderHeight = curEncoderH,
+                ) {}
+            } catch (e: Throwable) {
+                Log.w(TAG, "EGL pipeline analysis error: ${e.message}")
+                releaseGate()
+            }
+        }
+        eglPipeline = created
+        applyProfileToPipeline(created, adaptiveProfile)
+        val preview = localPreviewSurface
+        if (preview != null && preview.isValid && localPreviewWidth > 0 && localPreviewHeight > 0) {
+            runCatching { created.setPreviewSurface(preview, localPreviewWidth, localPreviewHeight) }
+        }
+        return created
+    }
+
+    private fun releaseEglPipeline() {
+        synchronized(eglPipelineLock) {
+            val existing = eglPipeline
+            eglPipeline = null
+            if (existing != null) {
+                runCatching { existing.swapEncoderSurface(null, 0, 0) }
+                runCatching { existing.setPreviewSurface(null, 0, 0) }
+                runCatching { existing.release() }
+            }
+        }
+    }
+
+    fun attachLocalPreviewSurface(surface: Surface?, width: Int, height: Int) {
+        mainExecutor.execute {
+            synchronized(eglPipelineLock) {
+                localPreviewSurface = surface
+                localPreviewWidth = width
+                localPreviewHeight = height
+                eglPipeline?.takeIf { !it.isReleased }?.setPreviewSurface(surface, width, height)
+            }
+        }
+    }
+
+    private val h264Encoder = H264HardwareEncoder(
+        onEncodedPacket = { unit ->
+            lastFrameElapsedMs = SystemClock.elapsedRealtime()
+            val legacyUnit = H264AccessUnit(
+                width = unit.width,
+                height = unit.height,
+                flags = unit.flags,
+                ptsUs = unit.ptsUs,
+                data = unit.data,
+            )
+            onH264Frame(WireCodec.encodeH264AccessUnit(legacyUnit))
+        }
+    )
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var boundCamera: Camera? = null
     private var activityLifecycleOwner: LifecycleOwner? = null
+    private var activityLifecycleObserver: LifecycleEventObserver? = null
     private var serviceLifecycleOwner: LifecycleOwner? = null
     private var serviceHasCameraFgs: Boolean = false
 
@@ -134,8 +264,13 @@ class CameraStreamer(
     private var desiredZoomRatio: Float = 1f
     private var desiredStreaming: Boolean = false
     private var desiredTorchOn: Boolean = false
+    @Volatile
     private var lastFrameElapsedMs: Long = 0L
+    @Volatile
+    private var lastStartElapsedMs: Long = 0L
     private var lastMotionAnalyzeElapsedMs: Long = 0L
+    private val initWakeLockLock = Any()
+    private var initWakeLock: PowerManager.WakeLock? = null
 
     @Volatile
     private var brightnessMode: CameraBrightnessMode = CameraBrightnessMode.AUTO
@@ -152,8 +287,19 @@ class CameraStreamer(
     private var enhancePixelBuffer: IntArray = IntArray(0)
     private val enhanceBufferLock = Any()
 
+    private var motionPixelBuffer: IntArray = IntArray(64 * 48)
+    private var motionLumaBuffer: ByteArray = ByteArray(64 * 48)
+    private val motionBufferLock = Any()
+
     @Volatile
     private var streamQuality: StreamQuality = StreamQuality.MEDIUM
+
+    @Volatile
+    private var adaptiveProfile: AdaptiveStreamProfile =
+        AdaptiveStreamController.defaultProfile(StreamQuality.MEDIUM)
+
+    @Volatile
+    private var previousGridMeanLuma: Float = -1f
 
     @Volatile
     private var videoCodecMode: VideoCodecMode = VideoCodecMode.H264
@@ -166,7 +312,14 @@ class CameraStreamer(
     val surfaceRequest: StateFlow<SurfaceRequest?> = _surfaceRequest.asStateFlow()
 
     @Volatile
+    private var previewConsumerAttached: Boolean = false
+
+    @Volatile
     var isStreaming: Boolean = false
+        private set
+
+    @Volatile
+    var isStarting: Boolean = false
         private set
 
     init {
@@ -185,13 +338,49 @@ class CameraStreamer(
     fun getSceneBrightnessPercent(): Int = latestSceneBrightnessPercent
     fun getMotionSensitivity(): Int = motionAnalyzer.getSensitivity()
     fun getVideoCodecMode(): VideoCodecMode = videoCodecMode
+    fun getLastFrameElapsedMs(): Long = lastFrameElapsedMs
+    fun getLastStartElapsedMs(): Long = lastStartElapsedMs
+
+    fun applyAdaptiveProfile(profile: AdaptiveStreamProfile) {
+        adaptiveProfile = profile
+        if (videoCodecMode == VideoCodecMode.H264) {
+            h264Encoder.updateBitrate(profile.h264BitrateBps)
+        }
+        sceneVisionAnalyzer.setAdaptiveThrottle(
+            intervalMultiplier = profile.visionIntervalMultiplier,
+            skipHeavyPasses = profile.skipHeavyVisionPasses,
+        )
+        applyProfileToPipeline(eglPipeline, profile)
+    }
+
+    private fun applyProfileToPipeline(
+        pipeline: CameraEglPipeline?,
+        profile: AdaptiveStreamProfile
+    ) {
+        val p = pipeline?.takeIf { !it.isReleased } ?: return
+        p.setEncoderTargetFps(profile.h264Fps)
+        p.setPreviewDrawEnabled(profile.previewEnabled)
+    }
 
     fun setVideoCodecMode(mode: VideoCodecMode): Pair<Boolean, String> {
+        val changed = videoCodecMode != mode
         videoCodecMode = mode
         if (mode == VideoCodecMode.H264) {
             h264Encoder.requestKeyFrame()
         } else {
-            h264Encoder.release()
+            mainExecutor.execute {
+                synchronized(eglPipelineLock) {
+                    eglPipeline?.takeIf { !it.isReleased }?.swapEncoderSurface(null, 0, 0)
+                }
+                h264Encoder.release()
+            }
+        }
+        if (changed && desiredStreaming && isStreaming) {
+            mainExecutor.execute {
+                if (desiredStreaming && isStreaming) {
+                    startCurrentEntry()
+                }
+            }
         }
         return true to "Video codec set to ${mode.label}"
     }
@@ -213,7 +402,7 @@ class CameraStreamer(
             emptyList()
         }
         catalogEntries = discovered
-        if (activeEntry == null && discovered.isNotEmpty()) {
+        if ((activeEntry == null) && discovered.isNotEmpty()) {
             activeEntry = try {
                 resolveEntryForPreset(activeLens)?.first
             } catch (e: Exception) {
@@ -222,10 +411,10 @@ class CameraStreamer(
             }
         }
         val summary = try {
-            discovered.joinToString(" | ") {
-                "${it.label} [key=${it.key}, zoom=${"%.1f".format(it.minZoom)}..${"%.1f".format(it.maxZoom)}]"
+            discovered.joinToString(" | ") { (key, _, _, _, _, _, minZoom, maxZoom, _, label) ->
+                "$label [key=$key, zoom=${"%.1f".format(minZoom)}..${"%.1f".format(maxZoom)}]"
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             "${discovered.size} cameras"
         }
         Log.i(TAG, "Camera Catalog (${discovered.size}): $summary")
@@ -239,13 +428,14 @@ class CameraStreamer(
 
     fun setQuality(quality: StreamQuality) {
         streamQuality = quality
+        adaptiveProfile = AdaptiveStreamController.defaultProfile(quality)
     }
 
     fun setBrightnessMode(mode: CameraBrightnessMode): Pair<Boolean, String> {
         brightnessMode = mode
         smoothedMeanLuma = -1f
         val cxCam = boundCamera
-        if (isStreaming && cxCam != null) {
+        if (isStreaming && (cxCam != null)) {
             mainExecutor.execute {
                 if (boundCamera === cxCam) {
                     applyCameraXBrightness(cxCam)
@@ -254,8 +444,8 @@ class CameraStreamer(
         }
         val c2Session = camera2Session
         val c2Device = camera2Device
-        val c2Surface = camera2ImageReader?.surface
-        if (isStreaming && c2Session != null && c2Device != null && c2Surface != null) {
+        val c2Surface = camera2ActiveSurface
+        if (isStreaming && (c2Session != null) && (c2Device != null) && (c2Surface != null)) {
             applyCamera2RepeatingRequest(c2Device, c2Session, c2Surface)
         }
         val msg = "Camera brightness set to ${mode.label}"
@@ -279,11 +469,16 @@ class CameraStreamer(
         }
     }
 
+    fun hasBackgroundCameraCapability(): Boolean =
+        serviceHasCameraFgs && isOwnerStarted(serviceLifecycleOwner)
+
     fun attachServiceLifecycle(owner: LifecycleOwner?, hasCameraFgs: Boolean) {
         mainExecutor.execute {
+            val prevServiceReady = serviceHasCameraFgs && isOwnerStarted(serviceLifecycleOwner)
             serviceLifecycleOwner = owner
-            serviceHasCameraFgs = owner != null && hasCameraFgs
-            if (owner == null && isStreaming && activityLifecycleOwner == null) {
+            serviceHasCameraFgs = (owner != null) && hasCameraFgs
+            val nowServiceReady = serviceHasCameraFgs && isOwnerStarted(serviceLifecycleOwner)
+            if ((owner == null) && isStreaming && (activityLifecycleOwner == null)) {
                 isStreaming = false
                 boundCamera = null
                 _surfaceRequest.value = null
@@ -292,19 +487,45 @@ class CameraStreamer(
                 cameraProvider = null
                 closeDirectCamera2()
                 shutdownAnalysisExecutor()
+                releaseEglPipeline()
+                h264Encoder.release()
+                eglAnalysisBridge.release()
+                camera2ActiveSurface = null
+            } else if (!prevServiceReady && nowServiceReady && desiredStreaming && !isStreaming) {
+                startCurrentEntry()
+            }
+        }
+    }
+
+    fun setPreviewConsumerAttached(attached: Boolean) {
+        mainExecutor.execute {
+            if (previewConsumerAttached == attached) return@execute
+            previewConsumerAttached = attached
+            if (!attached) {
+                _surfaceRequest.value = null
+            }
+            if (desiredStreaming && isStreaming && (camera2Device == null)) {
+                startCurrentEntry()
             }
         }
     }
 
     fun attachLifecycleOwner(owner: LifecycleOwner?) {
         mainExecutor.execute {
+            val prevOwner = activityLifecycleOwner
+            val prevObserver = activityLifecycleObserver
+            if ((prevOwner != null) && (prevObserver != null)) {
+                runCatching { prevOwner.lifecycle.removeObserver(prevObserver) }
+            }
+            activityLifecycleObserver = null
             activityLifecycleOwner = owner
+
             if (owner == null) {
                 _surfaceRequest.value = null
                 if (desiredStreaming) {
                     if (serviceHasCameraFgs && isOwnerStarted(serviceLifecycleOwner)) {
                         startCurrentEntry()
-                    } else if (isStreaming && camera2Device == null) {
+                    } else if (isStreaming && (camera2Device == null)) {
                         isStreaming = false
                         boundCamera = null
                         val provider = cameraProvider
@@ -312,8 +533,33 @@ class CameraStreamer(
                         cameraProvider = null
                     }
                 }
-            } else if (desiredStreaming) {
-                startCurrentEntry()
+            } else {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (activityLifecycleOwner !== owner) return@LifecycleEventObserver
+                    when (event) {
+                        Lifecycle.Event.ON_STOP -> {
+                            _surfaceRequest.value = null
+                            if (desiredStreaming && (camera2Device == null)) {
+                                if (serviceHasCameraFgs && isOwnerStarted(serviceLifecycleOwner)) {
+                                    startCurrentEntry()
+                                }
+                            }
+                        }
+                        Lifecycle.Event.ON_START -> {
+                            if (desiredStreaming && (camera2Device == null) &&
+                                (!isStreaming || previewConsumerAttached)
+                            ) {
+                                startCurrentEntry()
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
+                activityLifecycleObserver = observer
+                runCatching { owner.lifecycle.addObserver(observer) }
+                if (desiredStreaming) {
+                    startCurrentEntry()
+                }
             }
         }
     }
@@ -321,7 +567,7 @@ class CameraStreamer(
     fun start(lens: CameraLens = activeLens, onComplete: ((Boolean, String) -> Unit)? = null) {
         if (catalogEntries.isEmpty()) refreshCatalog()
         val existing = activeEntry
-        val (entry, defaultZoom) = if (existing != null && classifyPreset(existing) == lens) {
+        val (entry, defaultZoom) = if ((existing != null) && (classifyPreset(existing) == lens)) {
             existing to desiredZoomRatio
         } else {
             resolveEntryForPreset(lens) ?: run {
@@ -342,13 +588,14 @@ class CameraStreamer(
     ) {
         if (catalogEntries.isEmpty()) refreshCatalog()
         val trimmed = target.trim()
-        val explicitEntry = catalogEntries.firstOrNull {
-            it.key.equals(trimmed, ignoreCase = true) ||
-                it.cameraId.equals(trimmed, ignoreCase = true)
+        val explicitEntry = catalogEntries.firstOrNull { (key, _, cameraId) ->
+            key.equals(trimmed, ignoreCase = true) ||
+                    cameraId.equals(trimmed, ignoreCase = true)
         }
         if (explicitEntry != null) {
             val preset = classifyPreset(explicitEntry)
-            val targetZoom = if (preset == CameraLens.ULTRA_WIDE && explicitEntry.minZoom < 0.95f) {
+            val targetZoom =
+                if ((preset == CameraLens.ULTRA_WIDE) && (explicitEntry.minZoom < 0.95f)) {
                 explicitEntry.minZoom
             } else {
                 1f.coerceIn(explicitEntry.minZoom, explicitEntry.maxZoom)
@@ -360,7 +607,7 @@ class CameraStreamer(
                 startEntry(explicitEntry, targetZoom, onComplete)
             } else {
                 val msg = "Camera selected: ${explicitEntry.label}"
-                emitStatus(false, msg)
+                emitStatus(streaming = false, message = msg)
                 onComplete?.invoke(true, msg)
             }
             return
@@ -380,7 +627,7 @@ class CameraStreamer(
             startEntry(entry, desiredZoomRatio, onComplete)
         } else {
             val msg = "Camera selected: ${entry.label}"
-            emitStatus(false, msg)
+            emitStatus(streaming = false, message = msg)
             onComplete?.invoke(true, msg)
         }
     }
@@ -395,39 +642,35 @@ class CameraStreamer(
 
     fun setZoomRatio(requestedZoom: Float): Pair<Boolean, String> {
         val entry = activeEntry
-        val clamped = if (entry != null) {
-            requestedZoom.coerceIn(entry.minZoom, entry.maxZoom)
-        } else {
-            requestedZoom.coerceIn(0.5f, 10f)
+        val clamped = entry?.let { (_, _, _, _, _, _, minZoom, maxZoom) ->
+            requestedZoom.coerceIn(minZoom, maxZoom)
         }
+            ?: requestedZoom.coerceIn(0.5f, 10f)
         desiredZoomRatio = clamped
 
         val cxCam = boundCamera
-        if (isStreaming && cxCam != null) {
+        if (isStreaming && (cxCam != null)) {
             val range = cxCam.cameraInfo.zoomState.value
-            val finalZoom = if (range != null) {
-                clamped.coerceIn(range.minZoomRatio, range.maxZoomRatio)
-            } else {
-                clamped
-            }
+            val finalZoom =
+                range?.let { clamped.coerceIn(it.minZoomRatio, it.maxZoomRatio) } ?: clamped
             desiredZoomRatio = finalZoom
             cxCam.cameraControl.setZoomRatio(finalZoom)
             val msg = "Zoom set to ${"%.1f".format(finalZoom)}x (${getActiveLabel()})"
-            emitStatus(true, msg)
+            emitStatus(streaming = true, message = msg)
             return true to msg
         }
 
         val c2Session = camera2Session
         val c2Device = camera2Device
-        val c2Surface = camera2ImageReader?.surface
-        if (isStreaming && c2Session != null && c2Device != null && c2Surface != null) {
+        val c2Surface = camera2ActiveSurface
+        if (isStreaming && (c2Session != null) && (c2Device != null) && (c2Surface != null)) {
             val ok = applyCamera2RepeatingRequest(c2Device, c2Session, c2Surface)
             val msg = if (ok) {
                 "Zoom set to ${"%.1f".format(clamped)}x (${getActiveLabel()})"
             } else {
                 "Zoom not supported on ${getActiveLabel()}"
             }
-            emitStatus(true, msg)
+            emitStatus(streaming = true, message = msg)
             return ok to msg
         }
 
@@ -439,7 +682,7 @@ class CameraStreamer(
     fun setTorch(enabled: Boolean): Pair<Boolean, String> {
         desiredTorchOn = enabled
         val camera = boundCamera
-        if (isStreaming && camera != null) {
+        if (isStreaming && (camera != null)) {
             return if (camera.cameraInfo.hasFlashUnit()) {
                 camera.cameraControl.enableTorch(enabled)
                 true to if (enabled) "Flashlight ON" else "Flashlight OFF"
@@ -450,8 +693,8 @@ class CameraStreamer(
         }
         val c2Session = camera2Session
         val c2Device = camera2Device
-        val c2Surface = camera2ImageReader?.surface
-        if (isStreaming && c2Session != null && c2Device != null && c2Surface != null) {
+        val c2Surface = camera2ActiveSurface
+        if (isStreaming && (c2Session != null) && (c2Device != null) && (c2Surface != null)) {
             if (enabled && !camera2HasFlash) {
                 desiredTorchOn = false
                 return false to "Active lens has no flash unit"
@@ -465,17 +708,17 @@ class CameraStreamer(
             }
         }
 
-        val cameraManager = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+        val cameraManager = (appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager)
             ?: return false to "CameraManager unavailable"
         return try {
             val flashCamId = cameraManager.cameraIdList.firstOrNull { id ->
                 val chars = cameraManager.getCameraCharacteristics(id)
-                val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-                val isBack = chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+                val hasFlash = chars[CameraCharacteristics.FLASH_INFO_AVAILABLE] == true
+                val isBack =
+                    chars[CameraCharacteristics.LENS_FACING] == CameraCharacteristics.LENS_FACING_BACK
                 hasFlash && isBack
             } ?: cameraManager.cameraIdList.firstOrNull { id ->
-                cameraManager.getCameraCharacteristics(id)
-                    .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                cameraManager.getCameraCharacteristics(id)[CameraCharacteristics.FLASH_INFO_AVAILABLE] == true
             }
 
             if (flashCamId == null) {
@@ -492,33 +735,69 @@ class CameraStreamer(
     }
 
     fun stop(notify: Boolean = true) {
-        bindSeq.incrementAndGet()
+        val stopSeq = bindSeq.incrementAndGet()
         val wasStreaming = isStreaming || desiredStreaming
         desiredStreaming = false
         desiredTorchOn = false
+        isStarting = false
         isStreaming = false
+        lastFrameElapsedMs = 0L
+        lastStartElapsedMs = 0L
         boundCamera = null
         _surfaceRequest.value = null
         lastMotionDetected = false
         smoothedMeanLuma = -1f
         motionAnalyzer.reset()
         sceneVisionAnalyzer.release()
-        h264Encoder.release()
+        releaseInitWakeLock()
         onMotionState(clearedMotionResult())
         mainExecutor.execute {
-            // Unbind CameraX use-cases first, then clear the provider reference
+            if (stopSeq != bindSeq.get()) return@execute
+            // Unbind CameraX use-cases and close Camera2 FIRST so no camera frames hit released surfaces.
             val provider = cameraProvider
             runCatching { provider?.unbindAll() }
             cameraProvider = null
-            // Close Camera2 path
             closeDirectCamera2()
+            releaseEglPipeline()
+            h264Encoder.release()
+            eglAnalysisBridge.release()
+            camera2ActiveSurface = null
             // Best-effort: extinguish any CameraManager torch left on by setTorch().
             turnOffAllTorches()
             // Shutdown the analysis executor to release its thread
             shutdownAnalysisExecutor()
         }
         if (notify && wasStreaming) {
-            emitStatus(false, "Camera stream stopped")
+            emitStatus(streaming = false, message = "Camera stream stopped")
+        }
+    }
+
+    private fun acquireInitWakeLock() {
+        synchronized(initWakeLockLock) {
+            runCatching {
+                val existing = initWakeLock
+                if ((existing != null) && existing.isHeld) {
+                    existing.acquire(CAMERA_INIT_WAKE_LOCK_TIMEOUT_MS)
+                    return
+                }
+                val pm =
+                    (appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager) ?: return
+                val lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RemoteMonitor:CameraInit").apply {
+                    setReferenceCounted(false)
+                    acquire(CAMERA_INIT_WAKE_LOCK_TIMEOUT_MS)
+                }
+                initWakeLock = lock
+            }
+        }
+    }
+
+    private fun releaseInitWakeLock() {
+        synchronized(initWakeLockLock) {
+            val lock = initWakeLock
+            initWakeLock = null
+            runCatching {
+                if (lock?.isHeld == true) lock.release()
+            }
         }
     }
 
@@ -533,6 +812,11 @@ class CameraStreamer(
         onComplete: ((Boolean, String) -> Unit)?,
     ) {
         val requestSeq = bindSeq.incrementAndGet()
+        isStarting = true
+        lastFrameElapsedMs = 0L
+        lastStartElapsedMs = SystemClock.elapsedRealtime()
+        acquireInitWakeLock()
+
         mainExecutor.execute {
             if (requestSeq != bindSeq.get()) {
                 onComplete?.invoke(false, "Superseded by newer camera request")
@@ -542,27 +826,56 @@ class CameraStreamer(
             val activityOwner = activityLifecycleOwner
             val serviceOwner = serviceLifecycleOwner
             val activityVisible = isOwnerStarted(activityOwner)
-            val serviceReady = serviceHasCameraFgs && isOwnerStarted(serviceOwner)
+            val serviceStarted = isOwnerStarted(serviceOwner)
+            val hasCameraPerm = ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.CAMERA,
+            ) == PackageManager.PERMISSION_GRANTED
+            val screenInteractive = (appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+                ?.isInteractive ?: true
 
-            val (chosenOwner, attachPreview) = when {
-                activityVisible && activityOwner != null -> activityOwner to true
-                serviceReady && serviceOwner != null -> serviceOwner to false
-                else -> {
-                    desiredStreaming = false
-                    onComplete?.invoke(
-                        false,
-                        "Host screen is locked or backgrounded - wake/open Host app to start camera",
-                    )
-                    return@execute
-                }
+            val (route, attachPreview, failureReason) = BackgroundCameraPolicy.resolveStartRoute(
+                CameraStartContext(
+                    hasCameraPermission = hasCameraPerm,
+                    activityStarted = activityVisible && (activityOwner != null),
+                    previewConsumerAttached = previewConsumerAttached,
+                    serviceStarted = serviceStarted && (serviceOwner != null),
+                    serviceHasCameraFgs = serviceHasCameraFgs,
+                    screenLockedOrBackgrounded = !activityVisible || !screenInteractive,
+                ),
+            )
+
+            if (route == CameraStartRoute.REJECT) {
+                isStarting = false
+                desiredStreaming = false
+                isStreaming = false
+                releaseInitWakeLock()
+                val reason = failureReason ?: BackgroundCameraPolicy.ERROR_SERVICE_NOT_ACTIVE
+                emitStatus(streaming = false, message = reason)
+                onComplete?.invoke(false, reason)
+                return@execute
             }
 
             desiredStreaming = true
             motionAnalyzer.reset()
             closeDirectCamera2()
 
-            // Physical sub-cameras (logicalId/physicalId) require direct Camera2 OutputConfiguration.setPhysicalCameraId.
-            if (entry.physicalId != null) {
+            // Direct Camera2 path for physical sub-cameras or background service start without CameraX FGS flag.
+            if ((entry.physicalId != null) || (route == CameraStartRoute.DIRECT_CAMERA2_BACKGROUND)) {
+                val provider = cameraProvider
+                runCatching { provider?.unbindAll() }
+                cameraProvider = null
+                boundCamera = null
+                _surfaceRequest.value = null
+                openDirectCamera2(entry, zoomRatio, requestSeq, onComplete)
+                return@execute
+            }
+
+            val chosenOwner = when (route) {
+                CameraStartRoute.ACTIVITY_CAMERAX -> activityOwner ?: serviceOwner
+                CameraStartRoute.SERVICE_FGS_CAMERAX -> serviceOwner ?: activityOwner
+            }
+            if (chosenOwner == null) {
                 val provider = cameraProvider
                 runCatching { provider?.unbindAll() }
                 cameraProvider = null
@@ -584,7 +897,8 @@ class CameraStreamer(
                         cameraProvider = provider
 
                         val selector = buildCameraXSelectorForId(entry.cameraId)
-                        val cameraXSupportsId = runCatching { provider.hasCamera(selector) }.getOrDefault(false)
+                        val cameraXSupportsId =
+                            runCatching { provider.hasCamera(selector) }.getOrDefault(defaultValue = false)
 
                         if (!cameraXSupportsId) {
                             // Many Samsung / OEM rear wide/ultra-wide IDs are hidden from CameraX but work via direct Camera2!
@@ -597,68 +911,110 @@ class CameraStreamer(
                             return@addListener
                         }
 
-                        val analysis = ImageAnalysis.Builder()
-                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                            .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
-                            .build()
-
-                        val executor = getOrCreateAnalysisExecutor()
-                        analysis.setAnalyzer(executor) { imageProxy ->
-                            var sourceBitmap: Bitmap? = null
-                            var transformed: Bitmap? = null
-                            var enhanced: Bitmap? = null
-                            try {
-                                val quality = streamQuality
-                                val now = SystemClock.elapsedRealtime()
-                                if (now - lastFrameElapsedMs < quality.cameraIntervalMs) return@setAnalyzer
-                                lastFrameElapsedMs = now
-
-                                sourceBitmap = imageProxy.toBitmap()
-                                val rotation = imageProxy.imageInfo.rotationDegrees
-                                transformed = scaleAndRotate(sourceBitmap, rotation, quality.cameraMaxWidth)
-                                enhanced = enhanceBitmapForLowLight(transformed)
-
-                                if (motionTrackingEnabled && now - lastMotionAnalyzeElapsedMs >= MOTION_INTERVAL_MS) {
-                                    lastMotionAnalyzeElapsedMs = now
-                                    runMotionAnalysis(enhanced, now)
-                                }
-
-                                encodeAndEmitFrame(enhanced, quality)
-                            } catch (_: Throwable) {
-                                // Ignore transient frame conversion issues.
-                            } finally {
-                                if (enhanced != null && enhanced !== transformed && enhanced !== sourceBitmap) {
-                                    runCatching { enhanced.recycle() }
-                                }
-                                if (transformed != null && transformed !== sourceBitmap) {
-                                    runCatching { transformed.recycle() }
-                                }
-                                runCatching { sourceBitmap?.recycle() }
-                                runCatching { imageProxy.close() }
-                            }
+                        provider.unbindAll()
+                        synchronized(eglPipelineLock) {
+                            eglPipeline?.takeIf { !it.isReleased }?.swapEncoderSurface(null, 0, 0)
                         }
 
-                        provider.unbindAll()
-                        val camera = if (attachPreview) {
+                        val targetW = adaptiveProfile.cameraMaxWidth.coerceIn(640, 1920) and -2
+                        val targetH = (((targetW * 9) / 16) and -2).coerceAtLeast(360)
+                        val encSurf = if (videoCodecMode == VideoCodecMode.H264) {
+                            h264Encoder.prepareSurfaceInput(targetW, targetH, adaptiveProfile.h264BitrateBps, adaptiveProfile.h264Fps)
+                        } else null
+
+                        val camera = if (encSurf != null) {
+                            val inputSurf = synchronized(eglPipelineLock) {
+                                val pipeline = getOrCreateEglPipelineLocked(targetW, targetH)
+                                pipeline.swapEncoderSurface(encSurf, targetW, targetH)
+                                pipeline.eglInputSurface
+                            }
+                            camera2ActiveSurface = inputSurf
                             val preview = Preview.Builder().build().apply {
                                 setSurfaceProvider { request ->
-                                    _surfaceRequest.value = request
+                                    synchronized(eglPipelineLock) {
+                                        val activePipeline = eglPipeline?.takeIf { !it.isReleased }
+                                        if (activePipeline == null) {
+                                            request.willNotProvideSurface()
+                                            return@synchronized
+                                        }
+                                        val surf = activePipeline.eglInputSurface
+                                        activePipeline.setCameraBufferSize(
+                                            width = request.resolution.width,
+                                            height = request.resolution.height,
+                                            mirror = !entry.isBack,
+                                        )
+                                        request.provideSurface(surf, mainExecutor) { _ -> }
+                                    }
                                 }
                             }
-                            provider.bindToLifecycle(chosenOwner, selector, preview, analysis)
-                        } else {
                             _surfaceRequest.value = null
-                            provider.bindToLifecycle(chosenOwner, selector, analysis)
+                            provider.bindToLifecycle(chosenOwner, selector, preview)
+                        } else {
+                            val analysis = ImageAnalysis.Builder()
+                                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                                .build()
+
+                            val executor = getOrCreateAnalysisExecutor()
+                            analysis.setAnalyzer(executor) { imageProxy ->
+                                var sourceBitmap: Bitmap? = null
+                                var transformed: Bitmap? = null
+                                var enhanced: Bitmap? = null
+                                try {
+                                    val profile = adaptiveProfile
+                                    val now = SystemClock.elapsedRealtime()
+                                    if ((now - lastFrameElapsedMs) < profile.cameraIntervalMs) return@setAnalyzer
+                                    lastFrameElapsedMs = now
+
+                                    sourceBitmap = imageProxy.toBitmap()
+                                    val rotation = imageProxy.imageInfo.rotationDegrees
+                                    transformed = scaleAndRotate(sourceBitmap, rotation, profile.cameraMaxWidth)
+                                    enhanced = enhanceBitmapForLowLight(transformed)
+
+                                    if (motionTrackingEnabled && ((now - lastMotionAnalyzeElapsedMs) >= MOTION_INTERVAL_MS)) {
+                                        lastMotionAnalyzeElapsedMs = now
+                                        runMotionAnalysis(enhanced, now)
+                                    }
+
+                                    encodeAndEmitFrame(enhanced, profile)
+                                } catch (_: Throwable) {
+                                    // Ignore transient frame conversion issues.
+                                } finally {
+                                    if ((enhanced != null) && (enhanced !== transformed) && (enhanced !== sourceBitmap)) {
+                                        runCatching { enhanced.recycle() }
+                                    }
+                                    if ((transformed != null) && (transformed !== sourceBitmap)) {
+                                        runCatching { transformed.recycle() }
+                                    }
+                                    runCatching { sourceBitmap?.recycle() }
+                                    runCatching { imageProxy.close() }
+                                }
+                            }
+
+                            if (attachPreview) {
+                                val preview = Preview.Builder().build().apply {
+                                    setSurfaceProvider { request ->
+                                        _surfaceRequest.value = request
+                                    }
+                                }
+                                provider.bindToLifecycle(chosenOwner, selector, preview, analysis)
+                            } else {
+                                _surfaceRequest.value = null
+                                provider.bindToLifecycle(chosenOwner, selector, analysis)
+                            }
                         }
 
                         boundCamera = camera
                         activeEntry = entry
                         activeLens = classifyPreset(entry)
+                        lastStartElapsedMs = SystemClock.elapsedRealtime()
+                        isStarting = false
                         isStreaming = true
+                        releaseInitWakeLock()
 
                         val clampedZoom = zoomRatio.coerceIn(entry.minZoom, entry.maxZoom)
                         desiredZoomRatio = clampedZoom
-                        if (clampedZoom != 1f || entry.minZoom < 0.95f) {
+                        if ((clampedZoom != 1f) || (entry.minZoom < 0.95f)) {
                             runCatching { camera.cameraControl.setZoomRatio(clampedZoom) }
                         }
                         applyCameraXBrightness(camera)
@@ -668,8 +1024,8 @@ class CameraStreamer(
 
                         val modeLabel = if (attachPreview) "" else ", background"
                         val zoomNote = if (clampedZoom != 1f) " @ ${"%.1f".format(clampedZoom)}x" else ""
-                        val msg = "Camera live: ${entry.label}$zoomNote (${streamQuality.label}, ${brightnessMode.label}$modeLabel)"
-                        emitStatus(true, msg)
+                        val msg = "Camera started: ${entry.label}$zoomNote (${streamQuality.label}, ${brightnessMode.label}$modeLabel)"
+                        emitStatus(streaming = true, message = msg)
                         onComplete?.invoke(true, msg)
                     } catch (e: Exception) {
                         Log.w(TAG, "CameraX bind failed for ${entry.label}; falling back to direct Camera2: ${e.message}")
@@ -705,20 +1061,24 @@ class CameraStreamer(
         if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) !=
             PackageManager.PERMISSION_GRANTED
         ) {
+            isStarting = false
             desiredStreaming = false
             isStreaming = false
-            val msg = "CAMERA permission not granted on host"
-            emitStatus(false, msg)
+            releaseInitWakeLock()
+            val msg = BackgroundCameraPolicy.ERROR_CAMERA_PERMISSION_MISSING
+            emitStatus(streaming = false, message = msg)
             onComplete?.invoke(false, msg)
             return
         }
 
         val cm = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
         if (cm == null) {
+            isStarting = false
             desiredStreaming = false
             isStreaming = false
+            releaseInitWakeLock()
             val msg = "CameraManager unavailable"
-            emitStatus(false, msg)
+            emitStatus(streaming = false, message = msg)
             onComplete?.invoke(false, msg)
             return
         }
@@ -732,89 +1092,143 @@ class CameraStreamer(
 
         val openId = entry.logicalId
         val physicalId = entry.physicalId
-        val targetCharsEarly = runCatching {
+        val targetChars = runCatching {
             cm.getCameraCharacteristics(physicalId ?: openId)
         }.getOrNull() ?: runCatching {
             cm.getCameraCharacteristics(openId)
         }.getOrNull()
+        val streamMap = runCatching {
+            targetChars?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        }.getOrNull()
         val supportedYuvSizes = runCatching {
-            targetCharsEarly?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-                ?.getOutputSizes(ImageFormat.YUV_420_888)
+            streamMap?.getOutputSizes(ImageFormat.YUV_420_888)
                 ?.map { it.width to it.height }
         }.getOrNull().orEmpty()
-        // Size the capture reader from stream quality, snapped to a sensor-supported
-        // YUV size (falling back to the previous fixed 640x480).
-        val wantW = (streamQuality.cameraMaxWidth.coerceIn(320, 1280) and -2).coerceAtLeast(320)
-        val wantH = ((wantW * 3 / 4) and -2).coerceAtLeast(240)
-        val (readerW, readerH) = chooseSupportedYuvSize(supportedYuvSizes, wantW, wantH)
-        val reader = ImageReader.newInstance(readerW, readerH, ImageFormat.YUV_420_888, 2)
-        camera2ImageReader = reader
-        reader.setOnImageAvailableListener(
-            { r ->
-                val image = runCatching { r.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
-                try {
-                    val quality = streamQuality
-                    val now = SystemClock.elapsedRealtime()
-                    if (now - lastFrameElapsedMs < quality.cameraIntervalMs) return@setOnImageAvailableListener
-                    lastFrameElapsedMs = now
+        val supportedSurfaceSizes = runCatching {
+            streamMap?.getOutputSizes(SurfaceTexture::class.java)
+                ?.map { it.width to it.height }
+        }.getOrNull().orEmpty()
+        val candidateSizes =
+            if (videoCodecMode == VideoCodecMode.H264 && supportedSurfaceSizes.isNotEmpty()) {
+                supportedSurfaceSizes
+            } else {
+                supportedYuvSizes
+            }
+        // Size capture from active quality/adaptive profile (16:9 HD target), snapped to a
+        // sensor-supported 16:9 or 4:3 HD size rather than down-snapping to CIF (352x288).
+        val wantW = (adaptiveProfile.cameraMaxWidth.coerceIn(640, 1920) and -2).coerceAtLeast(640)
+        val wantH = (((wantW * 9) / 16) and -2).coerceAtLeast(360)
+        val (captureW, captureH) = chooseSupportedYuvSize(candidateSizes, wantW, wantH)
+        val rotated = (entry.sensorOrientation % 180) != 0
+        val encW = if (rotated) captureH else captureW
+        val encH = if (rotated) captureW else captureH
 
-                    val encodedOk = processYuvFrameAndEmit(
-                        image = image,
-                        rotationDegrees = entry.sensorOrientation,
-                        mirrorHorizontal = !entry.isBack,
-                        quality = quality,
-                        runMotion = motionTrackingEnabled && now - lastMotionAnalyzeElapsedMs >= MOTION_INTERVAL_MS,
-                        elapsedNowMs = now,
-                    )
-                    if (encodedOk && motionTrackingEnabled && now - lastMotionAnalyzeElapsedMs >= MOTION_INTERVAL_MS) {
-                        lastMotionAnalyzeElapsedMs = now
-                    }
-                } catch (_: Throwable) {
-                    // Ignore transient frame conversion issues.
-                } finally {
-                    runCatching { image.close() }
-                }
-            },
-            handler,
-        )
+        synchronized(eglPipelineLock) {
+            eglPipeline?.takeIf { !it.isReleased }?.swapEncoderSurface(null, 0, 0)
+        }
+        val encSurf = if (videoCodecMode == VideoCodecMode.H264) {
+            h264Encoder.prepareSurfaceInput(
+                encW,
+                encH,
+                adaptiveProfile.h264BitrateBps,
+                adaptiveProfile.h264Fps
+            )
+        } else {
+            null
+        }
 
-        val targetChars = targetCharsEarly
+        var reader: ImageReader? = null
+        val activeSurf = if (encSurf != null) {
+            // Skip allocating unused YUV_420_888 ImageReader when hardware encoder Surface is active.
+            camera2ImageReader = null
+            synchronized(eglPipelineLock) {
+                val pipeline = getOrCreateEglPipelineLocked(encW, encH)
+                pipeline.setCameraBufferSize(
+                    width = captureW,
+                    height = captureH,
+                    mirror = !entry.isBack,
+                    rotationDeg = entry.sensorOrientation,
+                )
+                pipeline.swapEncoderSurface(encSurf, encW, encH)
+                pipeline.eglInputSurface
+            }
+        } else {
+            val (yuvW, yuvH) = chooseSupportedYuvSize(supportedYuvSizes, wantW, wantH)
+            ImageReader.newInstance(yuvW, yuvH, ImageFormat.YUV_420_888, 2).also { r ->
+                reader = r
+                camera2ImageReader = r
+                r.setOnImageAvailableListener(
+                    { imgReader ->
+                        val image = runCatching { imgReader.acquireLatestImage() }.getOrNull()
+                            ?: return@setOnImageAvailableListener
+                        try {
+                            val profile = adaptiveProfile
+                            val now = SystemClock.elapsedRealtime()
+                            if ((now - lastFrameElapsedMs) < profile.cameraIntervalMs) return@setOnImageAvailableListener
+                            lastFrameElapsedMs = now
+
+                            val encodedOk = processYuvFrameAndEmit(
+                                image = image,
+                                rotationDegrees = entry.sensorOrientation,
+                                mirrorHorizontal = !entry.isBack,
+                                profile = profile,
+                                runMotion = motionTrackingEnabled && ((now - lastMotionAnalyzeElapsedMs) >= MOTION_INTERVAL_MS),
+                                elapsedNowMs = now,
+                            )
+                            if (encodedOk && motionTrackingEnabled && ((now - lastMotionAnalyzeElapsedMs) >= MOTION_INTERVAL_MS)) {
+                                lastMotionAnalyzeElapsedMs = now
+                            }
+                        } catch (_: Throwable) {
+                            // Ignore transient frame conversion issues.
+                        } finally {
+                            runCatching { image.close() }
+                        }
+                    },
+                    handler,
+                )
+            }.surface
+        }
+        camera2ActiveSurface = activeSurf
 
         camera2HasFlash = runCatching {
-            targetChars?.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true ||
-                cm.getCameraCharacteristics(openId)
-                    .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-        }.getOrDefault(false)
+            (targetChars?.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true) ||
+                    (cm.getCameraCharacteristics(openId)[CameraCharacteristics.FLASH_INFO_AVAILABLE] == true)
+        }.getOrDefault(defaultValue = false)
         camera2AeCompRange = runCatching {
             targetChars?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
         }.getOrNull()
-        camera2LowLightBoostSupported = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+        camera2LowLightBoostSupported =
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) &&
             runCatching {
                 val modes = targetChars?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES)
                 modes?.contains(CameraCharacteristics.CONTROL_AE_MODE_ON_LOW_LIGHT_BOOST_BRIGHTNESS_PRIORITY) == true
-            }.getOrDefault(false)
-        } else {
-            false
-        }
+            }.getOrDefault(defaultValue = false)
         camera2LowLightFpsRange = runCatching {
             val ranges = targetChars?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
             ranges
-                ?.filter { it.upper in 20..30 && it.lower <= 15 }
+                ?.asSequence()
+                ?.filter { (it.upper in (20..30)) && (it.lower <= 15) }
                 ?.minByOrNull { it.lower }
         }.getOrNull()
 
         val completed = java.util.concurrent.atomic.AtomicBoolean(false)
         fun finish(ok: Boolean, msg: String) {
             if (completed.compareAndSet(false, true)) {
+                if (requestSeq == bindSeq.get()) {
+                    isStarting = false
+                    releaseInitWakeLock()
+                }
                 mainExecutor.execute { onComplete?.invoke(ok, msg) }
             }
         }
         // Supersede-safe cleanup: close ONLY this request's reader/thread. The shared
         // fields may already belong to a newer request, so null them on identity match.
         fun closeSupersededLocals() {
-            runCatching { reader.close() }
+            reader?.let { r ->
+                runCatching { r.close() }
+                if (camera2ImageReader === r) camera2ImageReader = null
+            }
             runCatching { thread.quitSafely() }
-            if (camera2ImageReader === reader) camera2ImageReader = null
             if (camera2Thread === thread) {
                 camera2Thread = null
                 camera2Handler = null
@@ -829,19 +1243,29 @@ class CameraStreamer(
                         if (requestSeq != bindSeq.get()) {
                             runCatching { device.close() }
                             closeSupersededLocals()
-                            finish(false, "Superseded by newer camera request")
+                            finish(ok = false, msg = "Superseded by newer camera request")
                             return
                         }
                         camera2Device = device
                         try {
-                            val surface = reader.surface
+                            val surface = camera2ActiveSurface ?: reader?.surface ?: run {
+                                failDirectCamera2(
+                                    requestSeq,
+                                    "Camera2 capture surface unavailable for ${entry.label}",
+                                    ::finish
+                                )
+                                return
+                            }
                             val stateCallback = object : CameraCaptureSession.StateCallback() {
                                 override fun onConfigured(session: CameraCaptureSession) {
                                     if (requestSeq != bindSeq.get()) {
                                         runCatching { session.close() }
                                         runCatching { device.close() }
                                         closeSupersededLocals()
-                                        finish(false, "Superseded by newer camera request")
+                                        finish(
+                                            ok = false,
+                                            msg = "Superseded by newer camera request"
+                                        )
                                         return
                                     }
                                     camera2Session = session
@@ -850,17 +1274,19 @@ class CameraStreamer(
                                     desiredZoomRatio = zoomRatio.coerceIn(entry.minZoom, entry.maxZoom)
                                     val started = applyCamera2RepeatingRequest(device, session, surface)
                                     if (started) {
+                                        lastStartElapsedMs = SystemClock.elapsedRealtime()
+                                        isStarting = false
                                         isStreaming = true
                                         val zoomNote = if (desiredZoomRatio != 1f) {
                                             " @ ${"%.1f".format(desiredZoomRatio)}x"
                                         } else {
                                             ""
                                         }
-                                        val msg = "Camera2 live: ${entry.label}$zoomNote (${streamQuality.label})"
+                                        val msg = "Camera started (Camera2): ${entry.label}$zoomNote (${streamQuality.label})"
                                         mainExecutor.execute {
-                                            emitStatus(true, msg)
+                                            emitStatus(streaming = true, message = msg)
                                         }
-                                        finish(true, msg)
+                                        finish(ok = true, msg = msg)
                                     } else {
                                         failDirectCamera2(requestSeq, "Camera2 repeating request failed for ${entry.label}", ::finish)
                                     }
@@ -871,7 +1297,10 @@ class CameraStreamer(
                                         runCatching { session.close() }
                                         runCatching { device.close() }
                                         closeSupersededLocals()
-                                        finish(false, "Superseded by newer camera request")
+                                        finish(
+                                            ok = false,
+                                            msg = "Superseded by newer camera request"
+                                        )
                                         return
                                     }
                                     failDirectCamera2(requestSeq, "Camera2 configure failed for ${entry.label}", ::finish)
@@ -880,9 +1309,7 @@ class CameraStreamer(
 
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                                 val outputConfig = OutputConfiguration(surface)
-                                if (physicalId != null) {
-                                    outputConfig.setPhysicalCameraId(physicalId)
-                                }
+                                physicalId?.let { outputConfig.setPhysicalCameraId(it) }
                                 val sessionConfig = SessionConfiguration(
                                     SessionConfiguration.SESSION_REGULAR,
                                     listOf(outputConfig),
@@ -895,7 +1322,14 @@ class CameraStreamer(
                                 device.createCaptureSession(listOf(surface), stateCallback, handler)
                             }
                         } catch (e: Exception) {
-                            failDirectCamera2(requestSeq, "Camera2 session error: ${e.message ?: "unknown"}", ::finish)
+                            failDirectCamera2(
+                                requestSeq,
+                                BackgroundCameraPolicy.classifyCameraOpenError(
+                                    cameraLabel = entry.label,
+                                    throwable = e,
+                                ),
+                                ::finish,
+                            )
                         }
                     }
 
@@ -903,11 +1337,18 @@ class CameraStreamer(
                         runCatching { device.close() }
                         if (requestSeq != bindSeq.get()) {
                             closeSupersededLocals()
-                            finish(false, "Superseded by newer camera request")
+                            finish(ok = false, msg = "Superseded by newer camera request")
                             return
                         }
                         if (camera2Device === device) {
-                            failDirectCamera2(requestSeq, "Camera2 disconnected (${entry.label})", ::finish)
+                            failDirectCamera2(
+                                requestSeq,
+                                BackgroundCameraPolicy.classifyCameraOpenError(
+                                    cameraLabel = entry.label,
+                                    cameraAccessReason = CameraAccessException.CAMERA_DISCONNECTED,
+                                ),
+                                ::finish,
+                            )
                         }
                     }
 
@@ -915,23 +1356,38 @@ class CameraStreamer(
                         runCatching { device.close() }
                         if (requestSeq != bindSeq.get()) {
                             closeSupersededLocals()
-                            finish(false, "Superseded by newer camera request")
+                            finish(ok = false, msg = "Superseded by newer camera request")
                             return
                         }
-                        failDirectCamera2(requestSeq, "Camera2 error $error on ${entry.label}", ::finish)
+                        failDirectCamera2(
+                            requestSeq,
+                            BackgroundCameraPolicy.classifyCameraOpenError(
+                                cameraLabel = entry.label,
+                                cameraDeviceError = error,
+                            ),
+                            ::finish,
+                        )
                     }
                 },
                 handler,
             )
         } catch (e: Exception) {
-            failDirectCamera2(requestSeq, "Could not open ${entry.label}: ${e.message ?: "unavailable"}", ::finish)
+            failDirectCamera2(
+                requestSeq,
+                BackgroundCameraPolicy.classifyCameraOpenError(
+                    cameraLabel = entry.label,
+                    throwable = e,
+                ),
+                ::finish,
+            )
         }
     }
 
     private fun applyCameraXBrightness(camera: Camera) {
         val mode = brightnessMode
         val wantLowLight = mode != CameraBrightnessMode.NORMAL
-        val llbSupported = runCatching { camera.cameraInfo.isLowLightBoostSupported }.getOrDefault(false)
+        val llbSupported =
+            runCatching { camera.cameraInfo.isLowLightBoostSupported }.getOrDefault(defaultValue = false)
         if (llbSupported) {
             val future = camera.cameraControl.enableLowLightBoostAsync(wantLowLight)
             future.addListener(
@@ -951,7 +1407,7 @@ class CameraStreamer(
         val exposureState = camera.cameraInfo.exposureState
         if (exposureState.isExposureCompensationSupported) {
             val range = exposureState.exposureCompensationRange
-            val targetIdx = if (range.upper > 0 && mode.evFraction > 0f) {
+            val targetIdx = if ((range.upper > 0) && (mode.evFraction > 0f)) {
                 (range.upper * mode.evFraction).roundToInt().coerceIn(0, range.upper)
             } else {
                 0.coerceIn(range.lower, range.upper)
@@ -975,7 +1431,7 @@ class CameraStreamer(
     private fun applyCamera2RepeatingRequest(
         device: CameraDevice,
         session: CameraCaptureSession,
-        surface: android.view.Surface,
+        surface: Surface,
     ): Boolean {
         return runCatching {
             val mode = brightnessMode
@@ -983,9 +1439,9 @@ class CameraStreamer(
                 addTarget(surface)
                 set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
                 set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
+                if ((Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) &&
                     camera2LowLightBoostSupported &&
-                    mode != CameraBrightnessMode.NORMAL
+                    (mode != CameraBrightnessMode.NORMAL)
                 ) {
                     set(
                         CaptureRequest.CONTROL_AE_MODE,
@@ -994,9 +1450,8 @@ class CameraStreamer(
                 } else {
                     set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
                 }
-                val aeRange = camera2AeCompRange
-                if (aeRange != null) {
-                    val targetIdx = if (aeRange.upper > 0 && mode.evFraction > 0f) {
+                camera2AeCompRange?.let { aeRange ->
+                    val targetIdx = if ((aeRange.upper > 0) && (mode.evFraction > 0f)) {
                         (aeRange.upper * mode.evFraction).roundToInt().coerceIn(0, aeRange.upper)
                     } else {
                         0.coerceIn(aeRange.lower, aeRange.upper)
@@ -1004,16 +1459,14 @@ class CameraStreamer(
                     set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, targetIdx)
                 }
                 val fpsRange = camera2LowLightFpsRange
-                if (fpsRange != null && mode != CameraBrightnessMode.NORMAL) {
+                if ((fpsRange != null) && (mode != CameraBrightnessMode.NORMAL)) {
                     set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    val entry = activeCamera2Entry
-                    val z = if (entry != null) {
-                        desiredZoomRatio.coerceIn(entry.minZoom, entry.maxZoom)
-                    } else {
-                        desiredZoomRatio
+                    val z = activeCamera2Entry?.let { (_, _, _, _, _, _, minZoom, maxZoom) ->
+                        desiredZoomRatio.coerceIn(minZoom, maxZoom)
                     }
+                        ?: desiredZoomRatio
                     set(CaptureRequest.CONTROL_ZOOM_RATIO, z)
                 }
                 set(
@@ -1029,7 +1482,7 @@ class CameraStreamer(
             true
         }.onFailure { e ->
             Log.w(TAG, "applyCamera2RepeatingRequest failed: ${e.message}")
-        }.getOrDefault(false)
+        }.getOrDefault(defaultValue = false)
     }
 
     private fun failDirectCamera2(
@@ -1041,6 +1494,7 @@ class CameraStreamer(
             finish(false, "Superseded by newer camera request")
             return
         }
+        isStarting = false
         desiredStreaming = false
         isStreaming = false
         closeDirectCamera2()
@@ -1048,14 +1502,15 @@ class CameraStreamer(
             if (requestSeq == bindSeq.get()) {
                 cameraProvider = null
                 boundCamera = null
-                emitStatus(false, message)
+                emitStatus(streaming = false, message = message)
             }
         }
         finish(false, message)
     }
 
     private fun turnOffAllTorches() {
-        val cameraManager = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
+        val cameraManager =
+            (appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager) ?: return
         runCatching {
             cameraManager.cameraIdList.forEach { id ->
                 runCatching { cameraManager.setTorchMode(id, false) }
@@ -1067,16 +1522,7 @@ class CameraStreamer(
         supported: List<Pair<Int, Int>>,
         wantW: Int,
         wantH: Int,
-    ): Pair<Int, Int> {
-        if (supported.isEmpty()) return 640 to 480
-        supported.firstOrNull { (w, h) -> w == wantW && h == wantH }?.let { return it }
-        // Closest size at or below the target (never above: larger captures cost
-        // memory/battery for zero benefit after downscale), else the smallest available.
-        val pool = supported.filter { (w, h) -> w <= wantW && h <= wantH }.ifEmpty { supported }
-        return pool.minByOrNull { (w, h) ->
-            kotlin.math.abs(w - wantW) + kotlin.math.abs(h - wantH)
-        } ?: (640 to 480)
-    }
+    ): Pair<Int, Int> = chooseSupportedYuvSize(supported, wantW, wantH)
 
     private fun closeDirectCamera2() {
         // Close in reverse dependency order: session -> device -> reader -> thread.
@@ -1121,12 +1567,20 @@ class CameraStreamer(
         runCatching { executor?.shutdownNow() }
     }
 
-    private fun encodeAndEmitFrame(enhanced: Bitmap, quality: StreamQuality) {
-        if (videoCodecMode == VideoCodecMode.H264 && h264Encoder.encodeBitmap(enhanced, quality)) {
+    private fun encodeAndEmitFrame(enhanced: Bitmap, profile: AdaptiveStreamProfile) {
+        if (
+            (videoCodecMode == VideoCodecMode.H264) &&
+            h264Encoder.encodeBitmap(
+                bitmap = enhanced,
+                quality = profile.effectiveQuality,
+                bitrateOverrideBps = profile.h264BitrateBps,
+                fpsOverride = profile.h264Fps,
+            )
+        ) {
             return
         }
         val out = ByteArrayOutputStream(32 * 1024)
-        enhanced.compress(Bitmap.CompressFormat.JPEG, quality.jpegQuality, out)
+        enhanced.compress(Bitmap.CompressFormat.JPEG, profile.jpegQuality, out)
         onFrame(out.toByteArray())
     }
 
@@ -1134,7 +1588,7 @@ class CameraStreamer(
         image: Image,
         rotationDegrees: Int,
         mirrorHorizontal: Boolean,
-        quality: StreamQuality,
+        profile: AdaptiveStreamProfile,
         runMotion: Boolean,
         elapsedNowMs: Long,
     ): Boolean {
@@ -1146,18 +1600,18 @@ class CameraStreamer(
         var transformed: Bitmap? = null
         var enhanced: Bitmap? = null
         return try {
-            transformed = scaleAndRotate(decoded, rotationDegrees, quality.cameraMaxWidth, mirrorHorizontal)
+            transformed = scaleAndRotate(decoded, rotationDegrees, profile.cameraMaxWidth, mirrorHorizontal)
             enhanced = enhanceBitmapForLowLight(transformed)
             if (runMotion) {
                 runMotionAnalysis(enhanced, elapsedNowMs)
             }
-            encodeAndEmitFrame(enhanced, quality)
+            encodeAndEmitFrame(enhanced, profile)
             true
         } finally {
-            if (enhanced != null && enhanced !== transformed && enhanced !== decoded) {
+            if ((enhanced != null) && (enhanced !== transformed) && (enhanced !== decoded)) {
                 runCatching { enhanced.recycle() }
             }
-            if (transformed != null && transformed !== decoded) {
+            if ((transformed != null) && (transformed !== decoded)) {
                 runCatching { transformed.recycle() }
             }
             runCatching { decoded.recycle() }
@@ -1190,7 +1644,7 @@ class CameraStreamer(
 
             if (!didEnhance) return source
 
-            val target = if (source.isMutable && source.config == Bitmap.Config.ARGB_8888) {
+            val target = if (source.isMutable && (source.config == Bitmap.Config.ARGB_8888)) {
                 source
             } else {
                 source.copy(Bitmap.Config.ARGB_8888, true) ?: return source
@@ -1220,7 +1674,7 @@ class CameraStreamer(
         val width = image.width
         val height = image.height
         val ySize = width * height
-        val uvSize = width * height / 2
+        val uvSize = (width * height) / 2
         val nv21 = ByteArray(ySize + uvSize)
 
         val yPlane = image.planes[0]
@@ -1238,11 +1692,11 @@ class CameraStreamer(
             val rowStart = row * yRowStride
             if (yPixelStride == 1) {
                 yBuf.position(rowStart)
-                yBuf.get(nv21, outPos, width)
+                yBuf[nv21, outPos, width]
                 outPos += width
             } else {
                 for (col in 0 until width) {
-                    nv21[outPos++] = yBuf.get(rowStart + col * yPixelStride)
+                    nv21[outPos++] = yBuf[rowStart + (col * yPixelStride)]
                 }
             }
         }
@@ -1257,11 +1711,80 @@ class CameraStreamer(
             val uRowStart = row * uRowStride
             val vRowStart = row * vRowStride
             for (col in 0 until chromaWidth) {
-                nv21[outPos++] = vBuf.get(vRowStart + col * vPixelStride)
-                nv21[outPos++] = uBuf.get(uRowStart + col * uPixelStride)
+                nv21[outPos++] = vBuf[vRowStart + (col * vPixelStride)]
+                nv21[outPos++] = uBuf[uRowStart + (col * uPixelStride)]
             }
         }
         return nv21
+    }
+
+    fun updateThermalState(thermalHeadroom: Float?, thermalStatus: String?, batteryTempC: Float?) {
+        sceneVisionAnalyzer.updateThermalTelemetry(thermalHeadroom, thermalStatus, batteryTempC)
+    }
+
+    fun teachHudObject(
+        trackId: Int,
+        label: String,
+        category: String = "",
+        attributes: List<String> = emptyList(),
+    ): Boolean {
+        return sceneVisionAnalyzer.teachHudObject(trackId, label, category, attributes)
+    }
+
+    fun forgetHudObject(trackId: Int): Boolean {
+        return sceneVisionAnalyzer.forgetHudObject(trackId)
+    }
+
+    private fun runMotionAnalysisDirect(luma: ByteArray, elapsedNowMs: Long) {
+        val gridW = 64
+        val gridH = 48
+        var lumaSum = 0L
+        for (i in luma.indices) {
+            lumaSum += (luma[i].toInt() and 0xFF)
+        }
+        val meanLuma = lumaSum.toFloat() / luma.size.coerceAtLeast(1)
+        val globalLumaDelta =
+            if (previousGridMeanLuma >= 0f) meanLuma - previousGridMeanLuma else 0f
+        previousGridMeanLuma = meanLuma
+
+        val vision = sceneVisionAnalyzer.getLatestSnapshot(elapsedNowMs)
+        val result = motionAnalyzer.analyzeLumaGrid(
+            currentLuma = luma,
+            width = gridW,
+            height = gridH,
+            nowMs = elapsedNowMs,
+            semanticDetections = vision?.detections.orEmpty(),
+            sceneLabels = vision?.sceneLabels.orEmpty(),
+            newSceneLabels = vision?.newSceneLabels.orEmpty(),
+        )
+        if (result.valid) {
+            var zoneMask = 0
+            for ((_, _, _, _, left, top, right, bottom) in result.summary.regions) {
+                val cx = ((left + right) * 0.5f).coerceIn(0f, 0.999f)
+                val cy = ((top + bottom) * 0.5f).coerceIn(0f, 0.999f)
+                val col = (cx * 3f).toInt().coerceIn(0, 2)
+                val row = (cy * 3f).toInt().coerceIn(0, 2)
+                zoneMask = zoneMask or (1 shl ((row * 3) + col))
+            }
+            val activeZones = Integer.bitCount(zoneMask)
+            val hasPersonOrFace = result.summary.regions.any { (_, kind) ->
+                (kind == "face") || (kind == "person")
+            }
+            val visualObs = VisualMotionObservation(
+                motionDetected = result.moving,
+                motionScore = result.score,
+                changedZoneCount = if (activeZones > 0) activeZones else if (result.moving) 1 else 0,
+                globalLumaDelta = globalLumaDelta,
+                personOrFaceDetected = hasPersonOrFace,
+                activeZonesBitmask = zoneMask,
+                timestampMs = System.currentTimeMillis(),
+            )
+            val presence = onVisualPresenceEvaluate?.invoke(visualObs)
+            val emitMotionEvents = (presence == null) || presence.presenceConfirmed
+
+            lastMotionDetected = result.moving && emitMotionEvents
+            onMotionState(result)
+        }
     }
 
     private fun runMotionAnalysis(bitmap: Bitmap, elapsedNowMs: Long) {
@@ -1269,18 +1792,35 @@ class CameraStreamer(
 
         val gridW = 64
         val gridH = 48
-        val small = bitmap.scale(gridW, gridH, false)
+        val small = bitmap.scale(gridW, gridH, filter = false)
         try {
-            val pixels = IntArray(gridW * gridH)
-            small.getPixels(pixels, 0, gridW, 0, 0, gridW, gridH)
-            val luma = ByteArray(pixels.size)
-            for (i in pixels.indices) {
-                val px = pixels[i]
-                val r = (px shr 16) and 0xFF
-                val g = (px shr 8) and 0xFF
-                val b = px and 0xFF
-                luma[i] = ((r * 77 + g * 150 + b * 29) ushr 8).toByte()
+            val total = gridW * gridH
+            val luma = synchronized(motionBufferLock) {
+                if (motionPixelBuffer.size != total) {
+                    motionPixelBuffer = IntArray(total)
+                    motionLumaBuffer = ByteArray(total)
+                }
+                small.getPixels(motionPixelBuffer, 0, gridW, 0, 0, gridW, gridH)
+                val p = motionPixelBuffer
+                val l = motionLumaBuffer
+                for (i in 0 until total) {
+                    val px = p[i]
+                    val r = (px shr 16) and 0xFF
+                    val g = (px shr 8) and 0xFF
+                    val b = px and 0xFF
+                    val y = ((r * 77) + (g * 150) + (b * 29)) ushr 8
+                    l[i] = y.toByte()
+                }
+                l
             }
+            var lumaSum = 0L
+            for (i in 0 until total) {
+                lumaSum += (luma[i].toInt() and 0xFF)
+            }
+            val meanLuma = lumaSum.toFloat() / total.coerceAtLeast(1)
+            val globalLumaDelta = if (previousGridMeanLuma >= 0f) meanLuma - previousGridMeanLuma else 0f
+            previousGridMeanLuma = meanLuma
+
             val vision = sceneVisionAnalyzer.getLatestSnapshot(elapsedNowMs)
             val result = motionAnalyzer.analyzeLumaGrid(
                 currentLuma = luma,
@@ -1292,19 +1832,49 @@ class CameraStreamer(
                 newSceneLabels = vision?.newSceneLabels.orEmpty(),
             )
             if (result.valid) {
-                lastMotionDetected = result.moving
+                var zoneMask = 0
+                for ((_, _, _, _, left, top, right, bottom) in result.summary.regions) {
+                    val cx = ((left + right) * 0.5f).coerceIn(0f, 0.999f)
+                    val cy = ((top + bottom) * 0.5f).coerceIn(0f, 0.999f)
+                    val col = (cx * 3f).toInt().coerceIn(0, 2)
+                    val row = (cy * 3f).toInt().coerceIn(0, 2)
+                    zoneMask = zoneMask or (1 shl ((row * 3) + col))
+                }
+                val activeZones = Integer.bitCount(zoneMask)
+                val hasPersonOrFace = result.summary.regions.any { (_, kind) ->
+                    (kind == "face") || (kind == "person")
+                }
+                val visualObs = VisualMotionObservation(
+                    motionDetected = result.moving,
+                    motionScore = result.score,
+                    changedZoneCount = if (activeZones > 0) activeZones else if (result.moving) 1 else 0,
+                    globalLumaDelta = globalLumaDelta,
+                    personOrFaceDetected = hasPersonOrFace,
+                    activeZonesBitmask = zoneMask,
+                    timestampMs = System.currentTimeMillis(),
+                )
+                val presence = onVisualPresenceEvaluate?.invoke(visualObs)
+                val emitMotionEvents = (presence == null) || presence.presenceConfirmed
+
+                lastMotionDetected = result.moving && emitMotionEvents
                 onMotionState(result)
-                for (ev in result.events) {
-                    onMotionEvent(
-                        WireMessage.MonitorEvent(
-                            type = MonitorEventType.MOTION,
-                            title = ev.title,
-                            detail = ev.detail,
-                            motionScore = ev.score.coerceAtLeast(ev.peakScore),
-                            location = ev.location,
-                            timestampMs = System.currentTimeMillis(),
-                        ),
-                    )
+                if (emitMotionEvents) {
+                    for ((_, title, detail, score, peakScore, _, location) in result.events) {
+                        onMotionEvent(
+                            WireMessage.MonitorEvent(
+                                type = MonitorEventType.MOTION,
+                                title = title,
+                                detail = if ((presence != null) && (presence.corroboratedModalities.size >= 2)) {
+                                    "$detail ΓÇó ${presence.summary}"
+                                } else {
+                                    detail
+                                },
+                                motionScore = score.coerceAtLeast(peakScore),
+                                location = location,
+                                timestampMs = System.currentTimeMillis(),
+                            ),
+                        )
+                    }
                 }
             }
         } finally {
@@ -1321,15 +1891,15 @@ class CameraStreamer(
             .addCameraFilter { infos ->
                 infos.filter { info ->
                     runCatching { info.cameraId == cameraId }
-                        .getOrDefault(false)
+                        .getOrDefault(defaultValue = false)
                 }
             }
             .build()
 
     private fun classifyPreset(entry: CameraEntry): CameraLens = when {
         !entry.isBack -> CameraLens.FRONT
-        entry.equivalentMm in 1f..17.9f -> CameraLens.ULTRA_WIDE
-        entry.cameraId == "2" && entry.isBack && entry.equivalentMm <= 0f -> CameraLens.ULTRA_WIDE
+        entry.equivalentMm in (1f..17.9f) -> CameraLens.ULTRA_WIDE
+        (entry.cameraId == "2") && entry.isBack && (entry.equivalentMm <= 0f) -> CameraLens.ULTRA_WIDE
         else -> CameraLens.BACK
     }
 
@@ -1339,51 +1909,62 @@ class CameraStreamer(
         return when (preset) {
             CameraLens.ULTRA_WIDE -> {
                 // 1) Standalone rear ultra-wide (< 18mm eq)
-                val standaloneUltraWide = entries
-                    .filter { it.isBack && it.physicalId == null && it.equivalentMm in 1f..17.9f }
-                    .minByOrNull { it.equivalentMm }
-                if (standaloneUltraWide != null) {
-                    return standaloneUltraWide to standaloneUltraWide.minZoom.coerceAtMost(1f)
-                }
+                entries
+                    .asSequence()
+                    .filter { (_, _, _, physicalId, isBack, equivalentMm) ->
+                        isBack && (physicalId == null) && (equivalentMm in (1f..17.9f))
+                    }
+                    .minByOrNull(CameraEntry::equivalentMm)
+                    ?.let { it to it.minZoom.coerceAtMost(1f) }
                 // 2) Physical rear ultra-wide sub-camera (< 18mm eq)
-                val physicalUltraWide = entries
-                    .filter { it.isBack && it.physicalId != null && it.equivalentMm in 1f..17.9f }
-                    .minByOrNull { it.equivalentMm }
-                if (physicalUltraWide != null) {
-                    return physicalUltraWide to physicalUltraWide.minZoom.coerceAtMost(1f)
-                }
-                // 3) Samsung Galaxy A-series standalone ID "2" rear camera
-                val rearId2 = entries.firstOrNull { it.isBack && it.physicalId == null && it.cameraId == "2" }
-                if (rearId2 != null) {
-                    return rearId2 to rearId2.minZoom.coerceAtMost(1f)
-                }
-                // 4) Logical multi-camera exposing optical wide zoom (< 0.95x)
-                val multiZoomWide = entries
-                    .filter { it.isBack && it.minZoom < 0.95f }
-                    .minByOrNull { it.minZoom }
-                if (multiZoomWide != null) {
-                    return multiZoomWide to multiZoomWide.minZoom
-                }
-                // 5) Widest rear camera available
-                val widestRear = entries
-                    .filter { it.isBack && it.equivalentMm > 0f }
-                    .minByOrNull { it.equivalentMm }
-                    ?: entries.firstOrNull { it.isBack }
-                    ?: entries.first()
-                widestRear to widestRear.minZoom.coerceAtMost(1f)
+                    ?: entries
+                        .asSequence()
+                        .filter { (_, _, _, physicalId, isBack, equivalentMm) ->
+                            isBack && (physicalId != null) && (equivalentMm in (1f..17.9f))
+                        }
+                        .minByOrNull(CameraEntry::equivalentMm)
+                        ?.let { it to it.minZoom.coerceAtMost(1f) }
+                    // 3) Samsung Galaxy A-series standalone ID "2" rear camera
+                    ?: entries
+                        .firstOrNull { (_, _, cameraId, physicalId, isBack) ->
+                            isBack && (physicalId == null) && (cameraId == "2")
+                        }
+                        ?.let { it to it.minZoom.coerceAtMost(1f) }
+                    // 4) Logical multi-camera exposing optical wide zoom (< 0.95x)
+                    ?: entries
+                        .asSequence()
+                        .filter { (_, _, _, _, isBack, _, minZoom) -> isBack && (minZoom < 0.95f) }
+                        .minByOrNull(CameraEntry::minZoom)
+                        ?.let { it to it.minZoom }
+                    // 5) Widest rear camera available
+                    ?: run {
+                        val widestRear = entries
+                            .asSequence()
+                            .filter { (_, _, _, _, isBack, equivalentMm) -> isBack && (equivalentMm > 0f) }
+                            .minByOrNull(CameraEntry::equivalentMm)
+                            ?: entries.firstOrNull(CameraEntry::isBack)
+                            ?: entries.first()
+                        widestRear to widestRear.minZoom.coerceAtMost(1f)
+                    }
             }
 
             CameraLens.BACK -> {
-                val mainBack = entries.firstOrNull { it.isBack && it.physicalId == null && it.cameraId == "0" }
-                    ?: entries.firstOrNull { it.isBack && it.physicalId == null && it.equivalentMm >= 18f }
-                    ?: entries.firstOrNull { it.isBack }
+                val mainBack = entries.firstOrNull { (_, _, cameraId, physicalId, isBack) ->
+                    isBack && (physicalId == null) && (cameraId == "0")
+                }
+                    ?: entries.firstOrNull { (_, _, _, physicalId, isBack, equivalentMm) ->
+                        isBack && (physicalId == null) && (equivalentMm >= 18f)
+                    }
+                    ?: entries.firstOrNull(CameraEntry::isBack)
                     ?: entries.first()
                 mainBack to 1f.coerceIn(mainBack.minZoom, mainBack.maxZoom)
             }
 
             CameraLens.FRONT -> {
-                val front = entries.firstOrNull { !it.isBack && it.physicalId == null }
-                    ?: entries.firstOrNull { !it.isBack }
+                val front = entries.firstOrNull { (_, _, _, physicalId, isBack) ->
+                    !isBack && (physicalId == null)
+                }
+                    ?: entries.firstOrNull { (_, _, _, _, isBack) -> !isBack }
                     ?: entries.first()
                 front to 1f.coerceIn(front.minZoom, front.maxZoom)
             }
@@ -1391,7 +1972,8 @@ class CameraStreamer(
     }
 
     private fun discoverCameraCatalog(): List<CameraEntry> {
-        val cm = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return emptyList()
+        val cm = (appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager)
+            ?: return emptyList()
         val publicIds = runCatching { cm.cameraIdList.toList() }.getOrDefault(emptyList())
         val publicSet = publicIds.toSet()
         val entries = mutableListOf<CameraEntry>()
@@ -1403,7 +1985,7 @@ class CameraStreamer(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val physicalIds = runCatching { chars.physicalCameraIds }.getOrDefault(emptySet())
                 for (physId in physicalIds) {
-                    if (physId == id || physId in publicSet) continue
+                    if ((physId == id) || (physId in publicSet)) continue
                     val physChars = runCatching { cm.getCameraCharacteristics(physId) }.getOrNull() ?: continue
                     entries += buildEntry(logicalId = id, cameraId = physId, physicalId = physId, chars = physChars)
                 }
@@ -1412,11 +1994,11 @@ class CameraStreamer(
 
         // Order: Rear lenses (widest first, standalone before physical), then Front lenses.
         return entries.sortedWith(
-            compareBy<CameraEntry>(
-                { !it.isBack },
-                { it.physicalId != null },
-                { if (it.equivalentMm > 0f) it.equivalentMm else 999f },
-                { it.cameraId },
+            compareBy(
+                { (_, _, _, _, isBack) -> !isBack },
+                { (_, _, _, physicalId) -> physicalId != null },
+                { (_, _, _, _, _, equivalentMm) -> if (equivalentMm > 0f) equivalentMm else 999f },
+                CameraEntry::cameraId,
             ),
         )
     }
@@ -1427,12 +2009,13 @@ class CameraStreamer(
         physicalId: String?,
         chars: CameraCharacteristics,
     ): CameraEntry {
-        val facing = chars.get(CameraCharacteristics.LENS_FACING) ?: CameraCharacteristics.LENS_FACING_BACK
+        val facing =
+            chars[CameraCharacteristics.LENS_FACING] ?: CameraCharacteristics.LENS_FACING_BACK
         val isBack = facing != CameraCharacteristics.LENS_FACING_FRONT
         val eqMm = computeEquivalentMm(chars)
-        val orientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+        val orientation = chars[CameraCharacteristics.SENSOR_ORIENTATION] ?: 90
         val zoomRange = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+            chars[CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE]
         } else {
             null
         }
@@ -1442,16 +2025,16 @@ class CameraStreamer(
         val facingLabel = if (isBack) "Rear" else "Front"
         val kind = when {
             !isBack -> "Selfie"
-            eqMm in 1f..17.9f -> "Ultra-Wide"
-            eqMm in 18f..26.9f -> "Wide"
-            eqMm in 27f..44.9f -> "Main"
+            eqMm in (1f..17.9f) -> "Ultra-Wide"
+            eqMm in (18f..26.9f) -> "Wide"
+            eqMm in (27f..44.9f) -> "Main"
             eqMm >= 45f -> "Tele"
             else -> "Lens"
         }
         val mmTag = if (eqMm > 0f) " ${eqMm.roundToInt()}mm" else ""
         val zoomTag = if (minZoom < 0.95f) " (${"%.1f".format(minZoom)}x)" else ""
         val idTag = if (physicalId == null) "ID $cameraId" else "ID $logicalId/$physicalId"
-        val label = "$idTag · $facingLabel $kind$mmTag$zoomTag"
+        val label = "$idTag ┬╖ $facingLabel $kind$mmTag$zoomTag"
         val key = if (physicalId == null) "camera:$cameraId" else "physical:$logicalId:$physicalId"
 
         return CameraEntry(
@@ -1469,10 +2052,10 @@ class CameraStreamer(
     }
 
     private fun computeEquivalentMm(chars: CameraCharacteristics): Float {
-        val focals = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-        val sensor = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
-        if (focals == null || focals.isEmpty() || sensor == null || sensor.width <= 0f) return 0f
-        return (focals[0] * 36f / sensor.width)
+        val focals = chars[CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS]
+        val sensor = chars[CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE]
+        if ((focals == null) || focals.isEmpty() || (sensor == null) || (sensor.width <= 0f)) return 0f
+        return (focals[0] * 36f) / sensor.width
     }
 
     private fun emitStatus(streaming: Boolean, message: String) {
@@ -1497,9 +2080,9 @@ class CameraStreamer(
         maxWidth: Int,
         mirrorHorizontal: Boolean = false,
     ): Bitmap {
-        val effectiveWidth = if (rotationDegrees % 180 != 0) source.height else source.width
+        val effectiveWidth = if ((rotationDegrees % 180) != 0) source.height else source.width
         val scale = (maxWidth.toFloat() / effectiveWidth.toFloat()).coerceAtMost(1f)
-        if (rotationDegrees == 0 && !mirrorHorizontal && scale >= 0.99f) return source
+        if ((rotationDegrees == 0) && !mirrorHorizontal && (scale >= 0.99f)) return source
 
         val matrix = Matrix()
         if (rotationDegrees != 0) {
@@ -1513,15 +2096,64 @@ class CameraStreamer(
         }
         val targetW = (source.width * scale).roundToInt().coerceAtLeast(1)
         val targetH = (source.height * scale).roundToInt().coerceAtLeast(1)
-        return if (rotationDegrees == 0 && !mirrorHorizontal) {
+        return if ((rotationDegrees == 0) && !mirrorHorizontal) {
             source.scale(targetW, targetH)
         } else {
             Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
         }
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "RemoteMonitorHost"
         const val MOTION_INTERVAL_MS = 200L
+        const val CAMERA_INIT_WAKE_LOCK_TIMEOUT_MS = 15_000L
+
+        /**
+         * Snaps the requested capture resolution to a sensor-supported 16:9 or 4:3 HD size
+         * (e.g., 1280x720 or 960x720) rather than down-snapping to CIF (352x288).
+         */
+        internal fun chooseSupportedYuvSize(
+            supported: List<Pair<Int, Int>>,
+            wantW: Int,
+            wantH: Int,
+        ): Pair<Int, Int> {
+            val fallbackW = (wantW.coerceIn(640, 1920) and -2)
+            val fallbackH = (wantH.coerceIn(360, 1080) and -2)
+            val valid = supported.filter { (w, h) -> w >= 2 && h >= 2 }
+            if (valid.isEmpty()) return fallbackW to fallbackH
+            valid.firstOrNull { (w, h) -> (w == wantW) && (h == wantH) }?.let { return it }
+
+            val maxCapW = maxOf(wantW, 1920)
+            val maxCapH = maxOf(wantH, 1080)
+            val capped = valid.filter { (w, h) -> w <= maxCapW && h <= maxCapH }.ifEmpty { valid }
+            // Avoid tiny CIF/QVGA modes (e.g., 352x288) whenever VGA/HD modes exist.
+            val nonTiny = capped.filter { (w, h) -> w >= 640 && h >= 480 }.ifEmpty { capped }
+
+            // Prefer standard 16:9 or 4:3 aspect ratios for crisp HD encoding and clean HUD framing.
+            val standardAspect = nonTiny.filter { (w, h) ->
+                val aspect = w.toFloat() / h.toFloat()
+                kotlin.math.abs(aspect - (16f / 9f)) <= 0.12f ||
+                        kotlin.math.abs(aspect - (4f / 3f)) <= 0.12f
+            }.ifEmpty { nonTiny }
+
+            val targetAspect = wantW.coerceAtLeast(1).toFloat() / wantH.coerceAtLeast(1).toFloat()
+            // Prefer the smallest standard HD size that covers at least wantW x wantH (e.g., 960x720
+            // or 1280x720 when 960x540 isn't listed); otherwise pick the highest-resolution standard size.
+            val covering = standardAspect.filter { (w, h) -> w >= wantW && h >= wantH }
+            if (covering.isNotEmpty()) {
+                return covering.minWithOrNull(
+                    compareBy(
+                        { (w, h) -> w.toLong() * h.toLong() },
+                        { (w, h) -> kotlin.math.abs((w.toFloat() / h.toFloat()) - targetAspect) },
+                    ),
+                ) ?: (fallbackW to fallbackH)
+            }
+            return standardAspect.maxWithOrNull(
+                compareBy(
+                    { (w, h) -> w.toLong() * h.toLong() },
+                    { (w, h) -> -kotlin.math.abs((w.toFloat() / h.toFloat()) - targetAspect) },
+                ),
+            ) ?: (fallbackW to fallbackH)
+        }
     }
 }

@@ -1,4 +1,4 @@
-package com.example.remotemonitor.protocol
+package com.shamim.remotemonitor.protocol
 
 object WireCodec {
     private const val TAG_TELEMETRY: Byte = 1
@@ -11,6 +11,14 @@ object WireCodec {
     private const val TAG_AUTH_RESULT: Byte = 8
     private const val TAG_APP_LIST: Byte = 9
     private const val TAG_FORENSIC_SEGMENT_LIST: Byte = 10
+    private const val TAG_FACE_OBSERVATION: Byte = 11
+    private const val TAG_SYNC_REQUEST: Byte = 12
+    private const val TAG_SYNC_BATCH: Byte = 13
+    private const val TAG_DIAGNOSTIC_REPORT: Byte = 14
+    private const val TAG_HOST_HEALTH_TELEMETRY: Byte = 15
+    private const val TAG_TEACH_HUD_OBJECT: Byte = 16
+    private const val TAG_FORGET_HUD_OBJECT: Byte = 17
+    private const val TAG_UPDATE_VISION_PROXY_CONFIG: Byte = 18
 
     fun encodeMessage(message: WireMessage): ByteArray {
         val out = ByteWriter()
@@ -131,6 +139,111 @@ object WireCodec {
                     out.writeFloat(seg.fps)
                 }
             }
+
+            is WireMessage.FaceObservationReport -> {
+                out.writeByte(TAG_FACE_OBSERVATION)
+                out.writeInt(message.trackId)
+                out.writeString(message.memberId)
+                out.writeString(message.displayName)
+                out.writeFloat(message.similarity)
+                out.writeFloat(message.qualityScore)
+                out.writeFloat(message.boxLeft)
+                out.writeFloat(message.boxTop)
+                out.writeFloat(message.boxRight)
+                out.writeFloat(message.boxBottom)
+                out.writeLong(message.timestampMs)
+            }
+
+            is WireMessage.SyncRequest -> {
+                out.writeByte(TAG_SYNC_REQUEST)
+                out.writeString(message.nodeId)
+                out.writeString(message.watermarksJson)
+            }
+
+            is WireMessage.SyncBatch -> {
+                out.writeByte(TAG_SYNC_BATCH)
+                out.writeString(message.nodeId)
+                out.writeString(message.rowsJson)
+            }
+
+            is WireMessage.DiagnosticReport -> {
+                out.writeByte(TAG_DIAGNOSTIC_REPORT)
+                out.writeString(message.role)
+                out.writeString(message.snapshotJson)
+                out.writeLong(message.timestampMs)
+            }
+            is WireMessage.TeachHudObject -> {
+                out.writeByte(TAG_TEACH_HUD_OBJECT)
+                out.writeInt(message.trackId)
+                out.writeString(message.label)
+                out.writeString(message.category)
+                out.writeInt(message.attributes.size.coerceAtMost(32))
+                message.attributes.take(32).forEach(out::writeString)
+            }
+
+            is WireMessage.ForgetHudObject -> {
+                out.writeByte(TAG_FORGET_HUD_OBJECT)
+                out.writeInt(message.trackId)
+                out.writeString(message.label)
+            }
+
+            is WireMessage.UpdateVisionProxyConfig -> {
+                out.writeByte(TAG_UPDATE_VISION_PROXY_CONFIG)
+                out.writeString(message.baseUrl)
+                out.writeString(message.model)
+                out.writeBoolean(message.enabled)
+            }
+            is WireMessage.HostHealthTelemetry -> {
+                out.writeByte(TAG_HOST_HEALTH_TELEMETRY)
+                fun appendJsonStr(sb: StringBuilder, key: String, value: String) {
+                    sb.append('"').append(key).append("\":\"")
+                    for (ch in value) {
+                        when (ch) {
+                            '"' -> sb.append("\\\"")
+                            '\\' -> sb.append("\\\\")
+                            '\n' -> sb.append("\\n")
+                            '\r' -> sb.append("\\r")
+                            '\t' -> sb.append("\\t")
+                            else -> if (ch.code >= 0x20) sb.append(ch)
+                        }
+                    }
+                    sb.append("\",")
+                }
+                val b = StringBuilder(256)
+                b.append('{')
+                message.deviceModel?.let { appendJsonStr(b, "deviceModel", it) }
+                message.batteryPercent?.let {
+                    b.append("\"batteryPercent\":").append(it).append(',')
+                }
+                message.isCharging?.let { b.append("\"isCharging\":").append(it).append(',') }
+                message.chargeSource?.let { appendJsonStr(b, "chargeSource", it) }
+                message.batteryTempC?.takeIf { it.isFinite() }?.let {
+                    b.append("\"batteryTempC\":").append(it).append(',')
+                }
+                message.thermalStatus?.let { appendJsonStr(b, "thermalStatus", it) }
+                message.thermalHeadroom?.takeIf { it.isFinite() }?.let {
+                    b.append("\"thermalHeadroom\":").append(it).append(',')
+                }
+                message.hostServiceUptimeSec?.let {
+                    b.append("\"hostServiceUptimeSec\":").append(it).append(',')
+                }
+                message.deviceBootUptimeSec?.let {
+                    b.append("\"deviceBootUptimeSec\":").append(it).append(',')
+                }
+                message.motionState?.let { appendJsonStr(b, "motionState", it) }
+                message.accelPeakG?.takeIf { it.isFinite() }?.let {
+                    b.append("\"accelPeakG\":").append(it).append(',')
+                }
+                message.proximityNear?.let {
+                    b.append("\"proximityNear\":").append(it).append(',')
+                }
+                message.proximityCm?.takeIf { it.isFinite() }?.let {
+                    b.append("\"proximityCm\":").append(it).append(',')
+                }
+                b.append("\"timestampMs\":").append(message.timestampMs)
+                b.append('}')
+                out.writeString(b.toString())
+            }
         }
         return out.toByteArray()
     }
@@ -153,7 +266,7 @@ object WireCodec {
             val offsetBytes = reader.readLong()
             val totalBytes = reader.readLong()
             val data = reader.readBytes()
-            require(offsetBytes >= 0L && totalBytes >= 0L) { "Negative forensic chunk bounds" }
+            require((offsetBytes >= 0L) && (totalBytes >= 0L)) { "Negative forensic chunk bounds" }
             require(offsetBytes <= totalBytes) { "Forensic chunk offset exceeds totalBytes" }
             // NB: compare via subtraction — `offsetBytes + data.size` can overflow Long near MAX_VALUE.
             require(data.size <= totalBytes - offsetBytes) {
@@ -187,7 +300,7 @@ object WireCodec {
             val flags = reader.readByte().toInt() and 0xFF
             val ptsUs = reader.readLong()
             val data = reader.readBytes()
-            require(width in 16..4096 && height in 16..4096) { "Invalid H.264 dimensions ${width}x${height}" }
+            require(width in 16..4096 && height in 16..4096) { "Invalid H.264 dimensions ${width}x$height" }
             require(data.isNotEmpty()) { "Empty H.264 access unit" }
             H264AccessUnit(
                 width = width,
@@ -233,13 +346,13 @@ object WireCodec {
                     StreamQuality.MEDIUM
                 }
                 val uptimeMinutes = if (reader.hasRemaining()) reader.readLong() else 0L
-                val screenOn = if (reader.hasRemaining()) reader.readBoolean() else true
+                val screenOn = !reader.hasRemaining() || reader.readBoolean()
                 val allAddresses = if (reader.hasRemaining()) reader.readString() else ipAddress
-                val audioStreaming = if (reader.hasRemaining()) reader.readBoolean() else false
+                val audioStreaming = reader.hasRemaining() && reader.readBoolean()
                 val audioLevelDb = if (reader.hasRemaining()) reader.readFloat() else -96f
-                val audioActive = if (reader.hasRemaining()) reader.readBoolean() else false
-                val motionTrackingEnabled = if (reader.hasRemaining()) reader.readBoolean() else false
-                val motionDetected = if (reader.hasRemaining()) reader.readBoolean() else false
+                val audioActive = reader.hasRemaining() && reader.readBoolean()
+                val motionTrackingEnabled = reader.hasRemaining() && reader.readBoolean()
+                val motionDetected = reader.hasRemaining() && reader.readBoolean()
                 val motionScore = if (reader.hasRemaining()) reader.readFloat() else 0f
                 val activeCameraKey = if (reader.hasRemaining()) reader.readString() else ""
                 val activeCameraLabel = if (reader.hasRemaining()) reader.readString() else ""
@@ -365,7 +478,7 @@ object WireCodec {
                                 name = reader.readString(),
                                 packageName = reader.readString(),
                                 versionName = reader.readString(),
-                                isSystemApp = reader.readBoolean()
+                                isSystemApp = reader.readBoolean(),
                             )
                         )
                     }
@@ -393,6 +506,88 @@ object WireCodec {
                     }
                 }
                 WireMessage.ForensicSegmentListSnapshot(segments)
+            }
+
+            TAG_FACE_OBSERVATION -> WireMessage.FaceObservationReport(
+                trackId = reader.readInt(),
+                memberId = reader.readString(),
+                displayName = reader.readString(),
+                similarity = reader.readFloat(),
+                qualityScore = reader.readFloat(),
+                boxLeft = reader.readFloat(),
+                boxTop = reader.readFloat(),
+                boxRight = reader.readFloat(),
+                boxBottom = reader.readFloat(),
+                timestampMs = reader.readLong(),
+            )
+
+            TAG_SYNC_REQUEST -> WireMessage.SyncRequest(
+                nodeId = reader.readString(),
+                watermarksJson = reader.readString(),
+            )
+
+            TAG_SYNC_BATCH -> WireMessage.SyncBatch(
+                nodeId = reader.readString(),
+                rowsJson = reader.readString(),
+            )
+
+            TAG_DIAGNOSTIC_REPORT -> WireMessage.DiagnosticReport(
+                role = reader.readString(),
+                snapshotJson = reader.readString(),
+                timestampMs = reader.readLong(),
+            )
+
+            TAG_TEACH_HUD_OBJECT -> {
+                val trackId = reader.readInt()
+                val label = reader.readString()
+                val category = reader.readString()
+                val size = reader.readInt().also { require(it in 0..32) }
+                WireMessage.TeachHudObject(
+                    trackId,
+                    label,
+                    category,
+                    List(size) { reader.readString() })
+            }
+
+            TAG_FORGET_HUD_OBJECT -> WireMessage.ForgetHudObject(
+                reader.readInt(),
+                reader.readString()
+            )
+
+            TAG_UPDATE_VISION_PROXY_CONFIG -> WireMessage.UpdateVisionProxyConfig(
+                baseUrl = reader.readString(),
+                model = reader.readString(),
+                enabled = reader.readBoolean(),
+            )
+            TAG_HOST_HEALTH_TELEMETRY -> {
+                val jsonStr = reader.readString()
+                @Suppress("UNCHECKED_CAST")
+                val map = runCatching { 
+                    com.shamim.remotemonitor.analysis.SimpleJsonParser(jsonStr).parseValue() as? Map<String, Any?> 
+                }.getOrNull() ?: emptyMap()
+                
+                fun Any?.asFloat(): Float? = (this as? Number)?.toFloat()
+                fun Any?.asLong(): Long? = (this as? Number)?.toLong()
+                fun Any?.asInt(): Int? = (this as? Number)?.toInt()
+                fun Any?.asBoolean(): Boolean? = this as? Boolean
+                fun Any?.asString(): String? = this as? String
+
+                WireMessage.HostHealthTelemetry(
+                    deviceModel = map["deviceModel"].asString(),
+                    batteryPercent = map["batteryPercent"].asInt(),
+                    isCharging = map["isCharging"].asBoolean(),
+                    chargeSource = map["chargeSource"].asString(),
+                    batteryTempC = map["batteryTempC"].asFloat(),
+                    thermalStatus = map["thermalStatus"].asString(),
+                    thermalHeadroom = map["thermalHeadroom"].asFloat(),
+                    hostServiceUptimeSec = map["hostServiceUptimeSec"].asLong(),
+                    deviceBootUptimeSec = map["deviceBootUptimeSec"].asLong(),
+                    motionState = map["motionState"].asString(),
+                    accelPeakG = map["accelPeakG"].asFloat(),
+                    proximityNear = map["proximityNear"].asBoolean(),
+                    proximityCm = map["proximityCm"].asFloat(),
+                    timestampMs = map["timestampMs"].asLong() ?: System.currentTimeMillis()
+                )
             }
 
             else -> throw IllegalArgumentException("Unknown wire message tag: $tag")

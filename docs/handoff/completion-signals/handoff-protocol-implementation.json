@@ -1,0 +1,31 @@
+{
+  "task-id": "handoff-protocol-implementation",
+  "title": "Implement machine-readable agent handoff protocol (manifest, signals, validator)",
+  "status": "done",
+  "completed_at": "2026-11-22T14:10:00-05:00",
+  "summary": "Handoff communication system established: manifest (source of truth), agent registry, per-task completion signals with verifiable evidence, protocol spec, and PowerShell validator.",
+  "blockers": [],
+  "evidence": [
+    {
+      "file": "docs/handoff/manifest.json",
+      "command": "python -c \"import json; json.load(open('docs/handoff/manifest.json'))\"",
+      "exit_code": 0,
+      "output_snippet": "valid JSON, 3 tasks registered (all done)",
+      "status": "PASS"
+    },
+    {
+      "file": "tools/handoff/validate-handoff.ps1",
+      "command": "pwsh -NoProfile -ExecutionPolicy Bypass -File tools/handoff/validate-handoff.ps1",
+      "exit_code": 0,
+      "output_snippet": "HANDOFF VALIDATION PASSED (see script output)",
+      "status": "PASS"
+    },
+    {
+      "file": "docs/handoff/protocol.md",
+      "command": "read / inspect",
+      "exit_code": 0,
+      "output_snippet": "protocol spec with task lifecycle, field references, validation rules",
+      "status": "PASS"
+    }
+  ]
+}

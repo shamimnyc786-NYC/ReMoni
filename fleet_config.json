@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-11-22T02:54:11.0821154-05:00",
+  "network": {
+    "bind_policy": "loopback_or_tailscale_only",
+    "auth_header": "X-Motion-Token",
+    "token_file": "motion-logger/.motion_token",
+    "allow_0_0_0_0": false,
+    "note": "X-Motion-Token enforced on state-mutating requests and /stream_audio; same-origin 127.0.0.1 policy active for SPA GET endpoints."
+  },
+  "ports": {
+    "motion_logger_primary": 8769,
+    "multi_window_min": 8770,
+    "multi_window_max": 8779,
+    "freellmapi_gateway": 31415,
+    "freellmapi_external": {
+      "tailscale_ip": "100.72.200.126",
+      "port": 31415,
+      "role": "external_authenticated_tailscale_service"
+    },
+    "openkids_relay_port": 8888
+  },
+  "nodes": {
+      "galaxy_a56_host": {
+        "model": "SM-A566B",
+        "role": "androidApp_host",
+        "hostname": "android-device",
+        "tailscale_ip": "100.80.120.118",
+        "adb_port": 5555,
+        "foreground_service_types": "specialUse|camera|microphone|mediaProjection"
+      },
+      "galaxy_s22_ultra": {
+      "model": "SM-S908U1",
+      "role": "viewerApp_controller",
+      "tailscale_ip": "100.85.157.74",
+      "adb_port": 5555
+    },
+    "freellmapi_external": {
+      "tailscale_ip": "100.72.200.126",
+      "port": 31415,
+      "role": "external_authenticated_tailscale_service"
+    }
+  },
+  "audio_vad": {
+    "engine": "silero_vad",
+    "idle_speech_threshold": 0.75,
+    "active_speech_threshold": 0.45,
+    "min_speech_ms_idle": 400,
+    "noise_floor_margin_db": 7.0,
+    "condition_on_prev_text": false
+  },
+  "retention": {
+    "wav_to_flac_after_hours": 24,
+    "min_free_disk_percent": 15,
+    "quarantine_dir": "motion-logger/failed_healed"
+  },
+  "circuit_breaker": {
+    "failure_threshold": 5,
+    "open_cooldown_seconds": 45,
+    "half_open_max_probes": 1
+  }
+}

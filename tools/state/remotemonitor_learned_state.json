@@ -1,0 +1,14 @@
+{
+  "updatedAtUtc": "2026-11-25T06:58:28.0437101Z",
+  "knownGoodEndpoints": [
+    "192.168.1.242:39313",
+    "100.66.253.120:5555",
+    "192.168.1.242:5555",
+    "192.168.1.242:34105"
+  ],
+  "promotedIps": [],
+  "pairedEndpoints": [],
+  "avdNoSnapshotLoad": true,
+  "avdGpuMode": "host",
+  "avdBootFailures": 1
+}

@@ -1,0 +1,206 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Watchdog Alert Triage — KonnectedMilon</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#D0BCFF',
+        'on-primary': '#381E72',
+        'primary-container': '#4F378B',
+        'on-primary-container': '#EADDFF',
+        'secondary': '#CCC2DC',
+        'on-secondary': '#332D41',
+        'secondary-container': '#4A4458',
+        'on-secondary-container': '#E8DEF8',
+        'tertiary': '#EFB8C8',
+        'on-tertiary': '#492532',
+        'tertiary-container': '#633B48',
+        'on-tertiary-container': '#FFD8E4',
+        'error': '#F2B8B5',
+        'on-error': '#601410',
+        'error-container': '#8C1D18',
+        'on-error-container': '#F9DEDC',
+        'surface': '#141218',
+        'on-surface': '#E6E0E9',
+        'on-surface-variant': '#CAC4D0',
+        'surface-container-low': '#1D1B20',
+        'surface-container': '#211F26',
+        'surface-container-high': '#2B2930',
+        'surface-container-highest': '#36343B',
+        'outline': '#938F99',
+        'outline-variant': '#49454F',
+        'success': '#8DD8A1',
+        'on-success': '#00391C',
+        'success-container': '#00522B',
+        'on-success-container': '#A8F5BC',
+        'warning': '#F5BF48',
+        'on-warning': '#3D2B00',
+        'warning-container': '#5C4200',
+        'on-warning-container': '#FFE08B',
+        'nav-pill-active': '#005046',
+        'on-nav-pill-active': '#66FFE6',
+        'nav-icon-active': '#66FFE6',
+        'dock-surface': '#0D0E11',
+        'caption-primary': '#E3E2E6',
+        'caption-secondary': '#B9CAC5',
+        'telemetry-bg': '#121316',
+        'telemetry-card': '#1F1F23',
+        'telemetry-sheet': '#292A2D',
+        'telemetry-widget': '#1B1B1F',
+        'telemetry-widget-border': '#3F4947',
+        'teal-cta': '#00E5C9',
+        'on-teal-cta': '#003830',
+        'teal-muted': '#344B48',
+        'teal-confidence': '#70FFE5',
+        'failover-bg': '#634000',
+        'failover-text': '#FFDDB5',
+        'failover-progress': '#FFB951',
+        'alert-border': '#FFB4AB',
+        'alert-badge': '#93000A',
+        'status-direct': '#34D399',
+        'on-status-direct': '#022C22',
+        'status-direct-bg': '#064E3B',
+        'status-derp': '#22D3EE',
+        'on-status-derp': '#083344',
+        'status-derp-bg': '#164E63',
+        'status-fallback': '#FBBF24',
+        'on-status-fallback': '#451A03',
+        'status-fallback-bg': '#78350F',
+        'status-reconnecting': '#FDBA74',
+        'on-status-reconnecting': '#431407',
+        'status-reconnecting-bg': '#4A1A06',
+        'status-offline': '#FCA5A5',
+        'on-status-offline': '#450A0A',
+        'status-offline-bg': '#4B1010',
+      },
+      borderRadius: {
+        'xs': '4px',
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '28px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Roboto"', 'sans-serif'],
+        'headline': ['"Roboto"', 'sans-serif'],
+        'title': ['"Roboto"', 'sans-serif'],
+        'body': ['"Roboto"', 'sans-serif'],
+        'label': ['"Roboto"', 'sans-serif'],
+        'mono': ['"Roboto Mono"', 'monospace'],
+        'caption': ['"Noto Sans Bengali"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-sm': ['36px', { lineHeight: '44px', letterSpacing: '0px', fontWeight: '400' }],
+        'display-sm-mobile': ['32px', { lineHeight: '40px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-lg': ['32px', { lineHeight: '40px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-md': ['28px', { lineHeight: '36px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-sm': ['24px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-lg': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0.15px', fontWeight: '500' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0.5px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0.25px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.4px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.5px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '16px', letterSpacing: '0.5px', fontWeight: '500' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'caption-en': ['16px', { lineHeight: '24px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'caption-bn': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '250ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&amp;family=Roboto+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-dock-surface text-on-surface antialiased">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-dock-surface p-page-margin flex flex-col justify-center" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- High-Priority Alert Triage Modal Card (#292A2D, 2px #FFB4AB border, 24px corners) -->
+    <section aria-label="Watchdog Alert Triage" class="w-full rounded-[24px] bg-telemetry-sheet border-2 border-alert-border p-gutter-xl flex flex-col gap-gutter-lg shadow-2xl">
+      <header class="flex items-center justify-between gap-gutter-sm">
+        <div class="flex items-center gap-gutter-sm">
+          <span class="w-10 h-10 rounded-full bg-alert-badge text-on-error-container flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-[22px]" aria-hidden="true">notifications_active</span>
+          </span>
+          <div class="flex flex-col">
+            <h1 class="font-title text-title-lg text-on-surface" data-design-text-token="title-lg">Watchdog Alert</h1>
+            <span class="font-mono text-mono-sm text-alert-border tabular-nums" data-design-text-token="mono-sm">2026-11-23 · 18:07:51</span>
+          </div>
+        </div>
+      </header>
+
+      <!-- Captured Snapshot Frame with #93000A MOTION + SPEECH Badge -->
+      <div class="relative aspect-video w-full rounded-lg overflow-hidden bg-dock-surface border border-outline-variant">
+        <img src="https://lh3.googleusercontent.com/aida/ALJJyrDv_6b3wEFxzHiN-bNkvuwKxdAXP9Djxkv0dxR-4d9ZtM1un1Ac9qsM4K9cSUOpDf9BQdob6VZ2SRcK_LPnPS7GBy4k2RtdrJuEi1hK2OQb1SmhFCR9SrbbTdJxLrzu_m2lIuouUqIzrpc9cLaG2MksvTHnWoH0AIl8Q4U6ETeXYecqPwnaAkUpbuwcI9ti2bT_sHMtMqzQreLQzEf6HFjf1g2spVIm6d2kN_03QZQCUcdYtsA1AVEijA" alt="Front Porch Watchdog Snapshot" class="w-full h-full object-cover">
+        <div class="absolute inset-0 bg-gradient-to-t from-dock-surface/80 via-transparent to-dock-surface/40"></div>
+        <div class="absolute top-3 left-3">
+          <span class="inline-flex items-center gap-gutter-xs h-7 px-gutter-md rounded-full bg-alert-badge text-on-error-container font-label text-label-sm" data-design-text-token="label-sm">
+            MOTION + SPEECH
+          </span>
+        </div>
+        <div class="absolute bottom-3 left-3 right-3 flex items-center justify-between">
+          <span class="font-title text-title-sm text-caption-primary" data-design-text-token="title-sm">Zone 2 · Front Porch</span>
+          <span class="font-mono text-mono-sm text-caption-secondary tabular-nums" data-design-text-token="mono-sm">96% conf</span>
+        </div>
+      </div>
+
+      <!-- Three Thumb-Reachable 48px Stacked Buttons -->
+      <div class="flex flex-col gap-gutter-sm">
+        <button type="button" onclick="window.location.href=&#39;../s22-landscape-split/S22UltraLandscapeSplit.html&#39;" class="w-full min-h-[48px] px-gutter-lg rounded-full bg-teal-cta text-on-teal-cta font-label text-label-lg inline-flex items-center justify-center gap-gutter-sm hover:opacity-90 transition-opacity duration-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">fullscreen</span>
+          <span data-design-text-token="label-lg">Open Fullscreen Live View</span>
+        </button>
+
+        <button type="button" class="w-full min-h-[48px] px-gutter-lg rounded-full bg-teal-muted text-caption-primary font-label text-label-lg inline-flex items-center justify-center gap-gutter-sm hover:opacity-90 transition-opacity duration-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">snooze</span>
+          <span data-design-text-token="label-lg">Snooze 15m</span>
+        </button>
+
+        <button type="button" onclick="window.location.href=&#39;../host/Host.html&#39;" class="w-full min-h-[48px] px-gutter-lg rounded-full border border-outline text-on-surface font-label text-label-lg inline-flex items-center justify-center hover:bg-telemetry-card transition-colors duration-state-change">
+          <span data-design-text-token="label-lg">Dismiss</span>
+        </button>
+      </div>
+    </section>
+
+  </div>
+
+
+</body></html>

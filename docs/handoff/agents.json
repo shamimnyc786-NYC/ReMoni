@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-11-25T10:00:51Z",
+  "agents": [
+    {
+      "agent-id": "hermes",
+      "role": "Principal Speech/ASR Pipeline & Systems Reliability Engineer",
+      "capabilities": [
+        "Kotlin/Android (Gradle, KMP shared module)",
+        "motion-logger browser JS (audio-transcriber, gemini-transcriber)",
+        "PowerShell 7 tooling (AST parse, -WhatIf)",
+        "Python py_compile validation",
+        "ADB device/port probes (read-only)",
+        "Gradle build & test execution"
+      ],
+      "last_seen": "2026-11-25T10:00:51Z",
+      "active_task": "online-learning-hud-vlm"
+    },
+    {
+      "agent-id": "android-studio-ai",
+      "role": "Android Studio AI Agent (execution/deployment)",
+      "capabilities": [
+        "Android Studio project edits",
+        "Gradle build/run via IDE",
+        "Emulator/AVD management",
+        "Device deployment"
+      ],
+      "last_seen": null,
+      "active_task": null
+    },
+    {
+      "agent-id": "qa-auditor",
+      "role": "Principal QA & Systems Reliability Auditor",
+      "capabilities": [
+        "Read-only audit (no code modification)",
+        "Evidence collection (file:line, command, exit code, output)",
+        "Live connection probing",
+        "Defect root-cause analysis"
+      ],
+      "last_seen": null,
+      "active_task": null
+    }
+  ]
+}

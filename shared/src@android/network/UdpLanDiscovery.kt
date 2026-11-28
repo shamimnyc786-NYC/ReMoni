@@ -1,11 +1,11 @@
-package com.example.remotemonitor.network
+package com.shamim.remotemonitor.network
 
 import android.content.Context
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
-import com.example.remotemonitor.protocol.DiscoveredHost
+import com.shamim.remotemonitor.protocol.DiscoveredHost
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

@@ -1,0 +1,2875 @@
+package com.shamim.remotemonitor.viewer
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.SystemClock
+import android.util.Base64
+import android.util.Log
+import androidx.core.content.edit
+import com.shamim.remotemonitor.analysis.AudioDsp
+import com.shamim.remotemonitor.analysis.CalibrationPackLoader
+import com.shamim.remotemonitor.analysis.DistilledHintsEngine
+import com.shamim.remotemonitor.analysis.RefinedTranscriptSegment
+import com.shamim.remotemonitor.analysis.TranscriptOrigin
+import com.shamim.remotemonitor.analysis.AudioSourceClassifier
+import com.shamim.remotemonitor.analysis.AudioSourceType
+import com.shamim.remotemonitor.analysis.AudioSpeechGate
+import com.shamim.remotemonitor.analysis.HysteresisSpeechVad
+import com.shamim.remotemonitor.analysis.EnsembleTranscriptionResult
+import com.shamim.remotemonitor.analysis.FusionJudgePreference
+import com.shamim.remotemonitor.analysis.OpenAiAudioTransport
+import com.shamim.remotemonitor.analysis.ProviderTranscriptResult
+import com.shamim.remotemonitor.analysis.SpeakerIdentifier
+import com.shamim.remotemonitor.analysis.StructuredTranscriptEvent
+import com.shamim.remotemonitor.analysis.TranscriberProviderId
+import com.shamim.remotemonitor.analysis.TranscriptCleaner
+import com.shamim.remotemonitor.analysis.TranscriptConsensus
+import com.shamim.remotemonitor.analysis.TranscriptLanguageMode
+import com.shamim.remotemonitor.analysis.TranscriptionCombineMode
+import com.shamim.remotemonitor.analysis.TrimmedSpeechClip
+import com.shamim.remotemonitor.protocol.MonitorProtocol
+import com.shamim.remotemonitor.security.SecurePrefsCipher
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.URL
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration.Companion.milliseconds
+
+data class ProviderEndpointConfig(
+    val enabled: Boolean = false,
+    val apiKey: String = "",
+    val baseUrl: String = "",
+    val model: String = "",
+    val transport: OpenAiAudioTransport = OpenAiAudioTransport.AUTO,
+) {
+    fun resolvedBaseUrl(id: TranscriberProviderId): String =
+        baseUrl.trim().ifBlank { id.defaultBaseUrl }
+
+    fun resolvedModel(id: TranscriberProviderId): String =
+        model.trim().ifBlank { id.defaultModel }
+
+    fun isConfigured(id: TranscriberProviderId): Boolean = when (id) {
+        TranscriberProviderId.GOOGLE_GEMINI -> apiKey.trim().isNotBlank()
+        TranscriberProviderId.MUSE_AI -> apiKey.trim().isNotBlank()
+        TranscriberProviderId.HUGGING_FACE -> {
+            apiKey.trim().isNotBlank() ||
+                model.trim().startsWith("http://") ||
+                model.trim().startsWith("https://")
+        }
+        TranscriberProviderId.NVIDIA -> {
+            apiKey.trim().isNotBlank() ||
+                (baseUrl.trim().isNotBlank() && !baseUrl.trim().equals(id.defaultBaseUrl, ignoreCase = true))
+        }
+        TranscriberProviderId.FREE_LLM_API -> resolvedBaseUrl(id).isNotBlank()
+    }
+}
+
+data class TranscriberConfig(
+    val combineMode: TranscriptionCombineMode = TranscriptionCombineMode.FAILOVER,
+    val primaryProvider: TranscriberProviderId = TranscriberProviderId.GOOGLE_GEMINI,
+    val fusionJudge: FusionJudgePreference = FusionJudgePreference.AUTO,
+    val languageMode: TranscriptLanguageMode = TranscriptLanguageMode.BENGALI_ONLY,
+    val clipSeconds: Int = 10,
+    val vadTrimEnabled: Boolean = true,
+    val contextCarryoverEnabled: Boolean = true,
+    val providers: Map<TranscriberProviderId, ProviderEndpointConfig> = defaultProviders(),
+) {
+    fun provider(id: TranscriberProviderId): ProviderEndpointConfig =
+        providers[id] ?: defaultProviderConfig(id)
+
+    fun activeReadyProviders(): List<TranscriberProviderId> {
+        val enabled = TranscriberProviderId.entries.filter { id ->
+            val cfg = provider(id)
+            cfg.enabled && cfg.isConfigured(id)
+        }
+        return if (primaryProvider in enabled) {
+            listOf(primaryProvider) + enabled.filter { it != primaryProvider }
+        } else {
+            enabled
+        }
+    }
+
+    fun hasAnyReadyProvider(): Boolean = activeReadyProviders().isNotEmpty()
+
+    companion object {
+        fun defaultProviderConfig(id: TranscriberProviderId): ProviderEndpointConfig =
+            ProviderEndpointConfig(
+                enabled = id == TranscriberProviderId.GOOGLE_GEMINI,
+                apiKey = "",
+                baseUrl = id.defaultBaseUrl,
+                model = id.defaultModel,
+                transport = OpenAiAudioTransport.AUTO,
+            )
+
+        fun defaultProviders(): Map<TranscriberProviderId, ProviderEndpointConfig> =
+            TranscriberProviderId.entries.associateWith { defaultProviderConfig(it) }
+    }
+}
+
+/**
+ * Gold-standard multi-provider AI audio transcriber supporting:
+ * - Google Gemini (native multimodal audio + diarization + ambient cues)
+ * - FreeLLMAPI (OpenAI-compatible router: /audio/transcriptions + /chat/completions + LLM fusion)
+ * - Hugging Face Inference API (Whisper Large v3 Turbo / Distil-Whisper / custom endpoints)
+ * - NVIDIA NIM / Riva / NVCF (Parakeet CTC 1.1B REST + Nemotron 3 Nano Omni + Nemotron 3.5 Lightning Judge)
+ *
+ * Supports 4 execution modes: Single, Failover Cascade, Parallel Consensus Voting, and Gold Fusion
+ * (parallel multi-engine transcription reconciled by an LLM Arbiter judge).
+ */
+class MultiProviderTranscriber(context: Context) {
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_V2, Context.MODE_PRIVATE)
+    private val legacyPrefs = appContext.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
+
+    private val cooldownUntilMs = ConcurrentHashMap<TranscriberProviderId, Long>()
+    private val consecutiveFailures = ConcurrentHashMap<TranscriberProviderId, Int>()
+    private val resolvedGeminiModelOverrides = ConcurrentHashMap<String, String>()
+    private val speakerIdentifier = SpeakerIdentifier()
+    /** Lazily loads distilled household hints (gracefully empty if the distilled artifact is not on-device). */
+    private val distilledHints by lazy { DistilledHintsEngine.loadHints() }
+    /** Lazily loads the few-shot Bengali calibration pack (gracefully empty if not on-device). */
+    private val calibrationPack by lazy { CalibrationPackLoader.loadPack() }
+    private val recentContextLock = Any()
+    private val recentContext = ArrayDeque<String>(4)
+
+    @Volatile
+    private var lastLivePersonPcm: ShortArray? = null
+
+    init {
+        val savedVoiceprints = prefs.getString(KEY_ENROLLED_VOICEPRINTS, "").orEmpty()
+        if (savedVoiceprints.isNotBlank()) {
+            val loaded = speakerIdentifier.loadEnrolledProfiles(savedVoiceprints)
+            if (loaded > 0) {
+                Log.i(TAG, "Loaded $loaded persisted speaker voiceprint(s)")
+            }
+        }
+    }
+
+    fun getEnrolledVoiceprintNames(): List<String> = speakerIdentifier.enrolledNames()
+
+    fun getDetectedSessionSpeakerNames(): List<String> = speakerIdentifier.sessionClusterNames()
+
+    fun promoteSessionSpeaker(clusterId: String, name: String): Boolean {
+        val ok = speakerIdentifier.promoteSessionCluster(clusterId, name)
+        if (ok) persistVoiceprints()
+        return ok
+    }
+
+    fun enrollLastLiveSpeaker(name: String): Pair<Boolean, String> {
+        val pcm = lastLivePersonPcm ?: return false to "No live speaker audio buffered yet"
+        return enrollVoiceprintFromPcm(name, pcm)
+    }
+
+    fun enrollVoiceprintFromPcm(name: String, pcm: ShortArray): Pair<Boolean, String> {
+        val durationSec = pcm.size.toFloat() / MonitorProtocol.AUDIO_SAMPLE_RATE
+        if (durationSec < 1.0f) {
+            return false to "Clip too short (${String.format(Locale.US, "%.1f", durationSec)}s) — need at least 1.0s"
+        }
+        val rmsDb = AudioDsp.computeRmsDb(pcm)
+        if (rmsDb <= -45.0f) {
+            return false to "Clip too quiet (${String.format(Locale.US, "%.1f", rmsDb)} dBFS) — speak closer or louder (min -45 dBFS)"
+        }
+        val vad = HysteresisSpeechVad(MonitorProtocol.AUDIO_SAMPLE_RATE)
+        val utterances = vad.processRawPcm(pcm)
+        val vadPeakProb = utterances.maxOfOrNull { it.vadPeakProb } ?: vad.lastFrameProbability
+        if (vadPeakProb < 0.60f) {
+            return false to "Speech probability too low (vadPeakProb=${String.format(Locale.US, "%.2f", vadPeakProb)}) — too much background noise or silence"
+        }
+
+        val ok = speakerIdentifier.enrollProfile(name, pcm, MonitorProtocol.AUDIO_SAMPLE_RATE)
+        if (ok) {
+            persistVoiceprints()
+            return true to "Enrolled voiceprint \"$name\" ✓"
+        } else {
+            return false to "Could not extract a voiceprint from that audio"
+        }
+    }
+
+    fun removeEnrolledVoiceprint(name: String): Boolean {
+        val ok = speakerIdentifier.removeEnrolledProfile(name)
+        if (ok) persistVoiceprints()
+        return ok
+    }
+
+    private fun persistVoiceprints() {
+        prefs.edit {
+            putString(KEY_ENROLLED_VOICEPRINTS, speakerIdentifier.serializeEnrolledProfiles())
+        }
+    }
+
+    fun clearContextHistory() {
+        synchronized(recentContextLock) {
+            recentContext.clear()
+        }
+        lastLivePersonPcm = null
+        speakerIdentifier.clearSessionClusters()
+    }
+
+    private fun snapshotContext(enabled: Boolean): List<String> {
+        if (!enabled) return emptyList()
+        return synchronized(recentContextLock) { recentContext.toList() }
+    }
+
+    private fun rememberTranscript(
+        text: String,
+        languageMode: TranscriptLanguageMode = TranscriptLanguageMode.BENGALI_ONLY,
+    ) {
+        val clean = text.trim()
+        if (clean.isBlank() || clean.contains("[NO_SPEECH]", ignoreCase = true)) return
+        val filteredLines = clean.lines().filter { line ->
+            val lower = line.lowercase()
+            !lower.startsWith("sound:") &&
+                !lower.startsWith("acoustic environment:") &&
+                !lower.contains("room tone")
+        }
+        val stripped = TranscriptConsensus.stripForContextHistory(filteredLines.joinToString("\n"))
+        if (stripped.isBlank() || stripped.contains("[NO_SPEECH]", ignoreCase = true)) return
+        if (TranscriptConsensus.tokenize(stripped).size < 2) return
+        if (TranscriptCleaner.containsUnexpectedScriptForMode(stripped, languageMode)) return
+
+        val entry = stripped.take(180)
+        synchronized(recentContextLock) {
+            val prev = recentContext.lastOrNull()
+            if (prev != null &&
+                (prev.equals(entry, ignoreCase = true) || TranscriptConsensus.similarity(prev, entry) >= 0.92)
+            ) {
+                return
+            }
+            if (recentContext.size >= 3) recentContext.removeFirst()
+            recentContext.addLast(entry)
+        }
+    }
+
+    fun loadConfig(): TranscriberConfig {
+        val stored = prefs.getString(KEY_CONFIG_JSON, null)
+        val (raw, needsMigration) = SecurePrefsCipher.open(appContext, stored, AAD_TRANSCRIBER_CONFIG)
+        var loaded = if (!raw.isNullOrBlank()) {
+            runCatching { parseConfigJson(raw) }
+                .onFailure { Log.w(TAG, "Failed to parse transcriber config: ${it.message}") }
+                .getOrNull()
+        } else {
+            null
+        }
+        var migratedLegacyGemini = false
+
+        if (loaded == null) {
+            val legacyKey = legacyPrefs.getString(LEGACY_KEY_GEMINI, "").orEmpty().trim()
+            val defaults = TranscriberConfig.defaultProviders().toMutableMap()
+            if (legacyKey.isNotBlank()) {
+                defaults[TranscriberProviderId.GOOGLE_GEMINI] =
+                    defaults.getValue(TranscriberProviderId.GOOGLE_GEMINI).copy(
+                        enabled = true,
+                        apiKey = legacyKey,
+                    )
+                migratedLegacyGemini = true
+            }
+            loaded = TranscriberConfig(providers = defaults)
+        } else if (needsMigration) {
+            saveConfig(loaded)
+        }
+        if (migratedLegacyGemini) {
+            saveConfig(loaded)
+        }
+
+        val currentSeedFingerprint = buildSeedFingerprint()
+        val appliedFingerprint = prefs.getString(KEY_SEEDED_FINGERPRINT, "").orEmpty()
+        if (currentSeedFingerprint.isNotBlank() && appliedFingerprint != currentSeedFingerprint) {
+            val hydrated = applyLocalBuildDefaults(loaded)
+            saveConfig(hydrated)
+            prefs.edit(commit = true) { putString(KEY_SEEDED_FINGERPRINT, currentSeedFingerprint) }
+            return hydrated
+        }
+        return loaded
+    }
+
+    private fun buildSeedFingerprint(): String {
+        val parts = listOf(
+            SEED_SCHEMA_VERSION,
+            BuildConfig.DEFAULT_GEMINI_API_KEY.trim(),
+            BuildConfig.DEFAULT_FREELLMAPI_BASE_URL.trim(),
+            BuildConfig.DEFAULT_FREELLMAPI_API_KEY.trim(),
+            BuildConfig.DEFAULT_HF_API_KEY.trim(),
+            BuildConfig.DEFAULT_NVIDIA_API_KEY.trim(),
+            BuildConfig.DEFAULT_MUSE_API_KEY.trim(),
+        )
+        return if (parts.drop(1).all { it.isBlank() }) "" else parts.joinToString("|").hashCode().toString()
+    }
+
+    fun saveConfig(config: TranscriberConfig) {
+        val json = serializeConfigJson(config)
+        val sealed = runCatching {
+            SecurePrefsCipher.seal(appContext, json, AAD_TRANSCRIBER_CONFIG)
+        }.onFailure { err ->
+            Log.e(TAG, "Refusing to persist unencrypted transcriber API keys: ${err.message}", err)
+        }.getOrNull() ?: return
+        prefs.edit(commit = true) { putString(KEY_CONFIG_JSON, sealed) }
+        // Clear legacy plaintext Gemini key once sealed storage succeeds.
+        if (legacyPrefs.contains(LEGACY_KEY_GEMINI)) {
+            legacyPrefs.edit(commit = true) { remove(LEGACY_KEY_GEMINI) }
+        }
+        // Reset circuit breakers immediately when credentials/endpoints are updated.
+        cooldownUntilMs.clear()
+        consecutiveFailures.clear()
+    }
+
+    suspend fun testProvider(
+        config: TranscriberConfig,
+        id: TranscriberProviderId,
+    ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val cfg = config.provider(id)
+        if (!cfg.isConfigured(id)) {
+            return@withContext false to "Enter ${id.shortLabel} API key / endpoint first"
+        }
+        val started = SystemClock.elapsedRealtime()
+        return@withContext try {
+            when (id) {
+                TranscriberProviderId.GOOGLE_GEMINI -> {
+                    val configuredModel = cfg.resolvedModel(id)
+                    val initialModel = resolvedGeminiModelOverrides[configuredModel] ?: configuredModel
+                    val base = cfg.resolvedBaseUrl(id).trimEnd('/')
+                    val headers = mapOf("x-goog-api-key" to cfg.apiKey.trim())
+                    var activeModel = initialModel
+                    var (code, body) = httpGet("$base/v1beta/models/$activeModel", headers)
+                    if (code == 404 || code == 410) {
+                        for (fallback in buildGeminiFallbackModels(activeModel, body)) {
+                            val retry = httpGet("$base/v1beta/models/$fallback", headers)
+                            if (retry.first in 200..299) {
+                                activeModel = fallback
+                                code = retry.first
+                                body = retry.second
+                                resolvedGeminiModelOverrides[configuredModel] = fallback
+                                break
+                            }
+                        }
+                    }
+                    val ms = SystemClock.elapsedRealtime() - started
+                    if (code in 200..299) {
+                        val note = if (activeModel != configuredModel) " (fallback from $configuredModel)" else ""
+                        true to "OK • $activeModel reachable$note (${ms}ms)"
+                    } else {
+                        false to "HTTP $code: ${extractErrorMessage(body)}"
+                    }
+                }
+
+                TranscriberProviderId.MUSE_AI,
+                TranscriberProviderId.FREE_LLM_API,
+                TranscriberProviderId.NVIDIA,
+                -> {
+                    val apiBase = normalizeOpenAiBaseUrl(cfg.resolvedBaseUrl(id))
+                    val headers = buildOpenAiAuthHeaders(cfg.apiKey)
+                    val (code, body) = httpGet("$apiBase/models", headers)
+                    val ms = SystemClock.elapsedRealtime() - started
+                    if (code in 200..299) {
+                        val count = runCatching {
+                            JSONObject(body).optJSONArray("data")?.length() ?: 0
+                        }.getOrDefault(0)
+                        val countNote = if (count > 0) " ($count models)" else ""
+                        true to "OK • Connected$countNote (${ms}ms)"
+                    } else {
+                        false to "HTTP $code: ${extractErrorMessage(body)}"
+                    }
+                }
+
+                TranscriberProviderId.HUGGING_FACE -> {
+                    val headers = buildOpenAiAuthHeaders(cfg.apiKey)
+                    val model = cfg.resolvedModel(id)
+                    var userLabel = ""
+                    if (cfg.apiKey.trim().isNotBlank()) {
+                        val (whoCode, whoBody) = httpGet("https://huggingface.co/api/whoami-v2", headers)
+                        if (whoCode !in 200..299) {
+                            return@withContext false to "Token rejected (HTTP $whoCode): ${extractErrorMessage(whoBody)}"
+                        }
+                        userLabel = runCatching { JSONObject(whoBody).optString("name", "") }.getOrDefault("")
+                    }
+                    val url = if (model.startsWith("http://") || model.startsWith("https://")) {
+                        model
+                    } else {
+                        "https://huggingface.co/api/models/${model.trimStart('/')}"
+                    }
+                    val (code, body) = httpGet(url, headers)
+                    val ms = SystemClock.elapsedRealtime() - started
+                    if (code in 200..299) {
+                        val whoNote = if (userLabel.isNotBlank()) "@$userLabel • " else ""
+                        true to "OK • $whoNote$model verified (${ms}ms)"
+                    } else {
+                        false to "HTTP $code: ${extractErrorMessage(body)}"
+                    }
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            false to "Unreachable: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
+    suspend fun transcribePcm(
+        config: TranscriberConfig,
+        pcmSamples: ShortArray,
+        vadPeakProb: Float? = null,
+        rawPathASamples: ShortArray? = null,
+        adaptiveHints: String = "",
+        vocabularyKeywords: List<String> = emptyList(),
+        onSpeakerCentroidAdapted: () -> Unit = {},
+    ): EnsembleTranscriptionResult = withContext(Dispatchers.IO) {
+        val totalStart = SystemClock.elapsedRealtime()
+        if (pcmSamples.size < MonitorProtocol.AUDIO_SAMPLE_RATE / 2) {
+            return@withContext EnsembleTranscriptionResult(
+                ok = false,
+                finalText = "",
+                isNoSpeech = false,
+                modeUsed = config.combineMode,
+                error = "Not enough ambient audio buffered yet",
+            )
+        }
+
+        val ready = config.activeReadyProviders()
+        if (ready.isEmpty()) {
+            return@withContext EnsembleTranscriptionResult(
+                ok = false,
+                finalText = "",
+                isNoSpeech = false,
+                modeUsed = config.combineMode,
+                error = "Enable and configure at least one AI provider (Google, Muse AI, FreeLLMAPI, HuggingFace, or NVIDIA)",
+            )
+        }
+
+        // Keep Path A strictly untouched for TV-vs-live classification and speaker voiceprinting.
+        val pathARaw = rawPathASamples ?: pcmSamples
+
+        // 1. Acoustic VAD & Silence Trimming
+        val gated = AudioSpeechGate.analyzeAndTrim(
+            samples = pcmSamples,
+            sampleRate = MonitorProtocol.AUDIO_SAMPLE_RATE,
+            trimSilence = config.vadTrimEnabled,
+        )
+        // When no neural VAD score is supplied (manual window capture), enforce the acoustic gate strictly
+        // rather than bypassing it with a synthetic vadPeakProb = 1.0f.
+        if (!gated.hasSpeechOrSound && (vadPeakProb == null || vadPeakProb < 0.45f)) {
+            val elapsed = SystemClock.elapsedRealtime() - totalStart
+            return@withContext EnsembleTranscriptionResult(
+                ok = true,
+                finalText = "[NO_SPEECH]",
+                isNoSpeech = true,
+                modeUsed = config.combineMode,
+                judgeLabel = "VAD Gate",
+                agreementPercent = 100,
+                totalLatencyMs = elapsed,
+                summary = "VAD gate: silence (${gated.originalRmsDb} dBFS)",
+                acousticNotes = AudioSpeechGate.describeAcousticEnvironment(gated),
+            )
+        }
+        val effectiveVadPeakProb = vadPeakProb ?: if (gated.hasSpeechOrSound) 0.5f else 0.0f
+
+        // 2. Dual-Path WAV preparation:
+        //    - Path B (80 Hz Butterworth HPF + soft-knee RMS normalization capped at -3 dBFS)
+        //      preserves quiet Bengali-English speech for both Whisper ASR and multimodal audio LLMs.
+        val speechBoostedWav = AudioDsp.encodeSpeechBoostedWav16k(
+            samples = gated.samples,
+            sampleRate = MonitorProtocol.AUDIO_SAMPLE_RATE,
+        )
+        // Bengali-only: force mode and feed learned vocabulary into Whisper's prompt so
+        // household words are spelled exactly instead of drifting to Hindi/English phonetics.
+        val effectiveLanguageMode = TranscriptLanguageMode.BENGALI_ONLY
+        val history = snapshotContext(config.contextCarryoverEnabled)
+        // Chat-audio engines (incl. the Bengali Omni route) need the same adaptive
+        // vocabulary hints as Gemini; previously only the Gemini prompt carried them.
+        val audioSystemPrompt = TranscriptConsensus.buildAudioSystemPrompt(
+            languageMode = effectiveLanguageMode,
+            adaptiveHints = adaptiveHints,
+        )
+        val geminiSystemPrompt = TranscriptConsensus.buildAudioSystemPrompt(
+            languageMode = effectiveLanguageMode,
+            adaptiveHints = adaptiveHints,
+        )
+        val audioPrompt = TranscriptConsensus.buildAudioPrompt(
+            durationSeconds = gated.trimmedSeconds,
+            levelDb = gated.speechBandRmsDb,
+            languageMode = effectiveLanguageMode,
+            recentContext = history,
+        )
+        val audioPromptNoContext = if (history.isEmpty()) {
+            audioPrompt
+        } else {
+            TranscriptConsensus.buildAudioPrompt(
+                durationSeconds = gated.trimmedSeconds,
+                levelDb = gated.speechBandRmsDb,
+                languageMode = effectiveLanguageMode,
+                recentContext = emptyList(),
+            )
+        }
+        val whisperPrompt = TranscriptConsensus.buildWhisperContextPrompt(
+            languageMode = effectiveLanguageMode,
+            recentContext = history,
+            vocabularyTerms = vocabularyKeywords,
+        )
+
+        val bengaliClip = PreparedAudioClip(
+            cleanAsrWav = speechBoostedWav,
+            enhancedWavBase64 = Base64.encodeToString(speechBoostedWav, Base64.NO_WRAP),
+            rmsDb = gated.speechBandRmsDb,
+            languageMode = effectiveLanguageMode,
+            audioSystemPrompt = audioSystemPrompt,
+            geminiSystemPrompt = geminiSystemPrompt,
+            audioPrompt = audioPrompt,
+            audioPromptNoContext = audioPromptNoContext,
+            whisperPrompt = whisperPrompt,
+            // Wire distilled Bengali vocab into Whisper initial_prompt via keywords, and the
+            // XML-fenced calibration context into LLM prompts when the caller didn't supply them.
+            adaptiveHints = adaptiveHints.ifBlank { DistilledHintsEngine.buildCalibrationContextXml(distilledHints, calibrationPack) },
+            vocabularyKeywords = vocabularyKeywords.takeIf { it.isNotEmpty() } ?: distilledHints.topBengaliVocab,
+            recentContext = history,
+            vadPeakProb = effectiveVadPeakProb,
+            durationSec = gated.trimmedSeconds,
+        )
+
+        // 3. Execute according to selected combine mode — Bengali is the primary language.
+        val bengaliResult = runCombineMode(config, ready, bengaliClip, history, totalStart)
+
+        // English ASR failover: if Bengali returned nothing usable but VAD detected speech,
+        // retry the same audio with English so captions never go blank on non-Bengali speech.
+        val bengaliUsable = bengaliResult.ok && !bengaliResult.isNoSpeech && bengaliResult.finalText.isNotBlank()
+        var finalResult = bengaliResult
+        if (!bengaliUsable && gated.hasSpeechOrSound) {
+            val englishClip = bengaliClip.copy(
+                languageMode = TranscriptLanguageMode.ENGLISH,
+                audioSystemPrompt = TranscriptConsensus.buildAudioSystemPrompt(
+                    languageMode = TranscriptLanguageMode.ENGLISH,
+                    adaptiveHints = adaptiveHints,
+                ),
+                geminiSystemPrompt = TranscriptConsensus.buildAudioSystemPrompt(
+                    languageMode = TranscriptLanguageMode.ENGLISH,
+                    adaptiveHints = adaptiveHints,
+                ),
+                audioPrompt = TranscriptConsensus.buildAudioPrompt(
+                    durationSeconds = gated.trimmedSeconds,
+                    levelDb = gated.speechBandRmsDb,
+                    languageMode = TranscriptLanguageMode.ENGLISH,
+                    recentContext = history,
+                ),
+                audioPromptNoContext = TranscriptConsensus.buildAudioPrompt(
+                    durationSeconds = gated.trimmedSeconds,
+                    levelDb = gated.speechBandRmsDb,
+                    languageMode = TranscriptLanguageMode.ENGLISH,
+                    recentContext = emptyList(),
+                ),
+                whisperPrompt = TranscriptConsensus.buildWhisperContextPrompt(
+                    languageMode = TranscriptLanguageMode.ENGLISH,
+                    recentContext = history,
+                    vocabularyTerms = vocabularyKeywords,
+                ),
+                adaptiveHints = adaptiveHints.ifBlank { DistilledHintsEngine.buildCalibrationContextXml(distilledHints, calibrationPack) },
+                vocabularyKeywords = vocabularyKeywords.takeIf { it.isNotEmpty() } ?: distilledHints.topBengaliVocab,
+                recentContext = history,
+                vadPeakProb = effectiveVadPeakProb,
+                durationSec = gated.trimmedSeconds,
+            )
+            val englishResult = runCombineMode(config, ready, englishClip, history, totalStart)
+            if (englishResult.ok && !englishResult.isNoSpeech && englishResult.finalText.isNotBlank()) {
+                finalResult = englishResult.copy(
+                    modeUsed = bengaliResult.modeUsed,
+                    summary = "English failover • ${englishResult.summary}",
+                )
+                Log.i(TAG, "English failover: ${englishResult.summary.take(120)}")
+            } else {
+                Log.w(TAG, "English failover returned no usable speech: ${englishResult.error.ifBlank { englishResult.summary }}")
+            }
+        }
+
+        // 3b. Guarantee an English translation for the under-video caption: single-engine
+        // Whisper / Muse / Parakeet outputs are Bengali-only, so translate via the configured
+        // LLM judge and append "(English)" (fail-soft: original text is kept on any failure).
+        finalResult = ensureEnglishTranslation(config, finalResult)
+
+        // 4. Path A Live-Person vs. TV/Media classification + Speaker ID + Structured JSON output
+        val structured = if (finalResult.ok && !finalResult.isNoSpeech && finalResult.finalText.isNotBlank()) {
+            val sourceCls = AudioSourceClassifier.classify(pathARaw, MonitorProtocol.AUDIO_SAMPLE_RATE)
+            val explicitSpeakers = extractExplicitSpeakerLabels(finalResult.finalText)
+            val speakerLabel = if (sourceCls.sourceType == AudioSourceType.LIVE_PERSON) {
+                lastLivePersonPcm = pathARaw.copyOf()
+                val (match, centroidAdapted) = speakerIdentifier.identifyWithSafeAdaptation(
+                    rawSamplesPathA = pathARaw,
+                    sampleRate = MonitorProtocol.AUDIO_SAMPLE_RATE,
+                    sourceType = sourceCls.sourceType,
+                    sourceConfidence = sourceCls.confidence,
+                    vadPeakProb = effectiveVadPeakProb,
+                    allowEnrolledAdaptation = explicitSpeakers.size <= 1,
+                )
+                if (centroidAdapted) {
+                    persistVoiceprints()
+                    onSpeakerCentroidAdapted()
+                }
+                resolveStructuredSpeakerLabel(
+                    transcriptText = finalResult.finalText,
+                    matchSpeakerId = match.speakerId,
+                    isEnrolledProfile = match.isEnrolledProfile,
+                )
+            } else {
+                "TV/Media"
+            }
+            val combinedConf = ((sourceCls.confidence * 0.55f) +
+                ((finalResult.agreementPercent / 100f) * 0.45f)).coerceIn(0.4f, 0.99f)
+            StructuredTranscriptEvent.fromTranscript(
+                cleanedText = finalResult.finalText,
+                sourceType = sourceCls.sourceType,
+                speaker = speakerLabel,
+                confidence = combinedConf,
+                vadPeakProb = effectiveVadPeakProb,
+                rawRmsDb = gated.originalRmsDb,
+                origin = finalResult.refinedSegment?.origin ?: TranscriptOrigin.FOREGROUND_SPEECH,
+                speakerHint = finalResult.refinedSegment?.speakerHint ?: "UNKNOWN",
+            )
+        } else {
+            null
+        }
+
+        finalResult = finalResult.copy(
+            acousticNotes = buildAcousticNotes(gated, finalResult.providerResults),
+            structuredEvent = structured,
+        )
+        if (finalResult.ok && !finalResult.isNoSpeech) {
+            val transcriptLanguageMode = if (finalResult.summary.contains("English failover", ignoreCase = true)) {
+                TranscriptLanguageMode.ENGLISH
+            } else {
+                config.languageMode
+            }
+            rememberTranscript(finalResult.finalText, transcriptLanguageMode)
+        }
+        finalResult
+    }
+
+    /**
+     * Deterministic acoustic-environment summary for the transcription result: the gate's
+     * descriptive level/activity description plus any engine-provided "Sound: [...]" cues.
+     */
+    private fun buildAcousticNotes(
+        gated: TrimmedSpeechClip,
+        providerResults: List<ProviderTranscriptResult>,
+    ): String {
+        val parts = ArrayList<String>()
+        val seenLower = HashSet<String>()
+        val env = AudioSpeechGate.describeAcousticEnvironment(gated)
+        if (env.isNotBlank()) {
+            parts.add(env)
+            seenLower.add(env.lowercase())
+        }
+        var soundCueCount = 0
+        providerResults.forEach { res ->
+            if (res.ok && soundCueCount < 3) {
+                extractSoundCues(res.text).forEach { cue ->
+                    val key = cue.lowercase()
+                    if (soundCueCount < 3 && key !in seenLower) {
+                        parts.add(cue)
+                        seenLower.add(key)
+                        soundCueCount++
+                    }
+                }
+            }
+        }
+        return parts.joinToString("; ").trim()
+    }
+
+    private fun extractSoundCues(text: String): List<String> =
+        TranscriptConsensus.normalizeStructuredLines(text)
+            .mapNotNull { line ->
+                val raw = SOUND_CUE_LINE_REGEX.find(line)?.groupValues?.get(1)?.trim().orEmpty()
+                val cleaned = raw.trim('.', ',', ';', ':', ' ')
+                if (cleaned.isBlank() || cleaned.length > 80 || cleaned.contains("speaker ", ignoreCase = true)) {
+                    null
+                } else {
+                    cleaned
+                }
+            }
+            .distinctBy { it.lowercase() }
+            .take(3)
+
+    private suspend fun executeProviderAudioWithTimeout(
+        id: TranscriberProviderId,
+        cfg: ProviderEndpointConfig,
+        clip: PreparedAudioClip,
+    ): ProviderTranscriptResult {
+        val started = SystemClock.elapsedRealtime()
+        return withTimeoutOrNull(PROVIDER_TIMEOUT_MS.milliseconds) {
+            executeProviderAudio(id, cfg, clip)
+        } ?: run {
+            recordProviderOutcome(id, ok = false, httpCode = 504)
+            ProviderTranscriptResult(
+                provider = id,
+                ok = false,
+                text = "",
+                latencyMs = SystemClock.elapsedRealtime() - started,
+                model = cfg.resolvedModel(id),
+                error = "Timed out after ${PROVIDER_TIMEOUT_MS / 1000}s",
+            )
+        }
+    }
+
+    /**
+     * Executes the selected transcription combine mode against a single [PreparedAudioClip].
+     * Extracted so Bengali primary and English failover clips share identical execution logic.
+     */
+    private suspend fun runCombineMode(
+        config: TranscriberConfig,
+        ready: List<TranscriberProviderId>,
+        clip: PreparedAudioClip,
+        history: List<String>,
+        totalStart: Long,
+    ): EnsembleTranscriptionResult {
+        return when (config.combineMode) {
+            TranscriptionCombineMode.SINGLE -> {
+                val target = ready.first()
+                val targetCfg = config.provider(target)
+                val now = SystemClock.elapsedRealtime()
+                val coolUntil = cooldownUntilMs[target] ?: 0L
+                val res = if (coolUntil > now) {
+                    val remainingSec = ((coolUntil - now) / 1000L).coerceAtLeast(1L)
+                    ProviderTranscriptResult(
+                        provider = target,
+                        ok = false,
+                        text = "",
+                        latencyMs = 0L,
+                        model = targetCfg.resolvedModel(target),
+                        error = "Circuit open (cooldown ${remainingSec}s)",
+                    )
+                } else {
+                    executeProviderAudioWithTimeout(target, targetCfg, clip)
+                }
+                val elapsed = SystemClock.elapsedRealtime() - totalStart
+                if (res.ok) {
+                    EnsembleTranscriptionResult(
+                        ok = true,
+                        finalText = res.text,
+                        isNoSpeech = res.isNoSpeech,
+                        modeUsed = TranscriptionCombineMode.SINGLE,
+                        judgeLabel = target.shortLabel,
+                        agreementPercent = 100,
+                        totalLatencyMs = elapsed,
+                        providerResults = listOf(res),
+                        summary = "${target.shortLabel} (${res.latencyMs}ms)",
+                    )
+                } else {
+                    EnsembleTranscriptionResult(
+                        ok = false,
+                        finalText = "",
+                        isNoSpeech = false,
+                        modeUsed = TranscriptionCombineMode.SINGLE,
+                        totalLatencyMs = elapsed,
+                        providerResults = listOf(res),
+                        summary = "${target.shortLabel} failed",
+                        error = "${target.shortLabel}: ${res.error}",
+                    )
+                }
+            }
+
+            TranscriptionCombineMode.FAILOVER -> {
+                runFailoverCascade(config, ready, clip, totalStart)
+            }
+
+            TranscriptionCombineMode.ENSEMBLE_VOTE -> {
+                val results = runProvidersInParallel(config, ready, clip)
+                val elapsed = SystemClock.elapsedRealtime() - totalStart
+                TranscriptConsensus.resolveByVoting(
+                    results = results,
+                    modeUsed = TranscriptionCombineMode.ENSEMBLE_VOTE,
+                    totalLatencyMs = elapsed,
+                    preferredOrder = ready,
+                )
+            }
+
+            TranscriptionCombineMode.GOLD_FUSION -> {
+                runGoldFusionEnsemble(config, ready, clip, history, totalStart)
+            }
+        }
+    }
+
+    private suspend fun runFailoverCascade(
+        config: TranscriberConfig,
+        ready: List<TranscriberProviderId>,
+        clip: PreparedAudioClip,
+        totalStart: Long,
+    ): EnsembleTranscriptionResult {
+        val now = SystemClock.elapsedRealtime()
+        val ordered = ready.sortedBy { id ->
+            val coolUntil = cooldownUntilMs[id] ?: 0L
+            if (coolUntil > now) 1 else 0
+        }
+        val attempts = ArrayList<ProviderTranscriptResult>()
+        for (id in ordered) {
+            val cfg = config.provider(id)
+            val coolUntil = cooldownUntilMs[id] ?: 0L
+            val curNow = SystemClock.elapsedRealtime()
+            if (coolUntil > curNow) {
+                val remainingSec = ((coolUntil - curNow) / 1000L).coerceAtLeast(1L)
+                attempts.add(
+                    ProviderTranscriptResult(
+                        provider = id,
+                        ok = false,
+                        text = "",
+                        latencyMs = 0L,
+                        model = cfg.resolvedModel(id),
+                        error = "Skipped (circuit open — cooldown ${remainingSec}s)",
+                    ),
+                )
+                continue
+            }
+            val res = executeProviderAudioWithTimeout(id, cfg, clip)
+            attempts.add(res)
+            if (res.ok) {
+                val elapsed = SystemClock.elapsedRealtime() - totalStart
+                val note = if (attempts.size > 1) {
+                    "Failover -> ${id.shortLabel} (${res.latencyMs}ms after ${attempts.size - 1} retry)"
+                } else {
+                    "${id.shortLabel} (${res.latencyMs}ms)"
+                }
+                return EnsembleTranscriptionResult(
+                    ok = true,
+                    finalText = res.text,
+                    isNoSpeech = res.isNoSpeech,
+                    modeUsed = TranscriptionCombineMode.FAILOVER,
+                    judgeLabel = id.shortLabel,
+                    agreementPercent = 100,
+                    totalLatencyMs = elapsed,
+                    providerResults = attempts,
+                    summary = note,
+                )
+            }
+        }
+        val elapsed = SystemClock.elapsedRealtime() - totalStart
+        return TranscriptConsensus.resolveByVoting(
+            results = attempts,
+            modeUsed = TranscriptionCombineMode.FAILOVER,
+            totalLatencyMs = elapsed,
+            preferredOrder = ordered,
+        )
+    }
+
+    private suspend fun runProvidersInParallel(
+        config: TranscriberConfig,
+        ready: List<TranscriberProviderId>,
+        clip: PreparedAudioClip,
+    ): List<ProviderTranscriptResult> = coroutineScope {
+        val now = SystemClock.elapsedRealtime()
+        ready.map { id ->
+            async(Dispatchers.IO) {
+                val cfg = config.provider(id)
+                val coolUntil = cooldownUntilMs[id] ?: 0L
+                if (coolUntil > now) {
+                    val remainingSec = ((coolUntil - now) / 1000L).coerceAtLeast(1L)
+                    return@async ProviderTranscriptResult(
+                        provider = id,
+                        ok = false,
+                        text = "",
+                        latencyMs = 0L,
+                        model = cfg.resolvedModel(id),
+                        error = "Skipped (circuit open — cooldown ${remainingSec}s)",
+                    )
+                }
+                executeProviderAudioWithTimeout(id, cfg, clip)
+            }
+        }.awaitAll()
+    }
+
+    private suspend fun runGoldFusionEnsemble(
+        config: TranscriberConfig,
+        ready: List<TranscriberProviderId>,
+        clip: PreparedAudioClip,
+        history: List<String>,
+        totalStart: Long,
+    ): EnsembleTranscriptionResult {
+        val results = runProvidersInParallel(config, ready, clip)
+        val succeeded = results.filter { it.ok }
+        val speechResults = succeeded.filter { !it.isNoSpeech && it.text.isNotBlank() }
+        val noSpeechCount = succeeded.size - speechResults.size
+
+        if (speechResults.isEmpty()) {
+            return TranscriptConsensus.resolveByVoting(
+                results = results,
+                modeUsed = TranscriptionCombineMode.GOLD_FUSION,
+                totalLatencyMs = SystemClock.elapsedRealtime() - totalStart,
+                preferredOrder = ready,
+            )
+        }
+
+        // If a strict majority of succeeded engines heard NO speech and the lone outlier is short or quiet,
+        // trust consensus [NO_SPEECH] immediately instead of letting an LLM judge amplify a noise hallucination.
+        if (noSpeechCount > speechResults.size && speechResults.size == 1) {
+            val loneTokens = TranscriptConsensus.tokenize(
+                TranscriptConsensus.stripForContextHistory(speechResults.first().text),
+            )
+            if (loneTokens.size <= 4 || clip.rmsDb < -34f) {
+                return TranscriptConsensus.resolveByVoting(
+                    results = results,
+                    modeUsed = TranscriptionCombineMode.GOLD_FUSION,
+                    totalLatencyMs = SystemClock.elapsedRealtime() - totalStart,
+                    preferredOrder = ready,
+                )
+            }
+        }
+
+        val agreementPct = TranscriptConsensus.computeAgreementPercent(
+            speechResults = speechResults,
+            totalSucceeded = succeeded.size,
+        )
+        val enginesDisagreed = succeeded.size >= 2 && agreementPct < 80
+        val singleRawAsrNeedsPolish = speechResults.size == 1 &&
+            run {
+                val only = speechResults.first()
+                if (only.provider == TranscriberProviderId.GOOGLE_GEMINI &&
+                    !only.model.contains("transcribe", ignoreCase = true)
+                ) {
+                    false
+                } else {
+                    val isRawAsr = only.provider == TranscriberProviderId.HUGGING_FACE ||
+                        only.provider == TranscriberProviderId.MUSE_AI ||
+                        isLikelyAsrModel(only.model)
+                    val missingBengaliTranslation = only.text.any { it in '\u0980'..'\u09FF' } &&
+                        !only.text.contains('(')
+                    isRawAsr || missingBengaliTranslation
+                }
+            }
+
+        val shouldFuseWithLlm = config.fusionJudge != FusionJudgePreference.LOCAL_VOTE &&
+            (succeeded.size >= 2 || singleRawAsrNeedsPolish)
+
+        if (shouldFuseWithLlm) {
+            val judgeCandidates = orderedFusionJudgeProviders(
+                config = config,
+                preferAudioGrounded = enginesDisagreed,
+                cooldownUntilMs = cooldownUntilMs,
+                nowMs = SystemClock.elapsedRealtime(),
+            )
+            if (judgeCandidates.isNotEmpty()) {
+                val textFusionPrompt = TranscriptConsensus.buildGoldFusionPrompt(
+                    candidates = succeeded,
+                    languageMode = TranscriptLanguageMode.BENGALI_ONLY,
+                    levelDb = clip.rmsDb,
+                    recentContext = history,
+                    hasAttachedAudio = false,
+                    adaptiveHints = clip.adaptiveHints,
+                )
+                val audioFusionPrompt by lazy {
+                    TranscriptConsensus.buildGoldFusionPrompt(
+                        candidates = succeeded,
+                        languageMode = TranscriptLanguageMode.BENGALI_ONLY,
+                        levelDb = clip.rmsDb,
+                        recentContext = history,
+                        hasAttachedAudio = true,
+                        adaptiveHints = clip.adaptiveHints,
+                    )
+                }
+                for (judgeId in judgeCandidates) {
+                    val judgeCfg = config.provider(judgeId)
+                    val judgeStart = SystemClock.elapsedRealtime()
+                    val attachAudioForDisagreement =
+                        judgeId == TranscriberProviderId.GOOGLE_GEMINI && enginesDisagreed
+                    var judgeRes = withTimeoutOrNull(JUDGE_TIMEOUT_MS.milliseconds) {
+                        callTextFusionJudge(
+                            id = judgeId,
+                            cfg = judgeCfg,
+                            fusionPrompt = if (attachAudioForDisagreement) audioFusionPrompt else textFusionPrompt,
+                            inlineAudioBase64 = if (attachAudioForDisagreement) clip.enhancedWavBase64 else null,
+                        )
+                    }
+                    if (attachAudioForDisagreement && (judgeRes == null || !judgeRes.first)) {
+                        judgeRes = withTimeoutOrNull(JUDGE_TIMEOUT_MS.milliseconds) {
+                            callTextFusionJudge(judgeId, judgeCfg, textFusionPrompt, inlineAudioBase64 = null)
+                        }
+                    }
+                    val judgeMs = SystemClock.elapsedRealtime() - judgeStart
+
+                    if (judgeRes != null && judgeRes.first) {
+                        val rawJudgeOutput = judgeRes.second
+                        val refined = DistilledHintsEngine.parseAndValidateRefinement(rawJudgeOutput)
+                        val cleaned = TranscriptCleaner.clean(
+                            rawText = judgeRes.second,
+                            clipRmsDb = clip.rmsDb,
+                            languageMode = TranscriptLanguageMode.BENGALI_ONLY,
+                            recentContext = history,
+                            vadPeakProb = clip.vadPeakProb,
+                        )
+                        // Derive finalText / isNoSpeech from the schema-validated refined segment
+                        // when the judge emitted valid structured output; fall back to the
+                        // plain-text cleaner result otherwise.
+                        val (finalText, isNoSpeech) = when (refined) {
+                            null -> cleaned.text to cleaned.isNoSpeech
+                            else -> when (refined.origin) {
+                                TranscriptOrigin.FOREGROUND_SPEECH -> {
+                                    val bn = refined.bnVerbatim
+                                    val en = refined.enTranslation
+                                    val base = (bn ?: cleaned.text).orEmpty()
+                                    val text = if (en?.isNotBlank() == true && base.isNotBlank()) "$base ($en)" else base
+                                    text to (text == "[NO_SPEECH]" || cleaned.isNoSpeech)
+                                }
+                                else -> "[NO_SPEECH]" to true
+                            }
+                        }
+                        val judgePreview = finalText.replace('\n', ' ').take(100)
+                        Log.i(
+                            TAG,
+                            "Judge ${judgeId.shortLabel} ok (${judgeMs}ms, audio=$attachAudioForDisagreement, match=${agreementPct}%, noSpeech=$isNoSpeech, refined=${refined != null}): $judgePreview",
+                        )
+                        val totalElapsed = SystemClock.elapsedRealtime() - totalStart
+                        return EnsembleTranscriptionResult(
+                            ok = true,
+                            finalText = finalText,
+                            isNoSpeech = isNoSpeech,
+                            modeUsed = TranscriptionCombineMode.GOLD_FUSION,
+                            judgeLabel = "Judge: ${judgeId.shortLabel} (${judgeMs}ms)",
+                            agreementPercent = agreementPct,
+                            totalLatencyMs = totalElapsed,
+                            providerResults = results,
+                            summary = "Gold Fusion • ${speechResults.size}/${results.size} engines • ${agreementPct}% match • Judge: ${judgeId.shortLabel}",
+                            refinedSegment = refined,
+                        )
+                    } else {
+                        Log.w(
+                            TAG,
+                            "Gold Fusion judge ${judgeId.shortLabel} failed (${judgeRes?.second ?: "timeout"}), trying next judge",
+                        )
+                    }
+                }
+            }
+        }
+
+        return TranscriptConsensus.resolveByVoting(
+            results = results,
+            modeUsed = TranscriptionCombineMode.GOLD_FUSION,
+            totalLatencyMs = SystemClock.elapsedRealtime() - totalStart,
+            preferredOrder = ready,
+        )
+    }
+
+    /**
+     * Appends a trailing "(English translation)" when the winning transcript has Bengali
+     * speech but no English subline (typical for raw Whisper/Muse/Parakeet single-engine
+     * output). Uses the configured LLM judge providers with a short timeout; returns the
+     * original result unchanged when translation is unneeded or every judge fails.
+     */
+    private suspend fun ensureEnglishTranslation(
+        config: TranscriberConfig,
+        result: EnsembleTranscriptionResult,
+    ): EnsembleTranscriptionResult {
+        if (!result.ok || result.isNoSpeech) return result
+        val text = result.finalText.trim()
+        if (text.isEmpty() || !needsEnglishTranslation(text)) return result
+        val source = TranscriptConsensus.stripForContextHistory(text)
+        if (source.isBlank()) return result
+        val prompt = buildBengaliTranslationPrompt(source)
+        val judges = orderedFusionJudgeProviders(
+            config = config,
+            preferAudioGrounded = false,
+            cooldownUntilMs = cooldownUntilMs,
+            nowMs = SystemClock.elapsedRealtime(),
+        )
+        for (judgeId in judges) {
+            val translated = withTimeoutOrNull(TRANSLATION_TIMEOUT_MS.milliseconds) {
+                callTextFusionJudge(
+                    id = judgeId,
+                    cfg = config.provider(judgeId),
+                    fusionPrompt = prompt,
+                    inlineAudioBase64 = null,
+                )
+            } ?: continue
+            if (!translated.first) continue
+            val clean = cleanEnglishTranslation(translated.second)
+            if (clean.isNotBlank()) {
+                Log.i(TAG, "Translated Bengali-only transcript via ${judgeId.shortLabel}: ${clean.take(80)}")
+                return result.copy(finalText = "$text ($clean)")
+            }
+        }
+        return result
+    }
+
+    private fun buildBengaliTranslationPrompt(bengaliText: String): String = buildString {
+        appendLine("Translate the following Bengali speech transcript into natural English.")
+        appendLine("Output ONLY the English translation — no Bengali, no quotes, no preamble, no explanations.")
+        appendLine()
+        appendLine(bengaliText.take(600))
+    }
+
+    private fun recordProviderOutcome(id: TranscriberProviderId, ok: Boolean, httpCode: Int) {
+        if (ok) {
+            consecutiveFailures.remove(id)
+            cooldownUntilMs.remove(id)
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        val fails = consecutiveFailures.merge(id, 1, Int::plus) ?: 1
+        when {
+            httpCode == 401 || httpCode == 403 -> {
+                cooldownUntilMs[id] = now + AUTH_FAILURE_COOLDOWN_MS
+                Log.w(TAG, "${id.shortLabel} circuit opened for ${AUTH_FAILURE_COOLDOWN_MS / 1000}s (HTTP $httpCode auth failure)")
+            }
+            httpCode == 402 -> {
+                cooldownUntilMs[id] = now + QUOTA_EXHAUSTED_COOLDOWN_MS
+                Log.w(TAG, "${id.shortLabel} circuit opened for ${QUOTA_EXHAUSTED_COOLDOWN_MS / 1000}s (HTTP 402 quota exhausted)")
+            }
+            httpCode == 429 -> {
+                cooldownUntilMs[id] = now + RATE_LIMIT_COOLDOWN_MS
+            }
+            fails >= CIRCUIT_BREAKER_THRESHOLD -> {
+                val exponent = (fails - CIRCUIT_BREAKER_THRESHOLD).coerceAtMost(3)
+                val cooldownMs = (BASE_CIRCUIT_COOLDOWN_MS * (1L shl exponent)).coerceAtMost(MAX_CIRCUIT_COOLDOWN_MS)
+                cooldownUntilMs[id] = now + cooldownMs
+                Log.w(TAG, "${id.shortLabel} circuit opened for ${cooldownMs / 1000}s after $fails consecutive failures (HTTP $httpCode)")
+            }
+        }
+    }
+
+    private suspend fun executeProviderAudio(
+        id: TranscriberProviderId,
+        cfg: ProviderEndpointConfig,
+        clip: PreparedAudioClip,
+    ): ProviderTranscriptResult {
+        val started = SystemClock.elapsedRealtime()
+        val configuredModel = cfg.resolvedModel(id)
+        val rawResult = try {
+            when (id) {
+                TranscriberProviderId.GOOGLE_GEMINI -> callGoogleGeminiAudio(cfg, clip)
+                TranscriberProviderId.MUSE_AI -> callMuseAiAudio(cfg, clip)
+                TranscriberProviderId.FREE_LLM_API -> callOpenAiCompatibleAudio(id, cfg, clip)
+                TranscriberProviderId.HUGGING_FACE -> callHuggingFaceAsr(cfg, clip)
+                TranscriberProviderId.NVIDIA -> callNvidiaAudio(cfg, clip)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            ProviderRawOutcome(
+                ok = false,
+                text = "",
+                error = e.message ?: e.javaClass.simpleName,
+                httpCode = 0,
+                actualModel = configuredModel,
+            )
+        }
+        val latency = SystemClock.elapsedRealtime() - started
+        val resolvedModel = rawResult.actualModel.ifBlank { configuredModel }
+
+        recordProviderOutcome(id, rawResult.ok, rawResult.httpCode)
+
+        if (!rawResult.ok) {
+            Log.w(TAG, "${id.shortLabel} ($resolvedModel) failed (${latency}ms): ${rawResult.error}")
+            return ProviderTranscriptResult(
+                provider = id,
+                ok = false,
+                text = "",
+                latencyMs = latency,
+                model = resolvedModel,
+                error = rawResult.error.ifBlank { "Request failed" },
+            )
+        }
+
+        val cleaned = TranscriptCleaner.clean(
+            rawText = rawResult.text,
+            clipRmsDb = clip.rmsDb,
+            languageMode = clip.languageMode,
+            recentContext = clip.recentContext,
+            promptHint = if (rawResult.usedWhisperPrompt) clip.whisperPrompt else "",
+            vadPeakProb = clip.vadPeakProb,
+            negativeSamples = distilledHints.negativeHallucinationSamples,
+            durationSec = clip.durationSec,
+        )
+        val preview = cleaned.text.replace('\n', ' ').take(100)
+        Log.i(TAG, "${id.shortLabel} ($resolvedModel) ok (${latency}ms, noSpeech=${cleaned.isNoSpeech}): $preview")
+        return ProviderTranscriptResult(
+            provider = id,
+            ok = true,
+            text = cleaned.text,
+            latencyMs = latency,
+            model = resolvedModel,
+            isNoSpeech = cleaned.isNoSpeech,
+        )
+    }
+
+    private suspend fun callGoogleGeminiAudio(
+        cfg: ProviderEndpointConfig,
+        clip: PreparedAudioClip,
+    ): ProviderRawOutcome {
+        val key = cfg.apiKey.trim()
+        val configuredModel = cfg.resolvedModel(TranscriberProviderId.GOOGLE_GEMINI)
+        if (key.isBlank()) return ProviderRawOutcome(false, "", "Missing Gemini API key", actualModel = configuredModel)
+        val base = cfg.resolvedBaseUrl(TranscriberProviderId.GOOGLE_GEMINI).trimEnd('/')
+        val headers = mapOf("x-goog-api-key" to key)
+
+        var activeModel = resolvedGeminiModelOverrides[configuredModel] ?: configuredModel
+
+        // Dedicated Google `gemini-3.5-transcribe` path via Interactions API (`/v1beta/interactions`).
+        // Automatically falls back to `gemini-2.5-flash` on `:generateContent` if HTTP 400/404/410
+        // rejects Interactions or model access so live transcription never fails.
+        if (activeModel.equals(GEMINI_TRANSCRIBE_MODEL, ignoreCase = true)) {
+            val langCodes = JSONArray().apply { put("bn-BD") }
+            val interactionsPayload = JSONObject().apply {
+                put("model", activeModel)
+                put(
+                    "input",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("type", "audio")
+                            .put("data", clip.enhancedWavBase64)
+                            .put("mime_type", "audio/wav"),
+                    ),
+                )
+                put(
+                    "generation_config",
+                    JSONObject().put(
+                        "transcription_config",
+                        JSONObject()
+                            .put("language_codes", langCodes)
+                            .put(
+                                "mode",
+                                JSONObject()
+                                    .put("type", "verbatim")
+                                    .put("diarization_mode", "speaker"),
+                            ),
+                    ),
+                )
+            }.toString()
+
+            val endpoint = "$base/v1beta/interactions"
+            var (interCode, interBody) = httpPostJson(endpoint, interactionsPayload, headers)
+            if (interCode == 500 || interCode == 503) {
+                delay(700.milliseconds)
+                currentCoroutineContext().ensureActive()
+                val retry = httpPostJson(endpoint, interactionsPayload, headers)
+                interCode = retry.first
+                interBody = retry.second
+            }
+
+            if (interCode in 200..299 && interCode != 202) {
+                val parsed = TranscriptConsensus.parseGeminiTranscribeResponse(interBody)
+                return if (parsed.isNotBlank()) {
+                    ProviderRawOutcome(true, parsed, "", interCode, actualModel = activeModel)
+                } else {
+                    ProviderRawOutcome(true, "[NO_SPEECH]", "", interCode, actualModel = activeModel)
+                }
+            }
+
+            if (interCode == 400 || interCode == 404 || interCode == 410) {
+                Log.w(
+                    TAG,
+                    "Gemini '$activeModel' Interactions API returned HTTP $interCode (${extractErrorMessage(interBody)}); falling back to gemini-2.5-flash :generateContent",
+                )
+                activeModel = "gemini-2.5-flash"
+            } else {
+                return ProviderRawOutcome(
+                    false,
+                    "",
+                    "HTTP $interCode: ${extractErrorMessage(interBody)}",
+                    interCode,
+                    actualModel = activeModel,
+                )
+            }
+        }
+
+        fun buildRequestBody(targetModel: String): String {
+            val genConfig = JSONObject()
+                .put("temperature", 0.0)
+                .put("maxOutputTokens", 1024)
+            if (targetModel.contains("2.5") && targetModel.contains("flash", ignoreCase = true)) {
+                genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+            }
+            return JSONObject().apply {
+                if (clip.geminiSystemPrompt.isNotBlank()) {
+                    put(
+                        "systemInstruction",
+                        JSONObject().put(
+                            "parts",
+                            JSONArray().put(JSONObject().put("text", clip.geminiSystemPrompt)),
+                        ),
+                    )
+                }
+                put(
+                    "contents",
+                    JSONArray().put(
+                        JSONObject().apply {
+                            put(
+                                "parts",
+                                JSONArray()
+                                    .put(JSONObject().put("text", clip.audioPrompt))
+                                    .put(
+                                        JSONObject().put(
+                                            "inlineData",
+                                            JSONObject()
+                                                .put("mimeType", "audio/wav")
+                                                .put("data", clip.enhancedWavBase64),
+                                        ),
+                                    ),
+                            )
+                        },
+                    ),
+                )
+                put("generationConfig", genConfig)
+            }.toString()
+        }
+
+        suspend fun postModel(targetModel: String): Pair<Int, String> {
+            val endpoint = "$base/v1beta/models/$targetModel:generateContent"
+            val body = buildRequestBody(targetModel)
+            var (code, text) = httpPostJson(endpoint, body, headers)
+            if (code == 500 || code == 503) {
+                delay(700.milliseconds)
+                currentCoroutineContext().ensureActive()
+                val retry = httpPostJson(endpoint, body, headers)
+                code = retry.first
+                text = retry.second
+            }
+            return code to text
+        }
+
+        var (code, text) = postModel(activeModel)
+        if (code == 404 || code == 410) {
+            val fallbacks = buildGeminiFallbackModels(activeModel, text)
+            for (fallbackModel in fallbacks) {
+                currentCoroutineContext().ensureActive()
+                val (fbCode, fbText) = postModel(fallbackModel)
+                if (fbCode in 200..299 && fbCode != 202) {
+                    Log.i(TAG, "Gemini model '$activeModel' returned HTTP $code; auto-switched to '$fallbackModel'")
+                    resolvedGeminiModelOverrides[configuredModel] = fallbackModel
+                    activeModel = fallbackModel
+                    code = fbCode
+                    text = fbText
+                    break
+                } else if (fbCode != 404 && fbCode != 410) {
+                    activeModel = fallbackModel
+                    code = fbCode
+                    text = fbText
+                    break
+                }
+            }
+        }
+        if (code !in 200..299 || code == 202) {
+            return ProviderRawOutcome(false, "", "HTTP $code: ${extractErrorMessage(text)}", code, actualModel = activeModel)
+        }
+        val parsed = extractGeminiText(text)
+        if (parsed.isBlank()) {
+            return ProviderRawOutcome(false, "", "Empty Gemini transcript response", code, actualModel = activeModel)
+        }
+        return ProviderRawOutcome(true, parsed, "", code, actualModel = activeModel)
+    }
+
+    /**
+     * Meta Muse Voice Transcribe (`/v1/asr/transcribe`) with `mode = "DIARIZATION"`.
+     * Uses Path B speech-boosted 16 kHz WAV and optional Adaptive Memory vocabulary `keywords`,
+     * retrying cleanly without `keywords` if HTTP 400 rejects them.
+     */
+    private suspend fun callMuseAiAudio(
+        cfg: ProviderEndpointConfig,
+        clip: PreparedAudioClip,
+    ): ProviderRawOutcome {
+        val key = cfg.apiKey.trim()
+        val model = cfg.resolvedModel(TranscriberProviderId.MUSE_AI)
+        if (key.isBlank()) {
+            return ProviderRawOutcome(false, "", "Missing Meta Muse API key", actualModel = model)
+        }
+        val apiBase = normalizeOpenAiBaseUrl(cfg.resolvedBaseUrl(TranscriberProviderId.MUSE_AI))
+        val endpoint = "$apiBase/asr/transcribe"
+        val headers = mapOf(
+            "Authorization" to "Bearer $key",
+            "Accept" to "text/plain",
+        )
+
+        fun buildRequestJson(includeKeywords: Boolean): String = JSONObject().apply {
+            put("model", model)
+            put("audioEncoding", "WAV")
+            put("mode", "DIARIZATION")
+            if (includeKeywords && clip.vocabularyKeywords.isNotEmpty()) {
+                val kwArr = JSONArray()
+                clip.vocabularyKeywords.take(25).forEach { kw -> kwArr.put(kw) }
+                put("keywords", kwArr)
+            }
+        }.toString()
+
+        val sendKeywords = clip.vocabularyKeywords.isNotEmpty()
+        var (code, body) = httpPostMuseAsrMultipart(
+            urlStr = endpoint,
+            headers = headers,
+            requestJson = buildRequestJson(includeKeywords = sendKeywords),
+            wavBytes = clip.cleanAsrWav,
+        )
+        if (sendKeywords && (code == 400 || code == 422)) {
+            currentCoroutineContext().ensureActive()
+            val retry = httpPostMuseAsrMultipart(
+                urlStr = endpoint,
+                headers = headers,
+                requestJson = buildRequestJson(includeKeywords = false),
+                wavBytes = clip.cleanAsrWav,
+            )
+            code = retry.first
+            body = retry.second
+        }
+        if (code == 500 || code == 503) {
+            delay(700.milliseconds)
+            currentCoroutineContext().ensureActive()
+            val retry = httpPostMuseAsrMultipart(
+                urlStr = endpoint,
+                headers = headers,
+                requestJson = buildRequestJson(includeKeywords = false),
+                wavBytes = clip.cleanAsrWav,
+            )
+            code = retry.first
+            body = retry.second
+        }
+        if (code !in 200..299 || code == 202) {
+            return ProviderRawOutcome(false, "", "HTTP $code: ${extractErrorMessage(body)}", code, actualModel = model)
+        }
+        val parsed = TranscriptConsensus.parseMuseDiarizedText(body)
+        return if (parsed.isNotBlank()) {
+            ProviderRawOutcome(true, parsed, "", code, actualModel = model)
+        } else {
+            ProviderRawOutcome(true, "[NO_SPEECH]", "", code, actualModel = model)
+        }
+    }
+
+    /**
+     * NVIDIA hosted audio routing:
+     * 1. Bengali-mode / Original-mode audio on hosted parakeet — the English-only engine — is routed
+     *    to the Bengali-capable Omni multimodal engine on the hosted NIM with thinking disabled.
+     * 2. Dedicated Parakeet CTC 1.1B ASR via NVCF REST (`*.invocation.api.nvcf.nvidia.com/v1/audio/transcriptions`)
+     *    — the NVCF endpoint only accepts `language=en-US` (probed: Bengali codes rejected,
+     *    missing language rejected with 400).
+     * 3. Multimodal Omni audio models (`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`, `microsoft/phi-4-multimodal-instruct`)
+     *    on `https://integrate.api.nvidia.com/v1/chat/completions` with `NVCF-POLL-SECONDS` and `input_audio` -> `audio_url` fallback.
+     * 4. Self-hosted NIM containers on custom base URLs fall through to standard OpenAI-compatible routing.
+     */
+    private suspend fun callNvidiaAudio(
+        cfg: ProviderEndpointConfig,
+        clip: PreparedAudioClip,
+    ): ProviderRawOutcome {
+        val model = cfg.resolvedModel(TranscriberProviderId.NVIDIA)
+        val rawBase = cfg.resolvedBaseUrl(TranscriberProviderId.NVIDIA)
+        val headers = buildOpenAiAuthHeaders(cfg.apiKey).toMutableMap().apply {
+            put("NVCF-POLL-SECONDS", NVCF_POLL_SECONDS)
+        }
+
+        val isHostedNvidia = rawBase.contains("nvidia.com", ignoreCase = true)
+        val isNvcfInvocationUrl = rawBase.contains("invocation.api.nvcf.nvidia.com", ignoreCase = true)
+        val isParakeetRest = model.contains("parakeet-ctc-1.1b", ignoreCase = true)
+
+        // Explicit NVCF invocation URLs take precedence over the default hosted integrate.api.nvidia.com routing.
+        if (isNvcfInvocationUrl) {
+            val clean = rawBase.trimEnd('/')
+            val endpoint = if (clean.endsWith("/audio/transcriptions")) clean else "$clean/v1/audio/transcriptions"
+            return callNvidiaNvcfRivaRest(endpoint, headers, clip, model)
+        }
+
+        // Hosted parakeet is English-only — the NVCF endpoint rejects Bengali language codes
+        // ("Model not found for language bn-IN") — so Bengali-mode audio is routed to the
+        // Bengali-capable Omni multimodal engine on the hosted NIM instead.
+        if (isHostedNvidia && isParakeetRest) {
+            return callOpenAiCompatibleAudio(
+                id = TranscriberProviderId.NVIDIA,
+                cfg = cfg.copy(model = NVIDIA_OMNI_MODEL),
+                clip = clip,
+                extraHeaders = mapOf("NVCF-POLL-SECONDS" to NVCF_POLL_SECONDS),
+            )
+        }
+
+        return callOpenAiCompatibleAudio(
+            id = TranscriberProviderId.NVIDIA,
+            cfg = cfg,
+            clip = clip,
+            extraHeaders = mapOf("NVCF-POLL-SECONDS" to NVCF_POLL_SECONDS),
+        )
+    }
+
+    private suspend fun callNvidiaNvcfRivaRest(
+        endpoint: String,
+        headers: Map<String, String>,
+        clip: PreparedAudioClip,
+        model: String,
+    ): ProviderRawOutcome {
+        val boundary = "----RemoteMonitorNvcfWav${System.nanoTime()}"
+        val fields = linkedMapOf(
+            // Hosted Riva parakeet only accepts en-US (probe: bn/bn-IN rejected with 404,
+            // missing language rejected with 400). Bengali-mode audio is routed to the Omni
+            // multimodal engine above, so this field is fixed.
+            "language" to "en-US",
+            "response_format" to "json",
+        )
+        val (code, body) = httpPostMultipartWav(
+            urlStr = endpoint,
+            headers = headers,
+            boundary = boundary,
+            formFields = fields,
+            wavBytes = clip.cleanAsrWav,
+        )
+        if (code !in 200..299 || code == 202) {
+            val msg = if (code == 202) "HTTP 202: NVCF job still pending" else "HTTP $code: ${extractErrorMessage(body)}"
+            return ProviderRawOutcome(false, "", msg, code, actualModel = model)
+        }
+        val text = runCatching {
+            JSONObject(body).optString("text", "").trim()
+        }.getOrElse { body.trim() }
+        return ProviderRawOutcome(true, text, "", code, actualModel = model)
+    }
+
+    private suspend fun callOpenAiCompatibleAudio(
+        id: TranscriberProviderId,
+        cfg: ProviderEndpointConfig,
+        clip: PreparedAudioClip,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): ProviderRawOutcome {
+        val apiBase = normalizeOpenAiBaseUrl(cfg.resolvedBaseUrl(id))
+        val model = cfg.resolvedModel(id)
+        val headers = buildOpenAiAuthHeaders(cfg.apiKey) + extraHeaders
+
+        val preferWhisper = when (cfg.transport) {
+            OpenAiAudioTransport.WHISPER_ENDPOINT -> true
+            OpenAiAudioTransport.CHAT_AUDIO -> false
+            OpenAiAudioTransport.AUTO -> isLikelyAsrModel(model)
+        }
+
+        val first = if (preferWhisper) {
+            callOpenAiWhisperMultipart(apiBase, model, headers, clip)
+        } else {
+            callOpenAiChatInputAudio(apiBase, model, headers, clip)
+        }
+
+        if (first.ok || cfg.transport != OpenAiAudioTransport.AUTO) {
+            return first
+        }
+
+        val retryAlternate = first.httpCode in setOf(400, 404, 405, 415, 422, 501)
+        if (!retryAlternate) return first
+
+        currentCoroutineContext().ensureActive()
+        val second = if (preferWhisper) {
+            callOpenAiChatInputAudio(apiBase, model, headers, clip)
+        } else {
+            callOpenAiWhisperMultipart(apiBase, model, headers, clip)
+        }
+        return if (second.ok) second else first
+    }
+
+    private suspend fun callOpenAiWhisperMultipart(
+        apiBase: String,
+        model: String,
+        headers: Map<String, String>,
+        clip: PreparedAudioClip,
+    ): ProviderRawOutcome {
+        val endpoint = "$apiBase/audio/transcriptions"
+        val boundary = "----RemoteMonitorWavBoundary${System.nanoTime()}"
+        val coreFields = linkedMapOf(
+            "model" to model,
+            "response_format" to "verbose_json",
+            "temperature" to "0",
+        )
+        // Bengali-only: always force language="bn" so Whisper stays in Bengali script.
+        clip.languageMode.isoCode?.let { coreFields["language"] = it }
+        coreFields.putIfAbsent("language", "bn")
+        if (clip.whisperPrompt.isNotBlank()) {
+            coreFields["prompt"] = clip.whisperPrompt
+        }
+
+        // Anti-hallucination guardrails for Whisper-compatible servers:
+        // condition_on_previous_text=false, no_speech_threshold=0.68, compression_ratio_threshold=2.2
+        val guardedFields = LinkedHashMap(coreFields).apply {
+            put("condition_on_previous_text", "false")
+            put("no_speech_threshold", "0.68")
+            put("compression_ratio_threshold", "2.2")
+        }
+
+        var (code, body) = httpPostMultipartWav(
+            urlStr = endpoint,
+            headers = headers,
+            boundary = boundary,
+            formFields = guardedFields,
+            wavBytes = clip.cleanAsrWav,
+        )
+        if (code == 400 || code == 422) {
+            // Graceful fallback for strict OpenAI proxies that reject non-standard multipart fields
+            Log.w(
+                TAG,
+                "Whisper endpoint ($endpoint, model=$model) rejected anti-hallucination guard fields (HTTP $code); retrying with core fields only",
+            )
+            val retry = httpPostMultipartWav(
+                urlStr = endpoint,
+                headers = headers,
+                boundary = "----RemoteMonitorWavFallback${System.nanoTime()}",
+                formFields = coreFields,
+                wavBytes = clip.cleanAsrWav,
+            )
+            code = retry.first
+            body = retry.second
+        }
+        if (code !in 200..299) {
+            return ProviderRawOutcome(false, "", "HTTP $code: ${extractErrorMessage(body)}", code, actualModel = model)
+        }
+        val text = parseWhisperVerboseJson(
+            body = body,
+            languageMode = clip.languageMode,
+            clipRmsDb = clip.rmsDb,
+        )
+        return ProviderRawOutcome(
+            ok = true,
+            text = text,
+            error = "",
+            httpCode = code,
+            actualModel = model,
+            usedWhisperPrompt = clip.whisperPrompt.isNotBlank(),
+        )
+    }
+
+    private suspend fun callOpenAiChatInputAudio(
+        apiBase: String,
+        model: String,
+        headers: Map<String, String>,
+        clip: PreparedAudioClip,
+    ): ProviderRawOutcome {
+        val endpoint = "$apiBase/chat/completions"
+
+        // Format 1: OpenAI standard `input_audio`
+        val inputAudioParts = JSONArray()
+            .put(JSONObject().put("type", "text").put("text", clip.audioPromptNoContext))
+            .put(
+                JSONObject()
+                    .put("type", "input_audio")
+                    .put(
+                        "input_audio",
+                        JSONObject()
+                            .put("data", clip.enhancedWavBase64)
+                            .put("format", "wav"),
+                    ),
+            )
+        val first = postChatAudioPayload(endpoint, model, clip.audioSystemPrompt, inputAudioParts, headers)
+        if (first.ok || first.httpCode !in setOf(400, 422)) return first
+
+        currentCoroutineContext().ensureActive()
+        // Format 2: `audio_url` data URI (widely accepted by vLLM / SGLang / NVIDIA NIM / LiteLLM)
+        val audioUrlParts = JSONArray()
+            .put(JSONObject().put("type", "text").put("text", clip.audioPromptNoContext))
+            .put(
+                JSONObject()
+                    .put("type", "audio_url")
+                    .put(
+                        "audio_url",
+                        JSONObject().put("url", "data:audio/wav;base64,${clip.enhancedWavBase64}"),
+                    ),
+            )
+        val second = postChatAudioPayload(endpoint, model, clip.audioSystemPrompt, audioUrlParts, headers)
+        if (second.ok || second.httpCode !in setOf(400, 422)) return if (second.ok) second else first
+
+        // Format 3: Inline `<audio>` tag (for NVIDIA Phi-4 Multimodal)
+        if (model.contains("phi-4", ignoreCase = true)) {
+            currentCoroutineContext().ensureActive()
+            val inlineContent = "${clip.audioPromptNoContext}\n<audio src=\"data:audio/wav;base64,${clip.enhancedWavBase64}\" />"
+            val third = postChatAudioPayload(endpoint, model, clip.audioSystemPrompt, inlineContent, headers)
+            if (third.ok) return third
+        }
+        return first
+    }
+
+    private suspend fun postChatAudioPayload(
+        endpoint: String,
+        model: String,
+        systemPrompt: String,
+        content: Any,
+        headers: Map<String, String>,
+    ): ProviderRawOutcome {
+        val messages = JSONArray()
+        if (systemPrompt.isNotBlank()) {
+            messages.put(
+                JSONObject()
+                    .put("role", "system")
+                    .put("content", systemPrompt),
+            )
+        }
+        messages.put(
+            JSONObject()
+                .put("role", "user")
+                .put("content", content),
+        )
+        val payload = JSONObject().apply {
+            put("model", model)
+            put("temperature", 0.0)
+            put("max_tokens", 1024)
+            if (isThinkingControlModel(model)) {
+                put("chat_template_kwargs", JSONObject().put("enable_thinking", false))
+            }
+            put("messages", messages)
+        }.toString()
+
+        val (code, body) = httpPostJson(endpoint, payload, headers)
+        if (code !in 200..299 || code == 202) {
+            val msg = if (code == 202) "HTTP 202: async response still pending" else "HTTP $code: ${extractErrorMessage(body)}"
+            return ProviderRawOutcome(false, "", msg, code, actualModel = model)
+        }
+        // Never leak raw chain-of-thought reasoning_content as transcript text.
+        val text = extractOpenAiChatText(body, allowReasoningFallback = false)
+        if (text.isBlank()) {
+            return ProviderRawOutcome(false, "", "Empty transcript response", code, actualModel = model)
+        }
+        return ProviderRawOutcome(true, text, "", code, actualModel = model)
+    }
+
+    private suspend fun callHuggingFaceAsr(
+        cfg: ProviderEndpointConfig,
+        clip: PreparedAudioClip,
+    ): ProviderRawOutcome {
+        val model = cfg.resolvedModel(TranscriberProviderId.HUGGING_FACE)
+        val endpoint = if (model.startsWith("http://") || model.startsWith("https://")) {
+            model
+        } else {
+            "${cfg.resolvedBaseUrl(TranscriberProviderId.HUGGING_FACE).trimEnd('/')}/${model.trimStart('/')}"
+        }
+        val headers = buildOpenAiAuthHeaders(cfg.apiKey).toMutableMap().apply {
+            put("Accept", "application/json")
+            put("x-wait-for-model", "true")
+        }
+
+        // Send §4.5 Whisper anti-hallucination parameters via JSON payload first;
+        // fall back to raw binary audio/wav if the HuggingFace Inference Router rejects JSON parameters.
+        val guardedJson = JSONObject().apply {
+            put("inputs", clip.enhancedWavBase64)
+            put(
+                "parameters",
+                JSONObject().apply {
+                    put("return_timestamps", true)
+                    put(
+                        "generation_kwargs",
+                        JSONObject().apply {
+                            put("temperature", 0.0)
+                            put("condition_on_previous_text", false)
+                            put("language", clip.languageMode.isoCode ?: "bn")
+                        },
+                    )
+                },
+            )
+        }.toString()
+
+        var (code, body) = httpPostJson(endpoint, guardedJson, headers)
+        if (code == 400 || code == 415 || code == 422) {
+            currentCoroutineContext().ensureActive()
+            val fallback = httpPostBinary(endpoint, clip.cleanAsrWav, "audio/wav", headers)
+            code = fallback.first
+            body = fallback.second
+        }
+        if (code == 503) {
+            val waitMs = runCatching {
+                val est = JSONObject(body).optDouble("estimated_time", 2.5)
+                (est * 1000.0).toLong().coerceIn(1_200L, 4_500L)
+            }.getOrDefault(2_500L)
+            delay(waitMs.milliseconds)
+            val retry = httpPostBinary(endpoint, clip.cleanAsrWav, "audio/wav", headers)
+            code = retry.first
+            body = retry.second
+        }
+        if (code !in 200..299) {
+            return ProviderRawOutcome(false, "", "HTTP $code: ${extractErrorMessage(body)}", code, actualModel = model)
+        }
+        val text = extractHuggingFaceText(body)
+        return ProviderRawOutcome(true, text, "", code, actualModel = model)
+    }
+
+    private suspend fun callTextFusionJudge(
+        id: TranscriberProviderId,
+        cfg: ProviderEndpointConfig,
+        fusionPrompt: String,
+        inlineAudioBase64: String? = null,
+    ): Pair<Boolean, String> {
+        return try {
+            when (id) {
+                TranscriberProviderId.GOOGLE_GEMINI -> {
+                    val key = cfg.apiKey.trim()
+                    val rawConfigured = cfg.resolvedModel(id)
+                    // Never route Gold Fusion text/multimodal judging to ASR-only `gemini-3.5-transcribe`.
+                    val configuredModel = if (rawConfigured.contains("transcribe", ignoreCase = true) ||
+                        isLikelyAsrModel(rawConfigured)
+                    ) {
+                        "gemini-2.5-flash"
+                    } else {
+                        rawConfigured
+                    }
+                    val base = cfg.resolvedBaseUrl(id).trimEnd('/')
+                    val headers = mapOf("x-goog-api-key" to key)
+                    val parts = JSONArray().put(JSONObject().put("text", fusionPrompt))
+                    if (!inlineAudioBase64.isNullOrBlank()) {
+                        parts.put(
+                            JSONObject().put(
+                                "inlineData",
+                                JSONObject()
+                                    .put("mimeType", "audio/wav")
+                                    .put("data", inlineAudioBase64),
+                            ),
+                        )
+                    }
+                    fun buildJudgePayload(targetModel: String): String {
+                        val genConfig = JSONObject()
+                            .put("temperature", 0.0)
+                            .put("maxOutputTokens", 1024)
+                        if (targetModel.contains("2.5") && targetModel.contains("flash", ignoreCase = true)) {
+                            genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                        }
+                        return JSONObject().apply {
+                            put(
+                                "contents",
+                                JSONArray().put(JSONObject().put("parts", parts)),
+                            )
+                            put("generationConfig", genConfig)
+                        }.toString()
+                    }
+
+                    var activeModel = resolvedGeminiModelOverrides[configuredModel] ?: configuredModel
+                    var (code, body) = httpPostJson(
+                        urlStr = "$base/v1beta/models/$activeModel:generateContent",
+                        jsonBody = buildJudgePayload(activeModel),
+                        headers = headers,
+                        readTimeoutMs = 20_000,
+                    )
+                    if (code == 404 || code == 410) {
+                        for (fallbackModel in buildGeminiFallbackModels(activeModel, body)) {
+                            currentCoroutineContext().ensureActive()
+                            val (fbCode, fbBody) = httpPostJson(
+                                urlStr = "$base/v1beta/models/$fallbackModel:generateContent",
+                                jsonBody = buildJudgePayload(fallbackModel),
+                                headers = headers,
+                                readTimeoutMs = 20_000,
+                            )
+                            if (fbCode in 200..299 && fbCode != 202) {
+                                resolvedGeminiModelOverrides[configuredModel] = fallbackModel
+                                activeModel = fallbackModel
+                                code = fbCode
+                                body = fbBody
+                                break
+                            } else if (fbCode != 404 && fbCode != 410) {
+                                activeModel = fallbackModel
+                                code = fbCode
+                                body = fbBody
+                                break
+                            }
+                        }
+                    }
+                    recordProviderOutcome(id, ok = code in 200..299 && code != 202, httpCode = code)
+                    if (code in 200..299 && code != 202) {
+                        val parsed = extractGeminiText(body)
+                        if (parsed.isNotBlank()) true to parsed else false to "Empty Gemini fusion output"
+                    } else {
+                        false to "HTTP $code: ${extractErrorMessage(body)}"
+                    }
+                }
+
+                TranscriberProviderId.FREE_LLM_API,
+                TranscriberProviderId.NVIDIA,
+                -> {
+                    val apiBase = normalizeOpenAiBaseUrl(cfg.resolvedBaseUrl(id))
+                    val endpoint = "$apiBase/chat/completions"
+                    val configuredModel = cfg.resolvedModel(id)
+                    val judgeModels = if (isLikelyAsrModel(configuredModel) ||
+                        configuredModel.contains("phi-4", ignoreCase = true) ||
+                        configuredModel.contains("omni", ignoreCase = true)
+                    ) {
+                        if (id == TranscriberProviderId.FREE_LLM_API) {
+                            listOf("auto")
+                        } else {
+                            listOf(
+                                "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                                "nvidia/nemotron-3.5-lightning-30b-a3b",
+                                "google/gemma-4-31b-it",
+                            )
+                        }
+                    } else {
+                        listOf(configuredModel)
+                    }
+
+                    val perModelReadTimeoutMs = if (judgeModels.size > 1) 11_000 else 20_000
+                    val judgeHeaders = buildOpenAiAuthHeaders(cfg.apiKey).toMutableMap().apply {
+                        if (id == TranscriberProviderId.NVIDIA) {
+                            put("NVCF-POLL-SECONDS", "10")
+                        }
+                    }
+
+                    var lastErr = "Fusion failed"
+                    for (judgeModel in judgeModels) {
+                        currentCoroutineContext().ensureActive()
+                        val payload = JSONObject().apply {
+                            put("model", judgeModel)
+                            put("temperature", 0.0)
+                            put("max_tokens", 1024)
+                            if (id == TranscriberProviderId.NVIDIA || isThinkingControlModel(judgeModel)) {
+                                put("chat_template_kwargs", JSONObject().put("enable_thinking", false))
+                            }
+                            put(
+                                "messages",
+                                JSONArray()
+                                    .put(
+                                        JSONObject()
+                                            .put("role", "system")
+                                            .put(
+                                                "content",
+                                                "You reconcile multi-engine speech transcripts into a single accurate transcript. Output ONLY the final transcript or [NO_SPEECH] — never include provider labels, brackets, or explanations.",
+                                            ),
+                                    )
+                                    .put(
+                                        JSONObject()
+                                            .put("role", "user")
+                                            .put("content", fusionPrompt),
+                                    ),
+                            )
+                        }.toString()
+                        val (code, body) = try {
+                            httpPostJson(
+                                urlStr = endpoint,
+                                jsonBody = payload,
+                                headers = judgeHeaders,
+                                readTimeoutMs = perModelReadTimeoutMs,
+                            )
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (e: Exception) {
+                            recordProviderOutcome(id, ok = false, httpCode = 0)
+                            lastErr = "$judgeModel: ${e.message ?: e.javaClass.simpleName}"
+                            continue
+                        }
+                        val okResp = code in 200..299 && code != 202
+                        recordProviderOutcome(id, ok = okResp, httpCode = code)
+                        if (okResp) {
+                            val parsed = extractOpenAiChatText(body, allowReasoningFallback = false)
+                            if (parsed.isNotBlank()) return true to parsed
+                            lastErr = "Empty fusion output"
+                        } else {
+                            lastErr = "HTTP $code: ${extractErrorMessage(body)}"
+                            if (code !in setOf(202, 404, 410, 429, 500, 502, 503, 504)) break
+                        }
+                    }
+                    false to lastErr
+                }
+
+                TranscriberProviderId.MUSE_AI -> false to "Meta Muse ASR is not a text fusion judge"
+
+                TranscriberProviderId.HUGGING_FACE -> false to "HuggingFace ASR is not a text fusion judge"
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            false to (e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    private fun isLikelyAsrModel(model: String): Boolean {
+        val m = model.lowercase()
+        return m.contains("whisper") ||
+            m.contains("parakeet") ||
+            m.contains("canary") ||
+            m.contains("transcribe") ||
+            m.contains("muse-voice") ||
+            m.contains("-asr") ||
+            m.contains("/asr") ||
+            m.contains("stt")
+    }
+
+    private fun buildOpenAiAuthHeaders(apiKey: String): Map<String, String> {
+        val clean = apiKey.trim()
+        return if (clean.isNotBlank()) mapOf("Authorization" to "Bearer $clean") else emptyMap()
+    }
+
+    private fun openHttpConnection(urlStr: String): HttpURLConnection {
+        val url = URL(urlStr)
+        val host = url.host.orEmpty()
+        // network_security_config permits cleartext HTTP only to loopback and allowlisted
+        // Tailscale IPs (a WireGuard-encrypted overlay). Fail fast with an actionable message
+        // instead of Android's generic cleartext error when a router URL points at any other
+        // host over http://.
+        if (url.protocol.equals("http", ignoreCase = true) && !isCleartextHttpAllowedHost(host)) {
+            throw IOException(
+                "Cleartext http:// to $host is blocked by Android network security. " +
+                    "Use an https:// relay, forward the router to 127.0.0.1 " +
+                    "(e.g. Tailscale Serve or adb reverse tcp:31415 tcp:31415), " +
+                    "or add its Tailscale IP to res/xml/network_security_config.xml.",
+            )
+        }
+        if (isTailscaleCgnatIp(host)) {
+            val vpnNet = findTailscaleVpnNetwork()
+            if (vpnNet != null) {
+                runCatching {
+                    return vpnNet.openConnection(url) as HttpURLConnection
+                }
+            }
+        }
+        return url.openConnection() as HttpURLConnection
+    }
+
+    private fun findTailscaleVpnNetwork(): Network? {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return null
+        @Suppress("DEPRECATION")
+        val vpnNetworks = cm.allNetworks.filter { net ->
+            cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        }
+        return vpnNetworks.firstOrNull { net ->
+            cm.getLinkProperties(net)?.linkAddresses?.any { linkAddr ->
+                val addr = linkAddr.address
+                addr is Inet4Address && isTailscaleCgnatIp(addr.hostAddress.orEmpty())
+            } == true
+        } ?: vpnNetworks.firstOrNull()
+    }
+
+    private suspend fun executeCancellableHttp(
+        urlStr: String,
+        block: (HttpURLConnection) -> Pair<Int, String>,
+    ): Pair<Int, String> {
+        val ctx = currentCoroutineContext()
+        ctx.ensureActive()
+        val conn = openHttpConnection(urlStr)
+        val job = ctx[Job]
+        val handle = job?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) {
+                runCatching { conn.disconnect() }
+            }
+        }
+        return try {
+            val result = block(conn)
+            ctx.ensureActive()
+            result
+        } catch (e: IOException) {
+            // Android's own cleartext rejection ("CLEARTEXT communication to ... not permitted"):
+            // happens when a Tailscale router IP passes the range check in openHttpConnection
+            // but isn't listed literally in network_security_config.xml (which cannot express
+            // IP ranges). Reword it into the same actionable guidance as the fail-fast check.
+            if (e.message?.contains("CLEARTEXT communication to") == true) {
+                val host = runCatching { URL(urlStr).host.orEmpty() }.getOrDefault("")
+                throw IOException(
+                    "Cleartext http:// to $host passed the Tailscale range check but is not " +
+                        "listed in res/xml/network_security_config.xml. Add it there, or reach the " +
+                        "router via an https:// relay / loopback forward " +
+                        "(Tailscale Serve or adb reverse tcp:31415 tcp:31415).",
+                    e,
+                )
+            }
+            throw e
+        } finally {
+            handle?.dispose()
+            runCatching { conn.disconnect() }
+        }
+    }
+
+    private fun readStreamBounded(
+        stream: InputStream?,
+        maxBytes: Int = MAX_HTTP_RESPONSE_BYTES,
+    ): String {
+        if (stream == null) return ""
+        return stream.use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            while (total < maxBytes) {
+                val allowed = minOf(buf.size, maxBytes - total)
+                val read = input.read(buf, 0, allowed)
+                if (read <= 0) break
+                out.write(buf, 0, read)
+                total += read
+            }
+            if (total >= maxBytes) {
+                Log.w(TAG, "HTTP response exceeded $maxBytes bytes; truncated")
+            }
+            out.toString(Charsets.UTF_8.name())
+        }
+    }
+
+    private suspend fun httpGet(
+        urlStr: String,
+        headers: Map<String, String>,
+    ): Pair<Int, String> = executeCancellableHttp(urlStr) { conn ->
+        conn.requestMethod = "GET"
+        conn.connectTimeout = 10_000
+        conn.readTimeout = 10_000
+        headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val text = readStreamBounded(stream)
+        code to text
+    }
+
+    private suspend fun httpPostJson(
+        urlStr: String,
+        jsonBody: String,
+        headers: Map<String, String>,
+        connectTimeoutMs: Int = 12_000,
+        readTimeoutMs: Int = 32_000,
+    ): Pair<Int, String> = executeCancellableHttp(urlStr) { conn ->
+        conn.requestMethod = "POST"
+        conn.connectTimeout = connectTimeoutMs
+        conn.readTimeout = readTimeoutMs
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        conn.setRequestProperty("Accept", "application/json")
+        headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+            writer.write(jsonBody)
+            writer.flush()
+        }
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val text = readStreamBounded(stream)
+        code to text
+    }
+
+    private suspend fun httpPostBinary(
+        urlStr: String,
+        payload: ByteArray,
+        contentType: String,
+        headers: Map<String, String>,
+        connectTimeoutMs: Int = 12_000,
+        readTimeoutMs: Int = 32_000,
+    ): Pair<Int, String> = executeCancellableHttp(urlStr) { conn ->
+        conn.requestMethod = "POST"
+        conn.connectTimeout = connectTimeoutMs
+        conn.readTimeout = readTimeoutMs
+        conn.doOutput = true
+        conn.setFixedLengthStreamingMode(payload.size)
+        conn.setRequestProperty("Content-Type", contentType)
+        headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+        BufferedOutputStream(conn.outputStream).use { out ->
+            out.write(payload)
+            out.flush()
+        }
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val text = readStreamBounded(stream)
+        code to text
+    }
+
+    private suspend fun httpPostMultipartWav(
+        urlStr: String,
+        headers: Map<String, String>,
+        boundary: String,
+        formFields: Map<String, String>,
+        wavBytes: ByteArray,
+        connectTimeoutMs: Int = 12_000,
+        readTimeoutMs: Int = 32_000,
+    ): Pair<Int, String> = executeCancellableHttp(urlStr) { conn ->
+        conn.requestMethod = "POST"
+        conn.connectTimeout = connectTimeoutMs
+        conn.readTimeout = readTimeoutMs
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+        conn.setRequestProperty("Accept", "application/json")
+        headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+        DataOutputStream(BufferedOutputStream(conn.outputStream)).use { out ->
+            val crlf = "\r\n"
+            for ((name, value) in formFields) {
+                out.writeBytes("--$boundary$crlf")
+                out.writeBytes("Content-Disposition: form-data; name=\"$name\"$crlf$crlf")
+                out.write(value.toByteArray(Charsets.UTF_8))
+                out.writeBytes(crlf)
+            }
+            out.writeBytes("--$boundary$crlf")
+            out.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"ambient_clip.wav\"$crlf")
+            out.writeBytes("Content-Type: audio/wav$crlf$crlf")
+            out.write(wavBytes)
+            out.writeBytes(crlf)
+            out.writeBytes("--$boundary--$crlf")
+            out.flush()
+        }
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val text = readStreamBounded(stream)
+        code to text
+    }
+
+    private suspend fun httpPostMuseAsrMultipart(
+        urlStr: String,
+        headers: Map<String, String>,
+        requestJson: String,
+        wavBytes: ByteArray,
+        connectTimeoutMs: Int = 12_000,
+        readTimeoutMs: Int = 32_000,
+    ): Pair<Int, String> = executeCancellableHttp(urlStr) { conn ->
+        val boundary = "----RemoteMonitorMuseWav${System.nanoTime()}"
+        conn.requestMethod = "POST"
+        conn.connectTimeout = connectTimeoutMs
+        conn.readTimeout = readTimeoutMs
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+        headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+        DataOutputStream(BufferedOutputStream(conn.outputStream)).use { out ->
+            val crlf = "\r\n"
+            out.writeBytes("--$boundary$crlf")
+            out.writeBytes("Content-Disposition: form-data; name=\"request\"$crlf")
+            out.writeBytes("Content-Type: application/json$crlf$crlf")
+            out.write(requestJson.toByteArray(Charsets.UTF_8))
+            out.writeBytes(crlf)
+            out.writeBytes("--$boundary$crlf")
+            out.writeBytes("Content-Disposition: form-data; name=\"audio\"; filename=\"ambient_clip.wav\"$crlf")
+            out.writeBytes("Content-Type: audio/wav$crlf$crlf")
+            out.write(wavBytes)
+            out.writeBytes(crlf)
+            out.writeBytes("--$boundary--$crlf")
+            out.flush()
+        }
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val text = readStreamBounded(stream)
+        code to text
+    }
+
+    private fun extractGeminiText(responseText: String): String {
+        return runCatching {
+            val parts = JSONObject(responseText)
+                .optJSONArray("candidates")
+                ?.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts")
+            buildString {
+                if (parts != null) {
+                    for (i in 0 until parts.length()) {
+                        val part = parts.optJSONObject(i) ?: continue
+                        if (part.optBoolean("thought", false)) continue
+                        val t = part.optString("text").orEmpty()
+                        if (t.isNotBlank()) {
+                            if (isNotEmpty()) append('\n')
+                            append(t)
+                        }
+                    }
+                }
+            }.trim()
+        }.getOrDefault("")
+    }
+
+    private fun extractOpenAiChatText(
+        responseText: String,
+        allowReasoningFallback: Boolean = false,
+    ): String {
+        return runCatching {
+            val msg = JSONObject(responseText)
+                .optJSONArray("choices")
+                ?.optJSONObject(0)
+                ?.optJSONObject("message") ?: return@runCatching ""
+            val contentText = when (val contentObj = msg.opt("content")) {
+                is String -> contentObj.trim()
+                is JSONArray -> buildString {
+                    for (i in 0 until contentObj.length()) {
+                        val part = contentObj.optJSONObject(i)
+                        val t = part?.optString("text").orEmpty()
+                        if (t.isNotBlank()) {
+                            if (isNotEmpty()) append('\n')
+                            append(t)
+                        }
+                    }
+                }.trim()
+                is JSONObject -> contentObj.toString().trim()
+                null -> ""
+                else -> contentObj.toString().trim()
+            }
+            if (contentText.isNotBlank()) {
+                contentText
+            } else if (allowReasoningFallback) {
+                msg.optString("reasoning_content", "").trim()
+            } else {
+                ""
+            }
+        }.getOrDefault("")
+    }
+
+    private fun extractHuggingFaceText(responseText: String): String {
+        val trimmed = responseText.trim()
+        if (trimmed.isEmpty()) return ""
+        return runCatching {
+            if (trimmed.startsWith("[")) {
+                val arr = JSONArray(trimmed)
+                buildString {
+                    for (i in 0 until arr.length()) {
+                        val t = arr.optJSONObject(i)?.optString("text").orEmpty().trim()
+                        if (t.isNotBlank()) {
+                            if (isNotEmpty()) append(' ')
+                            append(t)
+                        }
+                    }
+                }.trim()
+            } else {
+                JSONObject(trimmed).optString("text", "").trim()
+            }
+        }.getOrDefault(trimmed)
+    }
+
+    private fun extractErrorMessage(body: String): String {
+        val trimmed = body.trim()
+        if (trimmed.isEmpty()) return "empty response"
+        return runCatching {
+            val obj = JSONObject(trimmed)
+            when (val errField = obj.opt("error")) {
+                is JSONObject -> errField.optString("message").ifBlank { errField.toString() }
+                is String -> errField
+                null -> obj.optString("message").ifBlank { obj.optString("detail", trimmed) }
+                else -> obj.optString("message").ifBlank { obj.optString("detail", trimmed) }
+            }
+        }.getOrDefault(trimmed).take(160)
+    }
+
+    private fun serializeConfigJson(config: TranscriberConfig): String {
+        val providersObj = JSONObject()
+        TranscriberProviderId.entries.forEach { id ->
+            val p = config.provider(id)
+            providersObj.put(
+                id.name,
+                JSONObject().apply {
+                    put("enabled", p.enabled)
+                    put("apiKey", p.apiKey.trim())
+                    put("baseUrl", p.baseUrl.trim())
+                    put("model", p.model.trim())
+                    put("transport", p.transport.name)
+                },
+            )
+        }
+        return JSONObject().apply {
+            put("combineMode", config.combineMode.name)
+            put("primaryProvider", config.primaryProvider.name)
+            put("fusionJudge", config.fusionJudge.name)
+            put("languageMode", config.languageMode.name)
+            put("clipSeconds", config.clipSeconds)
+            put("vadTrimEnabled", config.vadTrimEnabled)
+            put("contextCarryoverEnabled", config.contextCarryoverEnabled)
+            put("providers", providersObj)
+        }.toString()
+    }
+
+    private fun parseConfigJson(raw: String): TranscriberConfig {
+        val root = JSONObject(raw)
+        val providersJson = root.optJSONObject("providers")
+        val providers = TranscriberProviderId.entries.associateWith { id ->
+            val pObj = providersJson?.optJSONObject(id.name)
+            if (pObj == null) {
+                TranscriberConfig.defaultProviderConfig(id)
+            } else {
+                val rawModel = pObj.optString("model", id.defaultModel)
+                val migratedModel = if (id == TranscriberProviderId.GOOGLE_GEMINI &&
+                    rawModel.trim().equals("gemini-2.5-flash-lite", ignoreCase = true)
+                ) {
+                    "gemini-3.5-flash-lite"
+                } else {
+                    rawModel
+                }
+                ProviderEndpointConfig(
+                    enabled = pObj.optBoolean("enabled", id == TranscriberProviderId.GOOGLE_GEMINI),
+                    apiKey = pObj.optString("apiKey", ""),
+                    baseUrl = pObj.optString("baseUrl", id.defaultBaseUrl),
+                    model = migratedModel,
+                    transport = OpenAiAudioTransport.fromNameOrDefault(pObj.optString("transport", "")),
+                )
+            }
+        }
+        return TranscriberConfig(
+            combineMode = TranscriptionCombineMode.fromNameOrDefault(root.optString("combineMode", "")),
+            primaryProvider = TranscriberProviderId.fromNameOrNull(root.optString("primaryProvider", ""))
+                ?: TranscriberProviderId.GOOGLE_GEMINI,
+            fusionJudge = FusionJudgePreference.fromNameOrDefault(root.optString("fusionJudge", "")),
+            languageMode = TranscriptLanguageMode.BENGALI_ONLY,
+            clipSeconds = root.optInt("clipSeconds", 10).coerceIn(5, 25),
+            vadTrimEnabled = root.optBoolean("vadTrimEnabled", true),
+            contextCarryoverEnabled = root.optBoolean("contextCarryoverEnabled", true),
+            providers = providers,
+        )
+    }
+
+    private data class PreparedAudioClip(
+        val cleanAsrWav: ByteArray,
+        val enhancedWavBase64: String,
+        val rmsDb: Float,
+        val languageMode: TranscriptLanguageMode,
+        val audioSystemPrompt: String,
+        val geminiSystemPrompt: String,
+        val audioPrompt: String,
+        val audioPromptNoContext: String,
+        val whisperPrompt: String,
+        val adaptiveHints: String = "",
+        val vocabularyKeywords: List<String> = emptyList(),
+        val recentContext: List<String>,
+        val vadPeakProb: Float = 1.0f,
+        val durationSec: Float = 0f,
+    )
+
+    private data class ProviderRawOutcome(
+        val ok: Boolean,
+        val text: String,
+        val error: String = "",
+        val httpCode: Int = 200,
+        val actualModel: String = "",
+        val usedWhisperPrompt: Boolean = false,
+    )
+
+    internal data class WhisperVerboseSegment(
+        val text: String,
+        val noSpeechProb: Double = 0.0,
+        val avgLogProb: Double = 0.0,
+        val compressionRatio: Double = 1.0,
+    )
+
+    internal companion object {
+        private const val TAG = "MultiTranscriber"
+        private const val PREFS_V2 = "remote_monitor_transcriber_v2"
+        private const val KEY_CONFIG_JSON = "config_json"
+        private const val AAD_TRANSCRIBER_CONFIG = "remotemonitor_transcriber_config_v2"
+        private const val KEY_SEEDED_FINGERPRINT = "seeded_defaults_fp"
+        private const val KEY_ENROLLED_VOICEPRINTS = "enrolled_voiceprints_v1"
+        private const val SEED_SCHEMA_VERSION = "v5"
+        private const val LEGACY_PREFS = "remote_monitor_transcriber"
+        private const val LEGACY_KEY_GEMINI = "gemini_api_key"
+        private const val GEMINI_TRANSCRIBE_MODEL = "gemini-3.5-transcribe"
+        private const val NVIDIA_NVCF_PARAKEET_REST_URL =
+            "https://1598d209-5e27-4d3c-8079-4751568b1081.invocation.api.nvcf.nvidia.com/v1/audio/transcriptions"
+        // Bengali-capable Omni multimodal engine on the hosted NIM — routed by callNvidiaAudio
+        // when Bengali-mode or Original-mode audio hits the English-only hosted parakeet.
+        private const val NVIDIA_OMNI_MODEL = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+        // Matches engine-emitted acoustic cues, e.g. "Sound: fan running, distant traffic".
+        private val SOUND_CUE_LINE_REGEX = Regex("(?i)^\\s*(?:sound|noise)\\s*[:=]\\s*(.+)$")
+        private val SOUND_CUE_PAREN_REGEX = Regex("(?i)\\(\\s*(?:sound|noise)\\s*[:=][^)]*\\)")
+        private val ENGLISH_TRANSLATION_PAREN_REGEX = Regex("\\([^()]*[A-Za-z][^()]*\\)")
+        private val EXPLICIT_SPEAKER_LINE_REGEX = Regex("(?im)^\\s*(Speaker\\s+\\d+)\\s*:")
+        private val GEMINI_SUGGESTED_MODEL_REGEX = Regex(
+            "(?:use|migrate\\s+to|switch\\s+to|replaced\\s+by)\\s+models/([a-zA-Z0-9._-]+)",
+            RegexOption.IGNORE_CASE,
+        )
+        private const val PROVIDER_TIMEOUT_MS = 38_000L
+        private const val JUDGE_TIMEOUT_MS = 26_000L
+        private const val TRANSLATION_TIMEOUT_MS = 12_000L
+        private const val NVCF_POLL_SECONDS = "25"
+        private const val MAX_HTTP_RESPONSE_BYTES = 2 * 1024 * 1024
+        private const val RATE_LIMIT_COOLDOWN_MS = 25_000L
+        private const val AUTH_FAILURE_COOLDOWN_MS = 300_000L
+        private const val QUOTA_EXHAUSTED_COOLDOWN_MS = 600_000L
+        private const val CIRCUIT_BREAKER_THRESHOLD = 3
+        private const val BASE_CIRCUIT_COOLDOWN_MS = 60_000L
+        private const val MAX_CIRCUIT_COOLDOWN_MS = 300_000L
+
+        private val WHISPER_ALLOWED_BENGALI_ENGLISH_LANGS = setOf(
+            "",
+            "bengali",
+            "bn",
+            "bn-in",
+            "bengali-india",
+            "english",
+            "en",
+            "en-us",
+            "en-in",
+            "en-gb",
+            // Whisper frequently tags spoken Bengali as Hindi/Urdu/Assamese even when outputting native Bengali script
+            "hindi",
+            "hi",
+            "hi-in",
+            "urdu",
+            "ur",
+            "assamese",
+            "as",
+            "punjabi",
+            "pa",
+            "odia",
+            "or",
+            "bhojpuri",
+            "bho",
+        )
+
+        private fun isWhisperLangAllowed(detectedLang: String, allowed: Set<String>): Boolean {
+            val norm = detectedLang.trim().lowercase()
+            if (norm in allowed) return true
+            // Strip region suffix like `bn-in` -> `bn`, `bengali-india` -> `bengali`
+            val base = norm.split("-", "_").firstOrNull()?.trim().orEmpty()
+            return base in allowed || allowed.any { it.isNotBlank() && norm.startsWith(it) }
+            // Prefix match for variants like `bengali` vs `bengali (india)`
+        }
+
+        internal fun extractSuggestedGeminiReplacementModel(
+            errorBody: String,
+            currentModel: String,
+        ): String? {
+            val match = GEMINI_SUGGESTED_MODEL_REGEX.find(errorBody)?.groupValues?.getOrNull(1)?.trim()
+                ?: return null
+            if (match.isBlank() || match.equals(currentModel.trim(), ignoreCase = true)) return null
+            return match
+        }
+
+        internal fun buildGeminiFallbackModels(
+            requestedModel: String,
+            errorBody: String,
+        ): List<String> {
+            val suggested = extractSuggestedGeminiReplacementModel(errorBody, requestedModel)
+            return listOfNotNull(
+                suggested,
+                "gemini-2.5-flash",
+                "gemini-3.5-flash-lite",
+            ).distinct().filter { !it.equals(requestedModel.trim(), ignoreCase = true) }
+        }
+
+        internal fun isThinkingControlModel(model: String): Boolean {
+            val m = model.lowercase()
+            return m.contains("nemotron") ||
+                m.contains("reasoning") ||
+                m.contains("gemma-4") ||
+                m.contains("qwen3") ||
+                m.contains("deepseek-r1")
+        }
+
+        /**
+         * Parses Whisper `verbose_json` (with graceful fallback to plain `json` or raw text)
+         * and drops hallucinated segments using Whisper's own confidence metrics
+         * (`no_speech_prob`, `avg_logprob`, `compression_ratio`, and detected `language`).
+         */
+        internal fun parseWhisperVerboseJson(
+            body: String,
+            languageMode: TranscriptLanguageMode,
+            clipRmsDb: Float,
+        ): String {
+            val trimmed = body.trim()
+            if (trimmed.isEmpty()) return ""
+            val obj = runCatching { JSONObject(trimmed) }.getOrElse { return trimmed }
+            val detectedLang = obj.optString("language", "").orEmpty()
+            val fallbackText = obj.optString("text", "").orEmpty()
+            val segmentsArr = obj.optJSONArray("segments")
+            val parsedSegments = if (segmentsArr != null && segmentsArr.length() > 0) {
+                buildList(segmentsArr.length()) {
+                    for (i in 0 until segmentsArr.length()) {
+                        val seg = segmentsArr.optJSONObject(i) ?: continue
+                        add(
+                            WhisperVerboseSegment(
+                                text = seg.optString("text", "").orEmpty(),
+                                noSpeechProb = seg.optDouble("no_speech_prob", 0.0),
+                                avgLogProb = seg.optDouble("avg_logprob", 0.0),
+                                compressionRatio = seg.optDouble("compression_ratio", 1.0),
+                            ),
+                        )
+                    }
+                }
+            } else {
+                emptyList()
+            }
+            return filterWhisperVerboseSegments(
+                detectedLanguage = detectedLang,
+                segments = parsedSegments,
+                fallbackText = fallbackText,
+                languageMode = languageMode,
+                clipRmsDb = clipRmsDb,
+            )
+        }
+
+        internal fun filterWhisperVerboseSegments(
+            detectedLanguage: String,
+            segments: List<WhisperVerboseSegment>,
+            fallbackText: String,
+            languageMode: TranscriptLanguageMode,
+            clipRmsDb: Float,
+        ): String {
+            val detectedLang = detectedLanguage.trim().lowercase()
+            val langAllowed = isWhisperLangAllowed(detectedLang, WHISPER_ALLOWED_BENGALI_ENGLISH_LANGS)
+
+            if (segments.isNotEmpty()) {
+                val keptTexts = ArrayList<String>(segments.size)
+                var bestAvgLogProb = Double.NEGATIVE_INFINITY
+                var minNoSpeechProb = 1.0
+                for (seg in segments) {
+                    val segText = seg.text.trim()
+                    if (segText.isEmpty()) continue
+                    val hasBengaliScript = segText.any { it in '\u0980'..'\u09FF' }
+                    val tokenCount = TranscriptConsensus.tokenize(segText).size
+                    val isHallucinated = seg.noSpeechProb >= 0.85 ||
+                        (seg.noSpeechProb >= 0.68 && seg.avgLogProb <= -0.65) ||
+                        seg.compressionRatio >= 2.2 ||
+                        // Far-field Bengali routinely scores avgLogProb < -1.25 while
+                        // noSpeechProb stays low; dropping on logprob alone deleted
+                        // real words. Require corroborating no-speech evidence.
+                        (seg.avgLogProb <= -1.25 && seg.noSpeechProb >= 0.50) ||
+                        (clipRmsDb < -36f && seg.noSpeechProb >= 0.62 && seg.avgLogProb <= -0.55) ||
+                        // Bengali-mode gibberish at -34 dBFS probe: English-only text with low confidence and no Bengali script
+                        (languageMode == TranscriptLanguageMode.BENGALI_ONLY && !hasBengaliScript && clipRmsDb < -30f && seg.noSpeechProb >= 0.55 && seg.avgLogProb <= -0.60 && tokenCount <= 8) ||
+                        // Generic low-confidence short hallucination on quiet clips
+                        (clipRmsDb < -32f && seg.avgLogProb <= -0.75 && tokenCount <= 3 && seg.noSpeechProb >= 0.45)
+                    if (isHallucinated) continue
+
+                    keptTexts.add(segText)
+                    if (seg.avgLogProb > bestAvgLogProb) bestAvgLogProb = seg.avgLogProb
+                    if (seg.noSpeechProb < minNoSpeechProb) minNoSpeechProb = seg.noSpeechProb
+                }
+                val joined = keptTexts.joinToString(" ").replace(Regex("\\s+"), " ").trim()
+                if (joined.isEmpty()) return ""
+                if (!langAllowed) {
+                    if (TranscriptCleaner.containsUnexpectedScriptForMode(joined, languageMode)) return ""
+                    val tokenCount = TranscriptConsensus.tokenize(joined).size
+                    if (clipRmsDb < -26f || minNoSpeechProb >= 0.25 || bestAvgLogProb <= -0.45 || tokenCount <= 3) {
+                        return ""
+                    }
+                }
+                return joined
+            }
+
+            val cleanFallback = fallbackText.trim()
+            if (cleanFallback.isEmpty()) return ""
+            if (!langAllowed) {
+                if (TranscriptCleaner.containsUnexpectedScriptForMode(cleanFallback, languageMode)) return ""
+                if (clipRmsDb < -30f) return ""
+            }
+            return cleanFallback
+        }
+
+        internal fun normalizeOpenAiBaseUrl(raw: String): String {
+            var trimmed = raw.trim().trimEnd('/')
+            if (trimmed.isBlank()) return "http://127.0.0.1:31415/v1"
+            val endpointSuffixes = listOf("/chat/completions", "/audio/transcriptions", "/models")
+            for (suffix in endpointSuffixes) {
+                if (trimmed.endsWith(suffix, ignoreCase = true)) {
+                    trimmed = trimmed.dropLast(suffix.length).trimEnd('/')
+                    break
+                }
+            }
+            return when {
+                trimmed.endsWith("/v1", ignoreCase = true) ||
+                    trimmed.endsWith("/v1beta", ignoreCase = true) -> trimmed
+                else -> "$trimmed/v1"
+            }
+        }
+
+        /**
+         * Hosts allowed to use cleartext http://: loopback (emulator alias included) and the
+         * Tailscale CGNAT range (100.64.0.0/10), which is a WireGuard-encrypted overlay so
+         * HTTP there is still encrypted on the wire. Note network_security_config.xml cannot
+         * express IP ranges, so each Tailscale IP must ALSO be listed there literally.
+         */
+        internal fun isCleartextHttpAllowedHost(host: String): Boolean =
+            isLoopbackHttpHost(host) || isTailscaleCgnatIp(host)
+
+        internal fun isTailscaleCgnatIp(host: String): Boolean {
+            val parts = host.split('.')
+            if (parts.size != 4) return false
+            val first = parts[0].toIntOrNull() ?: return false
+            val second = parts[1].toIntOrNull() ?: return false
+            return first == 100 && second in 64..127
+        }
+
+        internal fun isLoopbackHttpHost(host: String): Boolean {
+            val h = host.trim().lowercase()
+            if (h.isEmpty()) return false
+            if (h == "localhost" || h == "10.0.2.2" || h == "::1" || h == "[::1]") return true
+            val ipv4 = h.removePrefix("[").removeSuffix("]")
+            return ipv4.split('.').let { parts ->
+                parts.size == 4 && parts[0] == "127" &&
+                    parts.all { octet -> octet.toIntOrNull()?.let { it in 0..255 } == true }
+            }
+        }
+
+        internal fun extractExplicitSpeakerLabels(transcriptText: String): List<String> {
+            return EXPLICIT_SPEAKER_LINE_REGEX.findAll(transcriptText)
+                .map { match ->
+                    match.groupValues[1].replace(Regex("\\s+"), " ").trim()
+                }
+                .distinct()
+                .toList()
+        }
+
+        /**
+         * Preserves explicit `Speaker 1:` / `Speaker 2:` diarization labels from Muse AI / Gemini
+         * instead of overwriting them with single-speaker MFCC guesses, while still surfacing
+         * matched enrolled voiceprints.
+         */
+        internal fun resolveStructuredSpeakerLabel(
+            transcriptText: String,
+            matchSpeakerId: String,
+            isEnrolledProfile: Boolean,
+        ): String {
+            val explicitSpeakers = extractExplicitSpeakerLabels(transcriptText)
+            return when {
+                explicitSpeakers.isEmpty() -> matchSpeakerId
+                explicitSpeakers.size == 1 -> {
+                    if (isEnrolledProfile) matchSpeakerId else explicitSpeakers.first()
+                }
+                else -> {
+                    val joined = explicitSpeakers.joinToString(" & ")
+                    if (isEnrolledProfile) "$joined ($matchSpeakerId)" else joined
+                }
+            }
+        }
+
+        /**
+         * True when [text] contains Bengali-script speech but no parenthetical Latin
+         * subline, i.e. the under-video caption would have no English translation to print.
+         * Parenthetical "(Sound: ...)" / "(Noise: ...)" cues do not count as translations.
+         */
+        internal fun needsEnglishTranslation(text: String): Boolean {
+            val hasBengali = text.any { it.code in 0x0980..0x09FF }
+            if (!hasBengali) return false
+            val withoutSoundCues = text.replace(SOUND_CUE_PAREN_REGEX, " ")
+            return !ENGLISH_TRANSLATION_PAREN_REGEX.containsMatchIn(withoutSoundCues)
+        }
+
+        /**
+         * Cleans a raw LLM translation reply into a single-line parenthetical-safe
+         * English subline; blank when the reply is unusable (empty, [NO_SPEECH],
+         * quoted wrapper only, or contains no Latin letters).
+         */
+        internal fun cleanEnglishTranslation(raw: String): String {
+            var t = raw.trim()
+            if (t.isEmpty() || t.contains("[NO_SPEECH]", ignoreCase = true)) return ""
+            // Keep the first non-empty line; judges sometimes append explanations below.
+            t = t.lines().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+            if ((t.startsWith("\"") && t.endsWith("\"")) || (t.startsWith("'") && t.endsWith("'"))) {
+                if (t.length >= 2) t = t.substring(1, t.length - 1).trim()
+            }
+            // Strip stray wrapper prefixes like "Translation:" / "English:".
+            t = t.replace(Regex("(?i)^(?:translation|english)\\s*:\\s*"), "").trim()
+            // Parentheses would break the trailing "(...)" caption format — flatten them.
+            t = t.replace('(', '[').replace(')', ']').replace(Regex("\\s+"), " ").trim()
+            if (t.isEmpty() || t.none { it in 'A'..'Z' || it in 'a'..'z' }) return ""
+            return t.take(300)
+        }
+
+        internal fun applyLocalBuildDefaults(
+            base: TranscriberConfig,
+            defaultGeminiKey: String = BuildConfig.DEFAULT_GEMINI_API_KEY,
+            defaultFreeLlmUrl: String = BuildConfig.DEFAULT_FREELLMAPI_BASE_URL,
+            defaultFreeLlmKey: String = BuildConfig.DEFAULT_FREELLMAPI_API_KEY,
+            defaultHfKey: String = BuildConfig.DEFAULT_HF_API_KEY,
+            defaultNvidiaKey: String = BuildConfig.DEFAULT_NVIDIA_API_KEY,
+            defaultMuseKey: String = BuildConfig.DEFAULT_MUSE_API_KEY,
+        ): TranscriberConfig {
+            val updated = base.providers.toMutableMap()
+
+            fun seedProvider(
+                id: TranscriberProviderId,
+                defaultKey: String,
+                defaultBaseUrl: String = "",
+                overrideModelIfLegacy: String? = null,
+                enableOnSeed: Boolean = true,
+                allowBlankKeyWithBaseUrl: Boolean = false,
+            ) {
+                val key = defaultKey.trim()
+                val url = defaultBaseUrl.trim()
+                if (key.isBlank() && !(allowBlankKeyWithBaseUrl && url.isNotBlank())) return
+                val existing = updated[id] ?: TranscriberConfig.defaultProviderConfig(id)
+                val resolvedUrl = if (url.isNotBlank() &&
+                    (existing.baseUrl.isBlank() ||
+                        existing.baseUrl == id.defaultBaseUrl ||
+                        existing.baseUrl.contains("127.0.0.1"))
+                ) {
+                    url
+                } else {
+                    existing.baseUrl.ifBlank { id.defaultBaseUrl }
+                }
+                val resolvedModel = if (overrideModelIfLegacy != null &&
+                    existing.model.equals(overrideModelIfLegacy, ignoreCase = true)
+                ) {
+                    id.defaultModel
+                } else {
+                    existing.model.ifBlank { id.defaultModel }
+                }
+                updated[id] = existing.copy(
+                    enabled = enableOnSeed,
+                    apiKey = existing.apiKey.ifBlank { key },
+                    baseUrl = resolvedUrl,
+                    model = resolvedModel,
+                )
+            }
+
+            // Direct cloud providers enabled by default so Viewer works with no PC or relay window.
+            seedProvider(TranscriberProviderId.GOOGLE_GEMINI, defaultGeminiKey, enableOnSeed = true)
+            seedProvider(TranscriberProviderId.MUSE_AI, defaultMuseKey, enableOnSeed = true)
+            seedProvider(
+                id = TranscriberProviderId.NVIDIA,
+                defaultKey = defaultNvidiaKey,
+                overrideModelIfLegacy = "openai/whisper-large-v3",
+                enableOnSeed = true,
+            )
+            // Keep FreeLLMAPI credentials pre-filled for optional manual toggle, but disabled by default.
+            seedProvider(
+                id = TranscriberProviderId.FREE_LLM_API,
+                defaultKey = defaultFreeLlmKey,
+                defaultBaseUrl = defaultFreeLlmUrl,
+                overrideModelIfLegacy = "auto",
+                enableOnSeed = false,
+                allowBlankKeyWithBaseUrl = true,
+            )
+            seedProvider(
+                id = TranscriberProviderId.HUGGING_FACE,
+                defaultKey = defaultHfKey,
+                enableOnSeed = false,
+            )
+
+            // If Gemini isn't configured yet, disable empty Gemini slot and promote the first ready cloud provider.
+            val gem = updated.getValue(TranscriberProviderId.GOOGLE_GEMINI)
+            if (!gem.isConfigured(TranscriberProviderId.GOOGLE_GEMINI) && gem.enabled) {
+                updated[TranscriberProviderId.GOOGLE_GEMINI] = gem.copy(enabled = false)
+            }
+
+            val currentPrimaryCfg = updated.getValue(base.primaryProvider)
+            val primary = if (currentPrimaryCfg.enabled &&
+                currentPrimaryCfg.isConfigured(base.primaryProvider) &&
+                base.primaryProvider != TranscriberProviderId.HUGGING_FACE
+            ) {
+                base.primaryProvider
+            } else {
+                listOf(
+                    TranscriberProviderId.GOOGLE_GEMINI,
+                    TranscriberProviderId.MUSE_AI,
+                    TranscriberProviderId.NVIDIA,
+                    TranscriberProviderId.FREE_LLM_API,
+                    TranscriberProviderId.HUGGING_FACE,
+                ).firstOrNull { id ->
+                    val cfg = updated.getValue(id)
+                    cfg.enabled && cfg.isConfigured(id)
+                } ?: base.primaryProvider
+            }
+
+            return base.copy(
+                primaryProvider = primary,
+                providers = updated,
+            )
+        }
+
+        internal fun orderedFusionJudgeProviders(
+            config: TranscriberConfig,
+            preferAudioGrounded: Boolean = false,
+            cooldownUntilMs: Map<TranscriberProviderId, Long> = emptyMap(),
+            nowMs: Long = 0L,
+        ): List<TranscriberProviderId> {
+            fun usable(id: TranscriberProviderId): Boolean = config.provider(id).isConfigured(id)
+
+            val ordered = when (config.fusionJudge) {
+                FusionJudgePreference.LOCAL_VOTE -> emptyList()
+                FusionJudgePreference.FREE_LLM_API -> listOfNotNull(TranscriberProviderId.FREE_LLM_API.takeIf(::usable))
+                FusionJudgePreference.GOOGLE_GEMINI -> listOfNotNull(TranscriberProviderId.GOOGLE_GEMINI.takeIf(::usable))
+                FusionJudgePreference.NVIDIA -> listOfNotNull(TranscriberProviderId.NVIDIA.takeIf(::usable))
+                FusionJudgePreference.AUTO -> {
+                    // Only call enabled & configured providers so disabled PC relays (e.g. FreeLLMAPI) are never contacted.
+                    // On engine disagreement, prefer Google Gemini first so it can arbitrate directly from the attached audio.
+                    val priority = if (preferAudioGrounded) {
+                        listOf(
+                            TranscriberProviderId.GOOGLE_GEMINI,
+                            TranscriberProviderId.NVIDIA,
+                            TranscriberProviderId.FREE_LLM_API,
+                        )
+                    } else {
+                        listOf(
+                            TranscriberProviderId.NVIDIA,
+                            TranscriberProviderId.GOOGLE_GEMINI,
+                            TranscriberProviderId.FREE_LLM_API,
+                        )
+                    }
+                    priority.filter { id ->
+                        val cfg = config.provider(id)
+                        cfg.enabled && cfg.isConfigured(id)
+                    }
+                }
+            }
+
+            if (ordered.size <= 1 || cooldownUntilMs.isEmpty()) return ordered
+            val nonCooled = ordered.filter { (cooldownUntilMs[it] ?: 0L) <= nowMs }
+            return if (nonCooled.isNotEmpty()) nonCooled else ordered
+        }
+    }
+}

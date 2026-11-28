@@ -1,4 +1,4 @@
-package com.example.remotemonitor.host
+package com.shamim.remotemonitor.host
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -13,14 +13,12 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.WindowManager
-import androidx.core.net.toUri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.compose.CameraXViewfinder
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -65,22 +63,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.example.remotemonitor.analysis.AudioDsp
-import com.example.remotemonitor.analysis.LowLightEnhancer
-import com.example.remotemonitor.protocol.CameraBrightnessMode
-import com.example.remotemonitor.protocol.CameraLens
-import com.example.remotemonitor.protocol.StreamQuality
-import com.example.remotemonitor.ui.ActivityLogCard
-import com.example.remotemonitor.ui.RemoteMonitorTheme
-import com.example.remotemonitor.ui.StatusPill
-import com.example.remotemonitor.ui.TelemetryOverviewCard
+import com.shamim.remotemonitor.analysis.AudioDsp
+import com.shamim.remotemonitor.analysis.LowLightEnhancer
+import com.shamim.remotemonitor.protocol.CameraBrightnessMode
+import com.shamim.remotemonitor.protocol.CameraLens
+import com.shamim.remotemonitor.protocol.StreamQuality
+import com.shamim.remotemonitor.ui.ActivityLogCard
+import com.shamim.remotemonitor.ui.RemoteMonitorTheme
+import com.shamim.remotemonitor.ui.StatusPill
+import com.shamim.remotemonitor.ui.TelemetryOverviewCard
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HostScreen() {
     val context = LocalContext.current
@@ -90,6 +89,13 @@ fun HostScreen() {
     val surfaceRequest by controller.cameraSurfaceRequest.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val uiScope = rememberCoroutineScope()
+
+    DisposableEffect(controller) {
+        controller.setCameraPreviewConsumerAttached(attached = true)
+        onDispose {
+            controller.setCameraPreviewConsumerAttached(attached = false)
+        }
+    }
 
     var hasCameraPerm by remember {
         mutableStateOf(
@@ -105,9 +111,12 @@ fun HostScreen() {
     }
     var hasNotifPerm by remember {
         mutableStateOf(
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-                PackageManager.PERMISSION_GRANTED,
+            (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) ||
+                    (ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                    ) ==
+                            PackageManager.PERMISSION_GRANTED),
         )
     }
     var ignoringBatteryOpt by remember {
@@ -116,7 +125,7 @@ fun HostScreen() {
                 ?.isIgnoringBatteryOptimizations(context.packageName) ?: true,
         )
     }
-    var pendingAutoStartAudio by remember { mutableStateOf(false) }
+    var pendingAutoStartAudio by remember { mutableStateOf(value = false) }
 
     val batteryOptLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -159,7 +168,7 @@ fun HostScreen() {
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         val data = result.data
-        if (result.resultCode == Activity.RESULT_OK && data != null) {
+        if ((result.resultCode == Activity.RESULT_OK) && (data != null)) {
             HostMonitorService.startScreenProjection(context, result.resultCode, data)
         }
     }
@@ -214,8 +223,8 @@ fun HostScreen() {
             }
             val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
                 as? MediaProjectionManager
-            if (mpm != null) {
-                screenProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+            mpm?.let {
+                screenProjectionLauncher.launch(it.createScreenCaptureIntent())
             }
         }
     }
@@ -274,13 +283,12 @@ fun HostScreen() {
                             snackbarHostState.showSnackbar("Copied pairing PIN $pin")
                         }
                     },
-                    onRegeneratePin = {
-                        val pin = controller.regeneratePairingPin()
-                        uiScope.launch {
-                            snackbarHostState.showSnackbar("New pairing PIN: $pin")
-                        }
-                    },
-                )
+                ) {
+                    val pin = controller.regeneratePairingPin()
+                    uiScope.launch {
+                        snackbarHostState.showSnackbar("New pairing PIN: $pin")
+                    }
+                }
 
                 ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
@@ -293,7 +301,7 @@ fun HostScreen() {
                             fontWeight = FontWeight.SemiBold,
                         )
 
-                        if (!hasNotifPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        if ((!hasNotifPerm) && (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)) {
                             OutlinedButton(
                                 onClick = {
                                     notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -601,7 +609,7 @@ fun HostScreen() {
                                     }
                                     if (labels.isNotEmpty()) {
                                         append("Scene: ")
-                                        append(labels.take(4).joinToString(", "))
+                                        append(labels.asSequence().take(4).joinToString(", "))
                                     }
                                 }
                                 Text(
@@ -664,8 +672,8 @@ fun HostScreen() {
                                 } else {
                                     val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
                                         as? MediaProjectionManager
-                                    if (mpm != null) {
-                                        screenProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+                                    mpm?.let {
+                                        screenProjectionLauncher.launch(it.createScreenCaptureIntent())
                                     }
                                 }
                             },
@@ -685,6 +693,41 @@ fun HostScreen() {
 
                 state.latestTelemetry?.let { snapshot ->
                     TelemetryOverviewCard(telemetry = snapshot)
+                }
+
+                ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Adaptive Stream & Diagnostics",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "Stream Policy: ${state.adaptiveStreamSummary}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (state.lastPresenceSummary.isNotBlank()) {
+                            Text(
+                                text = "Sensor Fusion: ${state.lastPresenceSummary}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val result = controller.exportDiagnosticSnapshot()
+                                val msg = result.second
+                                uiScope.launch { snackbarHostState.showSnackbar(msg) }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Save Diagnostic Snapshot")
+                        }
+                    }
                 }
 
                 ActivityLogCard(
@@ -761,14 +804,7 @@ private fun ServerStatusCard(
                 }
             }
             Text(
-                text = when {
-                    state.serverRunning && state.nsdRegistered ->
-                        "LAN Discovery: UDP + NSD Active (${state.nsdServiceName})"
-                    state.serverRunning ->
-                        "LAN Discovery: UDP Beacon Active"
-                    else ->
-                        "LAN Discovery: Stopped"
-                },
+                text = if (state.serverRunning) "LAN Discovery: UDP Beacon Active" else "LAN Discovery: Stopped",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

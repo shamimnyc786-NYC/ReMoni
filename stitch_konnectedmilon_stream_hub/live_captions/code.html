@@ -1,0 +1,256 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Live Captions — KonnectedMilon</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#D0BCFF',
+        'on-primary': '#381E72',
+        'primary-container': '#4F378B',
+        'on-primary-container': '#EADDFF',
+        'secondary': '#CCC2DC',
+        'on-secondary': '#332D41',
+        'secondary-container': '#4A4458',
+        'on-secondary-container': '#E8DEF8',
+        'tertiary': '#EFB8C8',
+        'on-tertiary': '#492532',
+        'tertiary-container': '#633B48',
+        'on-tertiary-container': '#FFD8E4',
+        'error': '#F2B8B5',
+        'on-error': '#601410',
+        'error-container': '#8C1D18',
+        'on-error-container': '#F9DEDC',
+        'surface': '#141218',
+        'on-surface': '#E6E0E9',
+        'on-surface-variant': '#CAC4D0',
+        'surface-container-low': '#1D1B20',
+        'surface-container': '#211F26',
+        'surface-container-high': '#2B2930',
+        'surface-container-highest': '#36343B',
+        'outline': '#938F99',
+        'outline-variant': '#49454F',
+        'success': '#8DD8A1',
+        'on-success': '#00391C',
+        'success-container': '#00522B',
+        'on-success-container': '#A8F5BC',
+        'warning': '#F5BF48',
+        'on-warning': '#3D2B00',
+        'warning-container': '#5C4200',
+        'on-warning-container': '#FFE08B',
+        'nav-pill-active': '#005046',
+        'on-nav-pill-active': '#66FFE6',
+        'nav-icon-active': '#66FFE6',
+        'dock-surface': '#0D0E11',
+        'caption-primary': '#E3E2E6',
+        'caption-secondary': '#B9CAC5',
+        'telemetry-bg': '#121316',
+        'telemetry-card': '#1F1F23',
+        'telemetry-sheet': '#292A2D',
+        'telemetry-widget': '#1B1B1F',
+        'telemetry-widget-border': '#3F4947',
+        'teal-cta': '#00E5C9',
+        'on-teal-cta': '#003830',
+        'teal-muted': '#344B48',
+        'teal-confidence': '#70FFE5',
+        'failover-bg': '#634000',
+        'failover-text': '#FFDDB5',
+        'failover-progress': '#FFB951',
+        'alert-border': '#FFB4AB',
+        'alert-badge': '#93000A',
+        'status-direct': '#34D399',
+        'on-status-direct': '#022C22',
+        'status-direct-bg': '#064E3B',
+        'status-derp': '#22D3EE',
+        'on-status-derp': '#083344',
+        'status-derp-bg': '#164E63',
+        'status-fallback': '#FBBF24',
+        'on-status-fallback': '#451A03',
+        'status-fallback-bg': '#78350F',
+        'status-reconnecting': '#FDBA74',
+        'on-status-reconnecting': '#431407',
+        'status-reconnecting-bg': '#4A1A06',
+        'status-offline': '#FCA5A5',
+        'on-status-offline': '#450A0A',
+        'status-offline-bg': '#4B1010',
+      },
+      borderRadius: {
+        'xs': '4px',
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '28px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Roboto"', 'sans-serif'],
+        'headline': ['"Roboto"', 'sans-serif'],
+        'title': ['"Roboto"', 'sans-serif'],
+        'body': ['"Roboto"', 'sans-serif'],
+        'label': ['"Roboto"', 'sans-serif'],
+        'mono': ['"Roboto Mono"', 'monospace'],
+        'caption': ['"Noto Sans Bengali"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-sm': ['36px', { lineHeight: '44px', letterSpacing: '0px', fontWeight: '400' }],
+        'display-sm-mobile': ['32px', { lineHeight: '40px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-lg': ['32px', { lineHeight: '40px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-md': ['28px', { lineHeight: '36px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-sm': ['24px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-lg': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0.15px', fontWeight: '500' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0.5px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0.25px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.4px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.5px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '16px', letterSpacing: '0.5px', fontWeight: '500' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'caption-en': ['16px', { lineHeight: '24px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'caption-bn': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '250ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;500;600&amp;family=Roboto:wght@400;500;600;700&amp;family=Roboto+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-dock-surface text-on-surface antialiased">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-dock-surface flex flex-col relative overflow-hidden" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Minimal Top Overlay Bar -->
+    <header class="sticky top-0 z-20 px-page-margin py-gutter-md flex items-center justify-between gap-gutter-sm bg-dock-surface/85 backdrop-blur-md">
+      <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Close Live Captions" onclick="window.location.href=&#39;../zones/Zones.html&#39;" class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-surface-container-high text-on-surface hover:bg-surface-container-highest transition-colors duration-state-change">
+        <span class="material-symbols-outlined text-[24px]" aria-hidden="true">close</span>
+      </button>
+
+      <span class="inline-flex items-center gap-gutter-xs h-8 px-gutter-md rounded-full bg-success-container text-on-success-container font-label text-label-md">
+        <span class="w-2 h-2 rounded-full bg-success" aria-hidden="true"></span>
+        <span data-design-text-token="label-md">Live</span>
+      </span>
+
+      <span class="inline-flex items-center h-8 px-gutter-md rounded-full bg-surface-container-high/90 text-caption-primary font-mono text-mono-sm tabular-nums" data-design-text-token="mono-sm">2.4 Mbps</span>
+    </header>
+
+    <!-- Main Video Viewport + Lower-Third Bilingual Captions Scrim -->
+    <main class="flex-1 flex flex-col">
+
+      <!-- Video Viewport with High-Opacity Dark Scrim (#0D0E11 at 90% opacity) over Lower Third -->
+      <div class="relative w-full min-h-[460px] flex-1 bg-dock-surface flex flex-col justify-end">
+        <img src="https://lh3.googleusercontent.com/aida/ALJJyrDsvKn9t3hU35KgAuO3D0ZSzx_vP4lkEgGDuaW9JlKzZBwf1YMbGkDvTTzHMqOfzAhWt4PPlKGAL6lHTpaSfsAeUsQ0UQrfw1pbX5Q_CYp2n-yueiv3qqjM1elQK7ewFfv0yH2fC5sNQmfoaMgyeFGenJURBDN3-AMRM11iMHA4qYwYkG5iOOInuXPuS7nRgC3HDvfDZy-sHqhW5HiPVDMLRnM0IA4ENebJ8uAK2yliIs_hJrjlTmPF0Q" alt="Living Room Live Feed 1 of 4 with Bilingual Captions" class="absolute inset-0 w-full h-full object-cover">
+
+        <!-- Top-left feed indicator -->
+        <div class="relative z-10 p-gutter-lg mb-auto flex items-center justify-between">
+          <span class="inline-flex items-center h-6 px-gutter-sm rounded-sm bg-dock-surface/85 text-caption-primary font-label text-label-sm" data-design-text-token="label-sm">Live Feed 1 of 4</span>
+          <span class="inline-flex items-center h-6 px-gutter-sm rounded-sm bg-dock-surface/85 text-caption-secondary font-mono text-mono-sm tabular-nums" data-design-text-token="mono-sm">100.66.253.120:8765</span>
+        </div>
+
+        <!-- Pass 4: High-opacity dark scrim (#0D0E11 at 90% opacity) over lower third of video viewport -->
+        <section id="caption-overlay" aria-label="Bilingual Captions Overlay" class="relative z-10 bg-dock-surface/90 backdrop-blur-sm border-t border-outline-variant/40 p-gutter-lg flex flex-col gap-gutter-md cursor-pointer">
+          <div class="flex items-center justify-between gap-gutter-sm">
+            <!-- Speaker Name in compact #005046 pill badge -->
+            <span data-component-id="badge-speaker" data-component-type="badge" data-component-variant="status" role="status" class="inline-flex items-center gap-gutter-xs h-6 px-gutter-md rounded-full bg-nav-pill-active text-on-nav-pill-active font-label text-label-sm">
+              <span class="w-1.5 h-1.5 rounded-full bg-nav-icon-active" aria-hidden="true"></span>
+              <span id="caption-speaker" data-design-text-token="label-sm">Rahim</span>
+            </span>
+            <span class="font-label text-label-sm text-caption-secondary" data-design-text-token="label-sm">English · বাংলা</span>
+          </div>
+
+          <!-- English Translation: 16px SemiBold #E3E2E6 -->
+          <p id="caption-en-text" class="font-body text-caption-en text-caption-primary text-pretty" data-design-text-token="caption-en">
+            I have locked the front gate, checked the courtyard motion sensors, and switched the living room camera to night mode. Everything looks quiet and secure for tonight.
+          </p>
+
+          <!-- Original Bengali Transcript: 14px #B9CAC5 with generous line spacing and multi-line wrapping -->
+          <p id="caption-bn-text" class="font-caption text-caption-bn text-caption-secondary text-pretty" lang="bn" data-design-text-token="caption-bn">
+            আমি সামনের গেট তালা দিয়েছি, উঠোনের মোশন সেন্সর পরীক্ষা করেছি এবং বসার ঘরের ক্যামেরা নাইট মোডে চালু করেছি। আজ রাতের জন্য সবকিছু শান্ত ও নিরাপদ দেখাচ্ছে।
+          </p>
+        </section>
+      </div>
+
+      <!-- Focus Step Footer Info & Chips -->
+      <section class="bg-surface px-page-margin py-gutter-lg flex flex-col gap-gutter-md border-t border-outline-variant/60">
+        <div class="flex flex-col gap-gutter-xs">
+          <h1 class="font-title text-title-lg text-on-surface" data-design-text-token="title-lg">Bilingual Captions</h1>
+          <p class="font-body text-body-md text-on-surface-variant text-pretty" data-design-text-token="body-md">
+            View real-time English translations and original Bengali transcripts over the video feed for Tailscale IP 100.66.253.120:8765.
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-gutter-sm">
+          <span class="inline-flex items-center h-8 px-gutter-md rounded-sm bg-nav-pill-active text-on-nav-pill-active font-label text-label-md" data-design-text-token="label-md">Rahim</span>
+          <span class="inline-flex items-center h-8 px-gutter-md rounded-sm bg-surface-container-high border border-outline-variant text-on-surface font-mono text-mono-sm tabular-nums" data-design-text-token="mono-sm">100.66.253.120:8765</span>
+          <span class="inline-flex items-center h-8 px-gutter-md rounded-sm bg-surface-container-high border border-outline-variant text-on-surface font-label text-label-md" data-design-text-token="label-md">4 connected zones</span>
+          <span class="inline-flex items-center h-8 px-gutter-md rounded-sm bg-surface-container-high border border-outline-variant text-success font-label text-label-md" data-design-text-token="label-md">2.4 Mbps stable stream</span>
+        </div>
+      </section>
+    </main>
+
+  </div>
+  <script>
+    (function () {
+      var turns = [
+        {
+          speaker: 'Rahim',
+          en: 'I have locked the front gate, checked the courtyard motion sensors, and switched the living room camera to night mode. Everything looks quiet and secure for tonight.',
+          bn: 'আমি সামনের গেট তালা দিয়েছি, উঠোনের মোশন সেন্সর পরীক্ষা করেছি এবং বসার ঘরের ক্যামেরা নাইট মোডে চালু করেছি। আজ রাতের জন্য সবকিছু শান্ত ও নিরাপদ দেখাচ্ছে।'
+        },
+        {
+          speaker: 'Milon',
+          en: 'Thanks Rahim, I can see the live feed clearly over Tailscale at 2.4 Mbps. Let me know if the balcony sensor triggers again.',
+          bn: 'ধন্যবাদ রহিম, আমি টেইলস্কেলে ২.৪ এমবিপিএস গতিতে লাইভ ফিড স্পষ্ট দেখতে পাচ্ছি। বারান্দার সেন্সর আবার চালু হলে আমাকে জানিও।'
+        }
+      ];
+      var i = 0;
+      var overlay = document.getElementById('caption-overlay');
+      var speakerEl = document.getElementById('caption-speaker');
+      var enEl = document.getElementById('caption-en-text');
+      var bnEl = document.getElementById('caption-bn-text');
+      if (overlay && speakerEl && enEl && bnEl) {
+        overlay.addEventListener('click', function () {
+          i = (i + 1) % turns.length;
+          speakerEl.textContent = turns[i].speaker;
+          enEl.textContent = turns[i].en;
+          bnEl.textContent = turns[i].bn;
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

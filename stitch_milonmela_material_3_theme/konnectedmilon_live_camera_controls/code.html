@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en">
+<head>
+    <meta charset="utf-8"/>
+    <meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+          name="viewport"/>
+    <meta content="mobile_stack" name="shell-type"/>
+    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200"
+          rel="stylesheet"/>
+    <link href="https://fonts.googleapis.com" rel="preconnect"/>
+    <link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700&amp;display=swap"
+          rel="stylesheet"/>
+    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap"
+          rel="stylesheet"/>
+    <style>
+        @layer base{html,body{width:100vw;margin:0;padding:0;background-color:#121316;color:#e3e2e6;}body{overscroll-behavior:none;font-family:'Plus Jakarta Sans',sans-serif;}.pb-safe{padding-bottom:env(safe-area-inset-bottom,0px);}.pt-safe{padding-top:env(safe-area-inset-top,0px);}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}
+    </style>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script id="tailwind-config">
+        tailwind.config = { darkMode: "class", theme: { extend: { "colors": { "surface-variant": "#343538", "surface-tint": "#00dfc4", "on-error": "#690005", "surface-container-high": "#292a2d", "secondary-fixed-dim": "#ffb954", "on-tertiary-container": "#ac1020", "on-tertiary-fixed-variant": "#930015", "on-background": "#e3e2e6", "surface-container-low": "#1b1b1f", "secondary-fixed": "#ffddb4", "outline": "#84948f", "surface-bright": "#38393c", "secondary": "#ffb954", "on-secondary-fixed": "#291800", "tertiary-fixed-dim": "#ffb3ae", "surface-dim": "#121316", "primary-fixed-dim": "#00dfc4", "background": "#121316", "inverse-primary": "#006b5d", "surface-container": "#1f1f23", "on-primary-container": "#006155", "on-primary-fixed-variant": "#005046", "inverse-on-surface": "#2f3034", "tertiary": "#ffe1df", "on-secondary-container": "#3c2500", "inverse-surface": "#e3e2e6", "error": "#ffb4ab", "surface-container-highest": "#343538", "on-primary": "#00372f", "secondary-container": "#c3841b", "on-error-container": "#ffdad6", "on-tertiary": "#68000c", "on-surface-variant": "#b9cac5", "primary": "#70ffe5", "on-tertiary-fixed": "#410004", "tertiary-container": "#ffbbb6", "primary-fixed": "#41fcdf", "tertiary-fixed": "#ffdad7", "outline-variant": "#3b4a46", "on-secondary": "#452b00", "surface": "#121316", "error-container": "#93000a", "on-secondary-fixed-variant": "#633f00", "on-primary-fixed": "#00201b", "primary-container": "#00e5c9", "on-surface": "#e3e2e6", "surface-container-lowest": "#0d0e11" }, "borderRadius": { "DEFAULT": "0.25rem", "lg": "0.5rem", "xl": "0.75rem", "full": "9999px" }, "spacing": { "margin": "1rem", "margin-desktop": "2rem", "margin-tablet": "1.5rem", "space-lg": "1.5rem", "gutter": "1rem", "space-md": "1rem", "gutter-desktop": "1.5rem", "space-xl": "2rem", "space-sm": "0.5rem", "gutter-tablet": "1.5rem", "space-xs": "0.25rem" }, "fontFamily": { "body-lg": ["Plus Jakarta Sans"], "headline-md": ["Plus Jakarta Sans"], "title-lg": ["Plus Jakarta Sans"], "label-sm": ["Plus Jakarta Sans"], "headline-lg": ["Plus Jakarta Sans"], "title-md": ["Plus Jakarta Sans"], "label-lg": ["Plus Jakarta Sans"], "label-md": ["Plus Jakarta Sans"], "display-lg": ["Plus Jakarta Sans"], "body-sm": ["Plus Jakarta Sans"], "headline-lg-mobile": ["Plus Jakarta Sans"], "body-md": ["Plus Jakarta Sans"] }, "fontSize": { "body-lg": ["16px", { "lineHeight": "24px", "letterSpacing": "0.5px", "fontWeight": "400" }], "headline-md": ["24px", { "lineHeight": "32px", "letterSpacing": "0px", "fontWeight": "600" }], "title-lg": ["20px", { "lineHeight": "26px", "letterSpacing": "0px", "fontWeight": "600" }], "label-sm": ["11px", { "lineHeight": "14px", "letterSpacing": "0.5px", "fontWeight": "600" }], "headline-lg": ["32px", { "lineHeight": "40px", "letterSpacing": "0px", "fontWeight": "600" }], "title-md": ["16px", { "lineHeight": "24px", "letterSpacing": "0.15px", "fontWeight": "600" }], "label-lg": ["14px", { "lineHeight": "20px", "letterSpacing": "0.1px", "fontWeight": "600" }], "label-md": ["12px", { "lineHeight": "16px", "letterSpacing": "0.5px", "fontWeight": "600" }], "display-lg": ["57px", { "lineHeight": "64px", "letterSpacing": "-0.25px", "fontWeight": "700" }], "body-sm": ["12px", { "lineHeight": "16px", "letterSpacing": "0.4px", "fontWeight": "400" }], "headline-lg-mobile": ["26px", { "lineHeight": "32px", "letterSpacing": "0px", "fontWeight": "600" }], "body-md": ["14px", { "lineHeight": "20px", "letterSpacing": "0.25px", "fontWeight": "400" }] } } } };
+    </script>
+    <style>
+        body {
+          min-height: max(884px, 100dvh);
+        }
+    </style>
+</head>
+<body class="bg-surface text-on-surface flex flex-col min-h-screen">
+<header class="fixed top-0 w-full z-50 bg-surface/80 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.40)]">
+    <div class="w-full h-6 px-margin pt-safe flex items-center justify-between text-on-surface-variant">
+        <span class="font-label-sm text-label-sm font-semibold">09:41</span>
+        <div class="flex items-center gap-space-xs"><span
+                class="material-symbols-outlined text-[14px]">wifi</span><span
+                class="material-symbols-outlined text-[14px]">5g</span><span
+                class="material-symbols-outlined text-[14px]">battery_full</span></div>
+    </div>
+    <div class="h-16 px-margin flex items-center justify-between">
+        <div class="flex items-center gap-space-sm">
+            <button aria-label="Navigate back"
+                    class="w-11 h-11 -ml-space-xs flex items-center justify-center rounded-full text-on-surface hover:bg-surface-container active:bg-surface-container-high transition-colors"
+                    onclick="history.back()"><span class="material-symbols-outlined text-[24px]">arrow_back</span>
+            </button>
+            <h1 class="font-title-lg text-title-lg text-on-surface tracking-tight truncate">Zone
+                Details</h1></div>
+        <div class="flex items-center gap-space-sm">
+            <button aria-label="More Options"
+                    class="w-11 h-11 flex items-center justify-center rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors">
+                <span class="material-symbols-outlined text-[20px]">more_vert</span></button>
+            <div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span
+                    class="material-symbols-outlined text-on-primary text-[18px]">person</span>
+            </div>
+        </div>
+    </div>
+</header>
+<main class="flex flex-col relative w-full pt-16 pb-safe bg-surface min-h-screen">
+    <div class="flex flex-col w-full px-margin pb-space-lg gap-space-md">
+        <!-- Stream Status Bar Pill (Sub-bar under header) -->
+        <div class="flex items-center justify-between bg-surface-container px-space-md py-space-sm rounded-xl">
+            <div class="flex items-center gap-space-sm min-w-0">
+                <div class="relative flex items-center justify-center w-2.5 h-2.5">
+                    <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75"></span>
+                    <span class="relative inline-flex rounded-full w-2 h-2 bg-primary"></span>
+                </div>
+                <span class="font-title-md text-title-md text-on-surface truncate">Host-Alpha</span>
+                <span class="font-label-sm text-label-sm px-space-xs py-0.5 rounded bg-surface-container-high text-on-surface-variant font-mono">CAM-01</span>
+            </div>
+            <div class="flex items-center gap-space-sm flex-shrink-0">
+                <div class="flex items-center gap-1 bg-surface-container-high px-space-sm py-1 rounded-full text-primary">
+                    <span class="material-symbols-outlined text-[14px]">sensors</span>
+                    <span class="font-label-sm text-label-sm font-semibold tracking-wider">1080p60 • 4.8 Mbps</span>
+                </div>
+                <button aria-label="Stream Settings"
+                        class="w-8 h-8 rounded-full flex items-center justify-center bg-surface-container-high text-on-surface-variant hover:text-on-surface transition-colors">
+                    <span class="material-symbols-outlined text-[18px]">tune</span>
+                </button>
+            </div>
+        </div>
+        <!-- Live Camera Viewport 16:9 -->
+        <div class="relative w-full aspect-video rounded-xl overflow-hidden bg-surface-container-lowest shadow-xl select-none group">
+            <!-- Camera Feed Background Layer -->
+            <div class="absolute inset-0 bg-cover bg-center"
+                 data-alt="High-resolution first-person industrial IoT video feed of an electronics engineering laboratory test bench. High-precision circuit boards, microcontrollers with glowing cyan LEDs, oscilloscopes, robotic arm calibrator, clean ambient studio spotlighting with subtle cyan accent reflections and modern engineering instruments in crisp tactile focus."
+                 style="background-image: url('https://lh3.googleusercontent.com/aida-public/AB6AXuBar8BNCzOvColYHb2oPJB7pGUaiqnCqM86V68_n3rwpLn8fN86NMiMjfwmFARUn-W-P7UmScgqOgZc1mJfXitmY37uv7Lg1A4pMhKf3ZvBiP-3hzH4Hut89VIWzh0MbQ_mMLfMzLne5YMoA1KGw_RywEld6IgQc_qVtl4mscLGHmdXxLaWOX8MSb3eBrX4R-bWDKOh0WMpx10Kubowj4zFJMHIYI1L-5ueGnnAEQQx')"></div>
+            <!-- Technical Crosshair & Corner HUD Overlays (Inline SVG) -->
+            <div class="absolute inset-0 pointer-events-none p-3 flex flex-col justify-between opacity-80">
+                <div class="flex justify-between items-start">
+                    <svg class="text-primary/70" fill="none" height="24" viewbox="0 0 24 24"
+                         width="24">
+                        <path d="M1 8V2a1 1 0 0 1 1-1h6" stroke="currentColor"
+                              stroke-linecap="round" stroke-width="2"></path>
+                    </svg>
+                    <svg class="text-primary/70" fill="none" height="24" viewbox="0 0 24 24"
+                         width="24">
+                        <path d="M23 8V2a1 1 0 0 0-1-1h-6" stroke="currentColor"
+                              stroke-linecap="round" stroke-width="2"></path>
+                    </svg>
+                </div>
+                <!-- Central Targeting Reticle -->
+                <div class="absolute inset-0 flex items-center justify-center">
+                    <div class="relative w-12 h-12 flex items-center justify-center">
+                        <div class="absolute w-full h-[1px] bg-primary/40"></div>
+                        <div class="absolute h-full w-[1px] bg-primary/40"></div>
+                        <div class="w-4 h-4 rounded-full border border-primary/60"></div>
+                        <span class="absolute -bottom-5 font-label-sm text-label-sm text-primary/80 font-mono tracking-widest scale-75">FOCUSED</span>
+                    </div>
+                </div>
+                <div class="flex justify-between items-end">
+                    <svg class="text-primary/70" fill="none" height="24" viewbox="0 0 24 24"
+                         width="24">
+                        <path d="M1 16v6a1 1 0 0 0 1 1h6" stroke="currentColor"
+                              stroke-linecap="round" stroke-width="2"></path>
+                    </svg>
+                    <svg class="text-primary/70" fill="none" height="24" viewbox="0 0 24 24"
+                         width="24">
+                        <path d="M23 16v6a1 1 0 0 1-1 1h-6" stroke="currentColor"
+                              stroke-linecap="round" stroke-width="2"></path>
+                    </svg>
+                </div>
+            </div>
+            <!-- HUD Top Bar Overlays -->
+            <div class="absolute top-2 left-2 right-2 flex items-center justify-between pointer-events-auto">
+                <!-- Top-Left Badges -->
+                <div class="flex items-center gap-1.5 flex-wrap">
+                    <div class="flex items-center gap-1.5 bg-surface-dim/80 backdrop-blur-md px-2.5 py-1 rounded-full text-error shadow-sm">
+                        <span class="w-2 h-2 rounded-full bg-error animate-pulse"></span>
+                        <span class="font-label-sm text-label-sm font-semibold tracking-wider font-mono text-on-surface"
+                              id="rec-timer">00:34:12</span>
+                    </div>
+                    <div class="hidden xs:flex items-center gap-1 bg-surface-dim/80 backdrop-blur-md px-2 py-1 rounded-full text-on-surface-variant font-mono">
+                        <span class="font-label-sm text-label-sm text-primary">WebRTC</span>
+                        <span class="font-label-sm text-label-sm opacity-60">•</span>
+                        <span class="font-label-sm text-label-sm text-primary">18ms</span>
+                    </div>
+                </div>
+                <!-- Top-Right Actions -->
+                <div class="flex items-center gap-1.5">
+                    <button class="flex items-center gap-1 bg-surface-dim/80 backdrop-blur-md hover:bg-surface-container-highest/90 text-on-surface px-2.5 py-1 rounded-full transition-all">
+                        <span class="font-label-sm text-label-sm font-mono font-semibold">1080p60</span>
+                        <span class="material-symbols-outlined text-[14px]">arrow_drop_down</span>
+                    </button>
+                    <button aria-label="Toggle Fullscreen"
+                            class="w-7 h-7 rounded-full bg-surface-dim/80 backdrop-blur-md hover:bg-surface-container-highest/90 text-on-surface flex items-center justify-center transition-all">
+                        <span class="material-symbols-outlined text-[16px]">fullscreen</span>
+                    </button>
+                </div>
+            </div>
+            <!-- Center-Right Vertical Telemetry Action Rail -->
+            <div class="absolute right-2 top-1/2 -translate-y-1/2 flex flex-col items-center gap-2 bg-surface-dim/80 backdrop-blur-md p-1.5 rounded-full shadow-lg pointer-events-auto">
+                <!-- Switch Camera -->
+                <button class="w-8 h-8 rounded-full flex items-center justify-center text-on-surface hover:bg-surface-container active:scale-95 transition-all"
+                        id="btn-switch-cam" title="Flip Camera">
+                    <span class="material-symbols-outlined text-[18px]">flip_camera_ios</span>
+                </button>
+                <!-- Torch / Flashlight Toggle -->
+                <button class="w-8 h-8 rounded-full flex items-center justify-center text-on-surface hover:bg-surface-container active:scale-95 transition-all"
+                        id="btn-torch" title="Torch Toggle">
+                    <span class="material-symbols-outlined text-[18px]">flashlight_on</span>
+                </button>
+                <!-- Shutter Snapshot Button (Cyan Ring) -->
+                <button class="relative w-10 h-10 rounded-full flex items-center justify-center bg-primary text-on-primary hover:bg-primary-fixed-dim active:scale-90 transition-all shadow-[0_0_12px_rgba(0,229,201,0.45)]"
+                        id="btn-shutter" title="Capture Snapshot">
+                    <span class="material-symbols-outlined text-[20px]"
+                          style="font-variation-settings: 'FILL' 1;">photo_camera</span>
+                </button>
+                <!-- Audio Mute / Unmute -->
+                <button class="w-8 h-8 rounded-full flex items-center justify-center text-on-surface hover:bg-surface-container active:scale-95 transition-all"
+                        id="btn-mic" title="Host Audio Stream">
+                    <span class="material-symbols-outlined text-[18px]">mic</span>
+                </button>
+            </div>
+            <!-- Shutter Flash Effect Layer -->
+            <div class="absolute inset-0 bg-primary opacity-0 pointer-events-none transition-opacity duration-150"
+                 id="shutter-flash"></div>
+        </div>
+        <!-- Bottom Panel: Device Health, Sensor & IMU Diagnostics -->
+        <div class="bg-surface-container-high rounded-xl p-space-md flex flex-col gap-space-md shadow-md">
+            <!-- Horizontal Tab Segmented Selector -->
+            <div class="flex items-center p-1 bg-surface-container-lowest rounded-lg w-full">
+                <button class="flex-1 py-1.5 px-space-sm rounded-md font-label-md text-label-md transition-all text-center font-semibold bg-surface-container-high text-primary shadow-sm"
+                        id="tab-telemetry">
+                    Telemetry
+                </button>
+                <button class="flex-1 py-1.5 px-space-sm rounded-md font-label-md text-label-md transition-all text-center text-on-surface-variant hover:text-on-surface"
+                        id="tab-sensors">
+                    Sensors
+                </button>
+                <button class="flex-1 py-1.5 px-space-sm rounded-md font-label-md text-label-md transition-all text-center text-on-surface-variant hover:text-on-surface"
+                        id="tab-network">
+                    Stream Stats
+                </button>
+            </div>
+            <!-- Telemetry Tab Content Section -->
+            <div class="flex flex-col gap-space-md" id="content-telemetry">
+                <!-- IMU / Orientation Gyro Grid -->
+                <div class="bg-surface-container rounded-lg p-space-md flex flex-col gap-space-sm">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-1.5">
+                            <span class="material-symbols-outlined text-primary text-[18px]">screen_rotation</span>
+                            <span class="font-label-md text-label-md text-on-surface font-semibold tracking-wide">6-DOF IMU ORIENTATION</span>
+                        </div>
+                        <span class="font-label-sm text-label-sm font-mono text-primary bg-primary/10 px-2 py-0.5 rounded-full">CALIBRATED</span>
+                    </div>
+                    <div class="grid grid-cols-3 gap-space-sm pt-space-xs text-center">
+                        <div class="bg-surface-container-high p-2 rounded-lg flex flex-col items-center">
+                            <span class="font-label-sm text-label-sm text-on-surface-variant">PITCH</span>
+                            <span class="font-title-md text-title-md font-mono text-primary font-bold">+2.4°</span>
+                            <div class="w-full bg-surface-variant h-1 rounded-full mt-1.5 overflow-hidden">
+                                <div class="bg-primary h-full rounded-full"
+                                     style="width: 58%;"></div>
+                            </div>
+                        </div>
+                        <div class="bg-surface-container-high p-2 rounded-lg flex flex-col items-center">
+                            <span class="font-label-sm text-label-sm text-on-surface-variant">ROLL</span>
+                            <span class="font-title-md text-title-md font-mono text-on-surface font-bold">-0.8°</span>
+                            <div class="w-full bg-surface-variant h-1 rounded-full mt-1.5 overflow-hidden">
+                                <div class="bg-primary h-full rounded-full"
+                                     style="width: 48%;"></div>
+                            </div>
+                        </div>
+                        <div class="bg-surface-container-high p-2 rounded-lg flex flex-col items-center">
+                            <span class="font-label-sm text-label-sm text-on-surface-variant">YAW</span>
+                            <span class="font-title-md text-title-md font-mono text-on-surface font-bold">142°</span>
+                            <div class="w-full bg-surface-variant h-1 rounded-full mt-1.5 overflow-hidden">
+                                <div class="bg-secondary-fixed-dim h-full rounded-full"
+                                     style="width: 72%;"></div>
+                            </div>
+                        </div>
+                    </div>
+                    <!-- Micro Level Visual Pitch Indicator -->
+                    <div class="relative w-full h-5 bg-surface-container-high rounded-md flex items-center px-3 overflow-hidden">
+                        <div class="absolute left-1/2 top-0 bottom-0 w-0.5 bg-outline-variant -translate-x-1/2"></div>
+                        <div class="relative w-full flex items-center">
+                            <div class="h-2 w-7 bg-primary rounded-full mx-auto transition-transform duration-300"
+                                 style="transform: translateX(12px) rotate(2.4deg);"></div>
+                        </div>
+                        <span class="absolute right-2 font-label-sm text-label-sm text-on-surface-variant font-mono">HORIZON LOCK</span>
+                    </div>
+                </div>
+                <!-- Thermal & Hardware Vital Matrix -->
+                <div class="grid grid-cols-3 gap-space-sm">
+                    <div class="bg-surface-container p-space-sm rounded-lg flex flex-col gap-1">
+                        <div class="flex items-center gap-1 text-on-surface-variant">
+                            <span class="material-symbols-outlined text-[16px]">memory</span>
+                            <span class="font-label-sm text-label-sm">CPU LOAD</span>
+                        </div>
+                        <span class="font-title-md text-title-md font-mono font-bold text-on-surface">38%</span>
+                        <span class="font-label-sm text-label-sm text-primary">8 Cores Active</span>
+                    </div>
+                    <div class="bg-surface-container p-space-sm rounded-lg flex flex-col gap-1">
+                        <div class="flex items-center gap-1 text-on-surface-variant">
+                            <span class="material-symbols-outlined text-[16px]">thermostat</span>
+                            <span class="font-label-sm text-label-sm">SoC TEMP</span>
+                        </div>
+                        <span class="font-title-md text-title-md font-mono font-bold text-on-surface">34.2°C</span>
+                        <span class="font-label-sm text-label-sm text-primary">Nominal</span>
+                    </div>
+                    <div class="bg-surface-container p-space-sm rounded-lg flex flex-col gap-1">
+                        <div class="flex items-center gap-1 text-on-surface-variant">
+                            <span class="material-symbols-outlined text-[16px]">battery_charging_80</span>
+                            <span class="font-label-sm text-label-sm">BATTERY</span>
+                        </div>
+                        <span class="font-title-md text-title-md font-mono font-bold text-on-surface">86%</span>
+                        <span class="font-label-sm text-label-sm text-on-surface-variant font-mono">4.1V DC</span>
+                    </div>
+                </div>
+                <!-- Network Pipeline Metrics -->
+                <div class="bg-surface-container rounded-lg p-space-md flex flex-col gap-space-xs">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-1.5 text-on-surface">
+                            <span class="material-symbols-outlined text-primary text-[18px]">wifi_tethering</span>
+                            <span class="font-label-md text-label-md font-semibold">WebRTC Network Health</span>
+                        </div>
+                        <span class="font-label-sm text-label-sm font-mono text-primary">RTT 18ms</span>
+                    </div>
+                    <div class="flex items-center justify-between pt-space-xs font-mono text-label-sm">
+                        <div class="flex flex-col">
+                            <span class="text-on-surface-variant font-sans">Loss</span>
+                            <span class="text-on-surface font-semibold">0.0%</span>
+                        </div>
+                        <div class="flex flex-col">
+                            <span class="text-on-surface-variant font-sans">Bitrate</span>
+                            <span class="text-on-surface font-semibold">4,820 kbps</span>
+                        </div>
+                        <div class="flex flex-col">
+                            <span class="text-on-surface-variant font-sans">Jitter Buffer</span>
+                            <span class="text-on-surface font-semibold">45 ms</span>
+                        </div>
+                        <div class="flex flex-col">
+                            <span class="text-on-surface-variant font-sans">Codec</span>
+                            <span class="text-primary font-semibold">AV1/HEVC</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <!-- Dual Floating Hardware Action Controls -->
+            <div class="flex items-center gap-space-md pt-space-xs">
+                <!-- Record Primary Button -->
+                <button class="flex-1 h-12 rounded-full bg-primary-container text-on-primary font-label-lg text-label-lg font-bold flex items-center justify-center gap-2 hover:bg-primary transition-all active:scale-[0.98] shadow-md"
+                        id="btn-toggle-record">
+                    <span class="material-symbols-outlined text-[20px]"
+                          style="font-variation-settings: 'FILL' 1;">fiber_manual_record</span>
+                    <span>Record Stream</span>
+                </button>
+                <!-- PTZ Control Pill -->
+                <button class="flex-1 h-12 rounded-full bg-surface-container text-primary font-label-lg text-label-lg font-semibold flex items-center justify-center gap-2 hover:bg-surface-variant transition-all active:scale-[0.98]"
+                        id="btn-ptz">
+                    <span class="material-symbols-outlined text-[20px]">gamepad</span>
+                    <span>PTZ Pan / Tilt</span>
+                </button>
+            </div>
+        </div>
+        <!-- Snapshot Mini Confirmation Toast (Hidden by default) -->
+        <div class="fixed bottom-6 left-1/2 -translate-x-1/2 bg-surface-container-highest text-on-surface px-4 py-2 rounded-full shadow-2xl flex items-center gap-2 pointer-events-none opacity-0 transition-opacity duration-300 z-50"
+             id="toast-snap">
+            <span class="material-symbols-outlined text-primary text-[18px]">check_circle</span>
+            <span class="font-label-md text-label-md">Snapshot captured to gallery</span>
+        </div>
+    </div>
+    <script>
+        (function() {
+          // Shutter capture micro-interaction
+          const shutterBtn = document.getElementById('btn-shutter');
+          const flashEl = document.getElementById('shutter-flash');
+          const toast = document.getElementById('toast-snap');
+
+          if (shutterBtn && flashEl && toast) {
+            shutterBtn.addEventListener('click', () => {
+              flashEl.classList.remove('opacity-0');
+              flashEl.classList.add('opacity-40');
+              setTimeout(() => {
+                flashEl.classList.remove('opacity-40');
+                flashEl.classList.add('opacity-0');
+              }, 120);
+
+              toast.classList.remove('opacity-0');
+              setTimeout(() => {
+                toast.classList.add('opacity-0');
+              }, 1800);
+            });
+          }
+
+          // Torch toggle interaction
+          const torchBtn = document.getElementById('btn-torch');
+          let torchOn = false;
+          if (torchBtn) {
+            torchBtn.addEventListener('click', () => {
+              torchOn = !torchOn;
+              if (torchOn) {
+                torchBtn.classList.add('bg-primary', 'text-on-primary');
+                torchBtn.classList.remove('text-on-surface');
+              } else {
+                torchBtn.classList.remove('bg-primary', 'text-on-primary');
+                torchBtn.classList.add('text-on-surface');
+              }
+            });
+          }
+
+          // Mic toggle interaction
+          const micBtn = document.getElementById('btn-mic');
+          let micMuted = false;
+          if (micBtn) {
+            micBtn.addEventListener('click', () => {
+              micMuted = !micMuted;
+              const icon = micBtn.querySelector('.material-symbols-outlined');
+              if (micMuted) {
+                icon.textContent = 'mic_off';
+                micBtn.classList.add('text-error');
+                micBtn.classList.remove('text-on-surface');
+              } else {
+                icon.textContent = 'mic';
+                micBtn.classList.remove('text-error');
+                micBtn.classList.add('text-on-surface');
+              }
+            });
+          }
+
+          // Record toggle interaction
+          const recBtn = document.getElementById('btn-toggle-record');
+          let isRecording = false;
+          if (recBtn) {
+            recBtn.addEventListener('click', () => {
+              isRecording = !isRecording;
+              const textSpan = recBtn.querySelector('span:last-child');
+              if (isRecording) {
+                recBtn.classList.remove('bg-primary-container', 'text-on-primary');
+                recBtn.classList.add('bg-error', 'text-on-error');
+                textSpan.textContent = 'Stop Recording';
+              } else {
+                recBtn.classList.remove('bg-error', 'text-on-error');
+                recBtn.classList.add('bg-primary-container', 'text-on-primary');
+                textSpan.textContent = 'Record Stream';
+              }
+            });
+          }
+
+          // Tab segment switching demo state
+          const tabs = [
+            document.getElementById('tab-telemetry'),
+            document.getElementById('tab-sensors'),
+            document.getElementById('tab-network')
+          ];
+
+          tabs.forEach(tab => {
+            if (!tab) return;
+            tab.addEventListener('click', () => {
+              tabs.forEach(t => {
+                t.classList.remove('bg-surface-container-high', 'text-primary', 'shadow-sm');
+                t.classList.add('text-on-surface-variant');
+              });
+              tab.classList.add('bg-surface-container-high', 'text-primary', 'shadow-sm');
+              tab.classList.remove('text-on-surface-variant');
+            });
+          });
+        })();
+    </script>
+</main>
+</body>
+</html>

@@ -1,4 +1,4 @@
-package com.example.remotemonitor.analysis
+package com.shamim.remotemonitor.analysis
 
 /**
  * Alert categories produced by [AlertRuleEngine] for the Viewer background watchdog.
@@ -9,6 +9,7 @@ enum class AlertCategory {
     AMBIENT_DRIFT,
     LOW_BATTERY,
     HOST_OFFLINE,
+    ACOUSTIC_EVENT,
 }
 
 /**
@@ -112,7 +113,7 @@ class AlertRuleEngine {
 
     /**
      * Evaluates a 3-band FFT ambient drift event (no-op when
-     * `alertOnAmbientDrift` is disabled).
+     * `alertOnAmbientDrift` is disabled or the drift is outdoor cricket/insect chirping).
      */
     @Synchronized
     fun evaluateAmbientDrift(
@@ -121,6 +122,11 @@ class AlertRuleEngine {
         nowMs: Long,
     ): AlertTrigger? {
         if (!config.alertOnAmbientDrift) return null
+        if (event.acousticClass.equals(
+                "crickets_or_high_tonal_chirp",
+                ignoreCase = true
+            )
+        ) return null
         val deltaStr = "+${formatOneDecimal(event.deltaDb)} dB"
         return fireIfOffCooldown(
             category = AlertCategory.AMBIENT_DRIFT,
@@ -170,6 +176,25 @@ class AlertRuleEngine {
             category = AlertCategory.HOST_OFFLINE,
             title = "Host offline",
             body = "$label disconnected unexpectedly — auto-reconnecting".take(MAX_BODY_CHARS),
+            nowMs = nowMs,
+            config = config,
+        )
+    }
+
+    /**
+     * Evaluates an offline-first edge acoustic event (knock, footsteps, alarm, glass/impact).
+     */
+    @Synchronized
+    fun evaluateAcousticEvent(
+        event: EdgeAcousticEvent,
+        config: ViewerAlertConfig,
+        nowMs: Long,
+    ): AlertTrigger? {
+        if (!config.alertOnAmbientDrift && !event.kind.urgent) return null
+        return fireIfOffCooldown(
+            category = AlertCategory.ACOUSTIC_EVENT,
+            title = "Acoustic alert: ${event.kind.label}",
+            body = event.summary.take(MAX_BODY_CHARS),
             nowMs = nowMs,
             config = config,
         )

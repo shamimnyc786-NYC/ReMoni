@@ -1,0 +1,99 @@
+CREATE TABLE presence_sessions (
+  session_id TEXT PRIMARY KEY NOT NULL,
+  member_id TEXT NOT NULL REFERENCES family_members(member_id) ON DELETE CASCADE,
+  room_id TEXT,
+  track_id TEXT,
+  entered_at_ms INTEGER NOT NULL,
+  exited_at_ms INTEGER,
+  recognition_source TEXT NOT NULL,
+  confidence REAL NOT NULL DEFAULT 0,
+  updated_at_ms INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX presence_sessions_member_entered ON presence_sessions(member_id, entered_at_ms);
+CREATE INDEX presence_sessions_open ON presence_sessions(member_id, exited_at_ms);
+
+insertSession:
+INSERT INTO presence_sessions(session_id, member_id, room_id, track_id, entered_at_ms, exited_at_ms, recognition_source, confidence, updated_at_ms)
+VALUES (:sessionId, :memberId, :roomId, :trackId, :enteredAtMs, :exitedAtMs, :recognitionSource, :confidence, :updatedAtMs);
+
+selectOpenSessionForMember:
+SELECT
+  session_id AS sessionId,
+  member_id AS memberId,
+  room_id AS roomId,
+  track_id AS trackId,
+  entered_at_ms AS enteredAtMs,
+  exited_at_ms AS exitedAtMs,
+  recognition_source AS recognitionSource,
+  confidence AS confidence,
+  updated_at_ms AS updatedAtMs
+FROM presence_sessions
+WHERE member_id = :memberId AND exited_at_ms IS NULL
+ORDER BY entered_at_ms DESC
+LIMIT 1;
+
+selectSessionById:
+SELECT
+  session_id AS sessionId,
+  member_id AS memberId,
+  room_id AS roomId,
+  track_id AS trackId,
+  entered_at_ms AS enteredAtMs,
+  exited_at_ms AS exitedAtMs,
+  recognition_source AS recognitionSource,
+  confidence AS confidence,
+  updated_at_ms AS updatedAtMs
+FROM presence_sessions
+WHERE session_id = :sessionId;
+
+selectSessionsForMember:
+SELECT
+  session_id AS sessionId,
+  member_id AS memberId,
+  room_id AS roomId,
+  track_id AS trackId,
+  entered_at_ms AS enteredAtMs,
+  exited_at_ms AS exitedAtMs,
+  recognition_source AS recognitionSource,
+  confidence AS confidence,
+  updated_at_ms AS updatedAtMs
+FROM presence_sessions
+WHERE member_id = :memberId
+ORDER BY entered_at_ms DESC
+LIMIT :limit;
+
+selectStaleOpenSessions:
+SELECT
+  session_id AS sessionId,
+  member_id AS memberId,
+  room_id AS roomId,
+  track_id AS trackId,
+  entered_at_ms AS enteredAtMs,
+  exited_at_ms AS exitedAtMs,
+  recognition_source AS recognitionSource,
+  confidence AS confidence,
+  updated_at_ms AS updatedAtMs
+FROM presence_sessions
+WHERE exited_at_ms IS NULL AND entered_at_ms < :staleBeforeMs;
+
+closeSession:
+UPDATE presence_sessions SET exited_at_ms = :exitedAtMs, updated_at_ms = :updatedAtMs WHERE session_id = :sessionId AND exited_at_ms IS NULL;
+
+deleteSessionsForMember:
+DELETE FROM presence_sessions WHERE member_id = :memberId;
+
+selectPresenceSessionsUpdatedSince:
+SELECT
+  session_id AS sessionId,
+  member_id AS memberId,
+  room_id AS roomId,
+  track_id AS trackId,
+  entered_at_ms AS enteredAtMs,
+  exited_at_ms AS exitedAtMs,
+  recognition_source AS recognitionSource,
+  confidence AS confidence,
+  updated_at_ms AS updatedAtMs
+FROM presence_sessions
+WHERE updated_at_ms > :sinceMs
+ORDER BY updated_at_ms;

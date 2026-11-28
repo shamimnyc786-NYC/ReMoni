@@ -1,10 +1,11 @@
-package com.example.remotemonitor.host
+package com.shamim.remotemonitor.host
 
 import android.content.Context
 import android.util.Log
-import com.example.remotemonitor.protocol.ForensicSegmentInfo
-import com.example.remotemonitor.protocol.ForensicSyncProtocol
-import com.example.remotemonitor.protocol.MonitorProtocol
+import com.shamim.remotemonitor.protocol.ForensicSegmentInfo
+import com.shamim.remotemonitor.protocol.ForensicSyncProtocol
+import com.shamim.remotemonitor.protocol.MonitorProtocol
+import com.shamim.remotemonitor.storage.AtomicFileOps
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -12,6 +13,7 @@ import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
@@ -19,6 +21,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -38,9 +41,9 @@ data class ForensicArchiveStats(
  * Writes rolling 60-second **Path A untouched lossless PCM16 WAV** segments to
  * `filesDir/forensic_archive/` on a dedicated low-priority background writer thread:
  * - Zero heavy AI inference on host CPU.
- * - On segment close: finalizes WAV header, computes SHA-256 off the Main thread, and writes
- *   a sidecar `.json` (`segment_id`, `start_utc_ms`, `end_utc_ms`, `sha256`, `camera_id`,
- *   `fps`, `audio_sample_rate`, `size_bytes`).
+ * - Records into `$segId.wav.part`, fsyncs PCM + WAV header patch, atomically promotes
+ *   to `$segId.wav`, computes SHA-256 off the Main thread, and writes an atomic `.json` sidecar.
+ * - Quarantines corrupt sidecars/segments into `forensic_archive/failed_healed/`.
  * - Enforces a configurable storage ring-buffer cap (default 200 MB) by pruning the oldest
  *   completed segment + sidecar pair only when the cap is exceeded.
  */
@@ -72,6 +75,11 @@ class ForensicSegmentArchiver(
 
     private val _stats = MutableStateFlow(ForensicArchiveStats(enabled = true))
     val stats: StateFlow<ForensicArchiveStats> = _stats.asStateFlow()
+
+    // High-water mark: refuse to start new segments when free disk falls below 15% of total
+    // or below 500 MB absolute, whichever is larger. Existing segments continue to be served.
+    private val minFreeBytesFloor = 500L * 1024L * 1024L // 500 MB
+    private val minFreePercent = 15.0
 
     init {
         archiveDir.mkdirs()
@@ -116,26 +124,41 @@ class ForensicSegmentArchiver(
         val bytesPerSegment = segmentDurationSeconds.coerceIn(15, 120) * sampleRate * 2
 
         var segId = ""
-        var segFile: File? = null
+        var segPartFile: File? = null
         var segOut: BufferedOutputStream? = null
         var segStartUtcMs = 0L
         var segDataBytes = 0
+        var consecutiveIoFailures = 0
+
+        fun computeBackoffMs(attempt: Int): Long {
+            val base = (OPEN_RETRY_BACKOFF_MS shl (attempt - 1).coerceAtMost(5))
+                .coerceAtMost(MAX_RETRY_BACKOFF_MS)
+            val jitter = (base * ThreadLocalRandom.current().nextDouble(-0.25, 0.25)).toLong()
+            return (base + jitter).coerceAtLeast(250L)
+        }
 
         fun openNewSegment() {
+            val freeBytes = archiveDir.freeSpace
+            val totalBytes = archiveDir.totalSpace
+            val minFreeRequired = maxOf(50L * 1024L * 1024L, (totalBytes * 0.15).toLong())
+            if (totalBytes > 0 && freeBytes < minFreeRequired) {
+                throw IOException("ENOSPC: Insufficient disk space (${freeBytes / (1024 * 1024)} MB free; minimum 15% or 50 MB required)")
+            }
             val now = System.currentTimeMillis()
             val fmt = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).apply {
                 timeZone = TimeZone.getTimeZone("UTC")
             }
             segId = "seg_${fmt.format(Date(now))}"
             currentOpenSegmentId = segId
-            val file = File(archiveDir, "$segId.wav")
+            val partFile = File(archiveDir, "$segId.wav.part")
             try {
-                val out = BufferedOutputStream(FileOutputStream(file), 16 * 1024)
+                val fos = FileOutputStream(partFile)
+                val out = BufferedOutputStream(fos, 16 * 1024)
                 out.write(buildWavHeader(sampleRate, 0))
-                segFile = file
+                segPartFile = partFile
                 segOut = out
             } catch (e: Exception) {
-                runCatching { file.delete() }
+                runCatching { partFile.delete() }
                 if (currentOpenSegmentId == segId) currentOpenSegmentId = ""
                 segId = ""
                 throw e
@@ -146,12 +169,12 @@ class ForensicSegmentArchiver(
         }
 
         fun closeCurrentSegment() {
-            val file = segFile ?: return
+            val partFile = segPartFile ?: return
             val out = segOut
             val id = segId
             val startMs = segStartUtcMs
             val dataBytes = segDataBytes
-            segFile = null
+            segPartFile = null
             segOut = null
             segId = ""
             segDataBytes = 0
@@ -161,47 +184,42 @@ class ForensicSegmentArchiver(
                 out?.close()
             }
 
-            if (dataBytes <= 0 || !file.exists()) {
-                runCatching { file.delete() }
+            if (dataBytes <= 0 || !partFile.exists()) {
+                runCatching { partFile.delete() }
                 if (currentOpenSegmentId == id) currentOpenSegmentId = ""
                 return
             }
 
             val endMs = System.currentTimeMillis()
+            val finalFile = File(archiveDir, "$id.wav")
             runCatching {
-                patchWavHeaderSizes(file, dataBytes)
-                val sha256 = computeFileSha256(file)
+                patchWavHeaderSizes(partFile, dataBytes)
+                AtomicFileOps.atomicReplace(partFile, finalFile)
+                val sha256 = computeFileSha256(finalFile)
                 val (cameraId, fps) = metadataProvider()
                 val sidecar = File(archiveDir, "$id.json")
-                val tmpSidecar = File(archiveDir, "$id.json.tmp")
-                val json = buildString {
-                    append("{\n")
-                    append("  \"segment_id\": \"").append(id).append("\",\n")
-                    append("  \"start_utc_ms\": ").append(startMs).append(",\n")
-                    append("  \"end_utc_ms\": ").append(endMs).append(",\n")
-                    append("  \"sha256\": \"").append(sha256).append("\",\n")
-                    append("  \"camera_id\": \"").append(cameraId.replace("\"", "")).append("\",\n")
-                    append("  \"fps\": ").append(String.format(Locale.US, "%.1f", fps)).append(",\n")
-                    append("  \"audio_sample_rate\": ").append(sampleRate).append(",\n")
-                    append("  \"size_bytes\": ").append(file.length()).append("\n")
-                    append("}\n")
+                val jsonObj = JSONObject().apply {
+                    put("segment_id", id)
+                    put("start_utc_ms", startMs)
+                    put("end_utc_ms", endMs)
+                    put("sha256", sha256)
+                    put("camera_id", cameraId)
+                    put("fps", String.format(Locale.US, "%.1f", fps).toDouble())
+                    put("audio_sample_rate", sampleRate)
+                    put("size_bytes", finalFile.length())
                 }
-                tmpSidecar.writeText(json, Charsets.UTF_8)
-                if (!tmpSidecar.renameTo(sidecar)) {
-                    sidecar.writeText(json, Charsets.UTF_8)
-                    runCatching { tmpSidecar.delete() }
-                }
+                AtomicFileOps.writeTextAtomically(sidecar, jsonObj.toString(2) + "\n")
                 if (currentOpenSegmentId == id) currentOpenSegmentId = ""
                 pruneRingBufferIfNeeded()
-                refreshStats(lastSha256 = sha256, lastPath = file.absolutePath)
+                refreshStats(lastSha256 = sha256, lastPath = finalFile.absolutePath)
                 _stats.value = _stats.value.copy(lastError = "")
-                Log.i(TAG, "Forensic segment sealed: $id (${file.length() / 1024} KB, sha256=${sha256.take(12)}...)")
+                Log.i(TAG, "Forensic segment sealed: $id (${finalFile.length() / 1024} KB, sha256=${sha256.take(12)}...)")
                 val sealedInfo = ForensicSegmentInfo(
                     segmentId = id,
                     startUtcMs = startMs,
                     endUtcMs = endMs,
                     sha256 = sha256,
-                    sizeBytes = file.length(),
+                    sizeBytes = finalFile.length(),
                     audioSampleRate = sampleRate,
                     cameraId = cameraId,
                     fps = fps,
@@ -210,10 +228,31 @@ class ForensicSegmentArchiver(
             }.onFailure { err ->
                 if (currentOpenSegmentId == id) currentOpenSegmentId = ""
                 Log.w(TAG, "Failed sealing forensic segment $id: ${err.message}")
+                val badFile = if (partFile.exists()) partFile else finalFile
+                if (badFile.exists()) {
+                    AtomicFileOps.quarantine(
+                        baseDir = archiveDir,
+                        artifactPrefix = "forensic_seal_$id",
+                        reason = "Forensic segment sealing failed for $id",
+                        diagnosticDetail = err.stackTraceToString(),
+                        source = badFile,
+                    )
+                }
             }
         }
 
         try {
+            // Clean up any abandoned .part files left by a prior hard crash.
+            archiveDir.listFiles { f -> f.isFile && f.name.endsWith(".wav.part") }.orEmpty().forEach { stale ->
+                AtomicFileOps.quarantine(
+                    baseDir = archiveDir,
+                    artifactPrefix = "forensic_stale_${stale.nameWithoutExtension}",
+                    reason = "Incomplete .wav.part left by prior interrupted session",
+                    diagnosticDetail = "file=${stale.name}, bytes=${stale.length()}",
+                    source = stale,
+                )
+            }
+
             while (running.get() && writerGeneration.get() == myGen && !Thread.currentThread().isInterrupted) {
                 val chunk = try {
                     queue.take()
@@ -226,24 +265,37 @@ class ForensicSegmentArchiver(
                     continue
                 }
                 if (segOut == null) {
+                    if (!hasSufficientFreeSpace()) {
+                        reportWriterError("Insufficient free disk space; pausing archiver until space is available")
+                        if (!sleepInterruptibly(10_000L)) break
+                        continue
+                    }
                     try {
                         openNewSegment()
                     } catch (e: Exception) {
-                        // Disk full / permission loss: report, back off, and retry instead
-                        // of killing the archiver loop.
-                        reportWriterError("Segment open failed: ${e.message ?: "I/O error"}")
-                        if (!sleepInterruptibly(OPEN_RETRY_BACKOFF_MS)) break
+                        consecutiveIoFailures++
+                        reportWriterError("Segment open failed (#$consecutiveIoFailures): ${e.message ?: "I/O error"}")
+                        if (consecutiveIoFailures >= MAX_CONSECUTIVE_IO_FAILURES) {
+                            reportWriterError("Circuit breaker tripped after $consecutiveIoFailures I/O failures (disk full or permission denied); pausing archiver")
+                            break
+                        }
+                        if (!sleepInterruptibly(computeBackoffMs(consecutiveIoFailures))) break
                         continue
                     }
                 }
                 try {
                     segOut?.write(chunk)
                     segDataBytes += chunk.size
+                    consecutiveIoFailures = 0
                 } catch (e: Exception) {
-                    // Disk error mid-segment: seal what we have, then back off and retry.
+                    consecutiveIoFailures++
                     closeCurrentSegment()
-                    reportWriterError("Segment write failed: ${e.message ?: "I/O error"}")
-                    if (!sleepInterruptibly(OPEN_RETRY_BACKOFF_MS)) break
+                    reportWriterError("Segment write failed (#$consecutiveIoFailures): ${e.message ?: "I/O error"}")
+                    if (consecutiveIoFailures >= MAX_CONSECUTIVE_IO_FAILURES) {
+                        reportWriterError("Circuit breaker tripped after $consecutiveIoFailures I/O failures (disk full or permission denied); pausing archiver")
+                        break
+                    }
+                    if (!sleepInterruptibly(computeBackoffMs(consecutiveIoFailures))) break
                     continue
                 }
 
@@ -271,6 +323,20 @@ class ForensicSegmentArchiver(
         _stats.value = _stats.value.copy(lastError = message)
     }
 
+    /** Returns true when free disk space on the archive volume is above the high-water mark. */
+    private fun hasSufficientFreeSpace(): Boolean {
+        return try {
+            val total = archiveDir.totalSpace
+            val free = archiveDir.freeSpace
+            if (total <= 0L) return free > minFreeBytesFloor
+            val freePercent = (free.toDouble() / total.toDouble()) * 100.0
+            free > minFreeBytesFloor && freePercent >= minFreePercent
+        } catch (_: Exception) {
+            // Cannot query disk space; allow writing but the circuit breaker will catch ENOSPC.
+            true
+        }
+    }
+
     private fun sleepInterruptibly(ms: Long): Boolean {
         return try {
             Thread.sleep(ms)
@@ -283,7 +349,7 @@ class ForensicSegmentArchiver(
 
     /**
      * Returns all sealed (completed `.wav` + `.json` sidecar) forensic segments, newest-first.
-     * Never exposes the currently recording segment.
+     * Never exposes the currently recording segment. Quarantines corrupt sidecars.
      */
     fun listCompletedSegments(): List<ForensicSegmentInfo> {
         val canonicalDir = runCatching { archiveDir.canonicalFile }.getOrNull() ?: return emptyList()
@@ -296,22 +362,40 @@ class ForensicSegmentArchiver(
             val wavFile = File(archiveDir, "$stem.wav")
             val wavCanonical = runCatching { wavFile.canonicalFile }.getOrNull() ?: continue
             if (wavCanonical.parentFile != canonicalDir || !wavFile.isFile || wavFile.length() <= 44L) continue
-            val info = runCatching {
+            var parseErr: Throwable? = null
+            val info = try {
                 val obj = JSONObject(sidecar.readText(Charsets.UTF_8))
                 val sha = obj.optString("sha256", "").trim().lowercase(Locale.US)
-                if (!ForensicSyncProtocol.isValidSha256(sha)) return@runCatching null
-                val actualLen = wavFile.length()
-                ForensicSegmentInfo(
-                    segmentId = obj.optString("segment_id", stem).ifBlank { stem },
-                    startUtcMs = obj.optLong("start_utc_ms", wavFile.lastModified()),
-                    endUtcMs = obj.optLong("end_utc_ms", wavFile.lastModified()),
-                    sha256 = sha,
-                    sizeBytes = actualLen,
-                    audioSampleRate = obj.optInt("audio_sample_rate", MonitorProtocol.AUDIO_SAMPLE_RATE),
-                    cameraId = obj.optString("camera_id", "none"),
-                    fps = obj.optDouble("fps", 0.0).toFloat(),
+                if (!ForensicSyncProtocol.isValidSha256(sha)) {
+                    parseErr = IllegalArgumentException("Invalid sha256 in sidecar $stem.json")
+                    null
+                } else {
+                    val actualLen = wavFile.length()
+                    ForensicSegmentInfo(
+                        segmentId = obj.optString("segment_id", stem).ifBlank { stem },
+                        startUtcMs = obj.optLong("start_utc_ms", wavFile.lastModified()),
+                        endUtcMs = obj.optLong("end_utc_ms", wavFile.lastModified()),
+                        sha256 = sha,
+                        sizeBytes = actualLen,
+                        audioSampleRate = obj.optInt("audio_sample_rate", MonitorProtocol.AUDIO_SAMPLE_RATE),
+                        cameraId = obj.optString("camera_id", "none"),
+                        fps = obj.optDouble("fps", 0.0).toFloat(),
+                    )
+                }
+            } catch (t: Throwable) {
+                parseErr = t
+                null
+            }
+            if (info == null) {
+                AtomicFileOps.quarantine(
+                    baseDir = archiveDir,
+                    artifactPrefix = "forensic_sidecar_$stem",
+                    reason = "Corrupt forensic sidecar JSON for $stem",
+                    diagnosticDetail = parseErr?.stackTraceToString() ?: "Invalid sidecar payload",
+                    source = sidecar,
                 )
-            }.getOrNull() ?: continue
+                continue
+            }
             if (info.segmentId == stem) {
                 results.add(info)
             }
@@ -398,6 +482,8 @@ class ForensicSegmentArchiver(
         private const val DEFAULT_MAX_RING_BYTES = 200L * 1024L * 1024L // 200 MB ring buffer
         private const val MAX_QUEUE_CHUNKS = 64
         private const val OPEN_RETRY_BACKOFF_MS = 1_000L
+        private const val MAX_RETRY_BACKOFF_MS = 30_000L
+        private const val MAX_CONSECUTIVE_IO_FAILURES = 8
 
         private fun buildWavHeader(sampleRate: Int, dataBytes: Int): ByteArray {
             val header = ByteArray(44)
@@ -451,6 +537,7 @@ class ForensicSegmentArchiver(
                         ((dataBytes ushr 24) and 0xFF).toByte(),
                     ),
                 )
+                runCatching { raf.fd.sync() }
             }
         }
 

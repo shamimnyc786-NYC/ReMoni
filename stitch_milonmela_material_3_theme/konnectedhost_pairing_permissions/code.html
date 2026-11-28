@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en">
+<head>
+    <meta charset="utf-8"/>
+    <meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+          name="viewport"/>
+    <meta content="mobile_stack" name="shell-type"/>
+    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200"
+          rel="stylesheet"/>
+    <link href="https://fonts.googleapis.com" rel="preconnect"/>
+    <link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700&amp;display=swap"
+          rel="stylesheet"/>
+    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap"
+          rel="stylesheet"/>
+    <style>
+        @layer base{html,body{width:100vw;margin:0;padding:0;background-color:#121316;color:#e3e2e6;}body{overscroll-behavior:none;font-family:'Plus Jakarta Sans',sans-serif;}.pb-safe{padding-bottom:env(safe-area-inset-bottom,0px);}.pt-safe{padding-top:env(safe-area-inset-top,0px);}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}
+    </style>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script id="tailwind-config">
+        tailwind.config = { darkMode: "class", theme: { extend: { "colors": { "surface-variant": "#343538", "surface-tint": "#00dfc4", "on-error": "#690005", "surface-container-high": "#292a2d", "secondary-fixed-dim": "#ffb954", "on-tertiary-container": "#ac1020", "on-tertiary-fixed-variant": "#930015", "on-background": "#e3e2e6", "surface-container-low": "#1b1b1f", "secondary-fixed": "#ffddb4", "outline": "#84948f", "surface-bright": "#38393c", "secondary": "#ffb954", "on-secondary-fixed": "#291800", "tertiary-fixed-dim": "#ffb3ae", "surface-dim": "#121316", "primary-fixed-dim": "#00dfc4", "background": "#121316", "inverse-primary": "#006b5d", "surface-container": "#1f1f23", "on-primary-container": "#006155", "on-primary-fixed-variant": "#005046", "inverse-on-surface": "#2f3034", "tertiary": "#ffe1df", "on-secondary-container": "#3c2500", "inverse-surface": "#e3e2e6", "error": "#ffb4ab", "surface-container-highest": "#343538", "on-primary": "#00372f", "secondary-container": "#c3841b", "on-error-container": "#ffdad6", "on-tertiary": "#68000c", "on-surface-variant": "#b9cac5", "primary": "#70ffe5", "on-tertiary-fixed": "#410004", "tertiary-container": "#ffbbb6", "primary-fixed": "#41fcdf", "tertiary-fixed": "#ffdad7", "outline-variant": "#3b4a46", "on-secondary": "#452b00", "surface": "#121316", "error-container": "#93000a", "on-secondary-fixed-variant": "#633f00", "on-primary-fixed": "#00201b", "primary-container": "#00e5c9", "on-surface": "#e3e2e6", "surface-container-lowest": "#0d0e11" }, "borderRadius": { "DEFAULT": "0.25rem", "lg": "0.5rem", "xl": "0.75rem", "full": "9999px" }, "spacing": { "margin": "1rem", "margin-desktop": "2rem", "margin-tablet": "1.5rem", "space-lg": "1.5rem", "gutter": "1rem", "space-md": "1rem", "gutter-desktop": "1.5rem", "space-xl": "2rem", "space-sm": "0.5rem", "gutter-tablet": "1.5rem", "space-xs": "0.25rem" }, "fontFamily": { "body-lg": ["Plus Jakarta Sans"], "headline-md": ["Plus Jakarta Sans"], "title-lg": ["Plus Jakarta Sans"], "label-sm": ["Plus Jakarta Sans"], "headline-lg": ["Plus Jakarta Sans"], "title-md": ["Plus Jakarta Sans"], "label-lg": ["Plus Jakarta Sans"], "label-md": ["Plus Jakarta Sans"], "display-lg": ["Plus Jakarta Sans"], "body-sm": ["Plus Jakarta Sans"], "headline-lg-mobile": ["Plus Jakarta Sans"], "body-md": ["Plus Jakarta Sans"] }, "fontSize": { "body-lg": ["16px", { "lineHeight": "24px", "letterSpacing": "0.5px", "fontWeight": "400" }], "headline-md": ["24px", { "lineHeight": "32px", "letterSpacing": "0px", "fontWeight": "600" }], "title-lg": ["20px", { "lineHeight": "26px", "letterSpacing": "0px", "fontWeight": "600" }], "label-sm": ["11px", { "lineHeight": "14px", "letterSpacing": "0.5px", "fontWeight": "600" }], "headline-lg": ["32px", { "lineHeight": "40px", "letterSpacing": "0px", "fontWeight": "600" }], "title-md": ["16px", { "lineHeight": "24px", "letterSpacing": "0.15px", "fontWeight": "600" }], "label-lg": ["14px", { "lineHeight": "20px", "letterSpacing": "0.1px", "fontWeight": "600" }], "label-md": ["12px", { "lineHeight": "16px", "letterSpacing": "0.5px", "fontWeight": "600" }], "display-lg": ["57px", { "lineHeight": "64px", "letterSpacing": "-0.25px", "fontWeight": "700" }], "body-sm": ["12px", { "lineHeight": "16px", "letterSpacing": "0.4px", "fontWeight": "400" }], "headline-lg-mobile": ["26px", { "lineHeight": "32px", "letterSpacing": "0px", "fontWeight": "600" }], "body-md": ["14px", { "lineHeight": "20px", "letterSpacing": "0.25px", "fontWeight": "400" }] } } } };
+    </script>
+    <style>
+        body {
+          min-height: max(884px, 100dvh);
+        }
+    </style>
+</head>
+<body class="bg-surface text-on-surface flex flex-col min-h-screen">
+<header class="fixed top-0 w-full z-50 bg-surface/80 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.40)]">
+    <div class="w-full h-6 px-margin pt-safe flex items-center justify-between text-on-surface-variant">
+        <span class="font-label-sm text-label-sm font-semibold">09:41</span>
+        <div class="flex items-center gap-space-xs"><span
+                class="material-symbols-outlined text-[14px]">wifi</span><span
+                class="material-symbols-outlined text-[14px]">5g</span><span
+                class="material-symbols-outlined text-[14px]">battery_full</span></div>
+    </div>
+    <div class="h-16 px-margin flex items-center justify-between">
+        <div class="flex items-center gap-space-sm">
+            <button aria-label="Navigate back"
+                    class="w-11 h-11 -ml-space-xs flex items-center justify-center rounded-full text-on-surface hover:bg-surface-container active:bg-surface-container-high transition-colors"
+                    onclick="history.back()"><span class="material-symbols-outlined text-[24px]">arrow_back</span>
+            </button>
+            <h1 class="font-title-lg text-title-lg text-on-surface tracking-tight truncate">Firmware
+                Flash</h1></div>
+        <div class="flex items-center gap-space-sm">
+            <button aria-label="More Options"
+                    class="w-11 h-11 flex items-center justify-center rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors">
+                <span class="material-symbols-outlined text-[20px]">more_vert</span></button>
+            <div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span
+                    class="material-symbols-outlined text-on-primary text-[18px]">person</span>
+            </div>
+        </div>
+    </div>
+</header>
+<main class="flex flex-col relative w-full pt-16 pb-safe bg-surface min-h-screen">
+    <div class="flex flex-col w-full px-margin pb-24 gap-space-md">
+        <!-- Interactive Readiness Banner -->
+        <div class="w-full bg-surface-container-high rounded-xl p-space-md flex items-center justify-between shadow-md">
+            <div class="flex items-center gap-space-sm min-w-0">
+                <div class="relative flex items-center justify-center w-10 h-10 rounded-full bg-primary/10 text-primary flex-shrink-0">
+                    <span class="material-symbols-outlined text-[20px]"
+                          style="font-variation-settings: 'FILL' 1;">verified_user</span>
+                    <span class="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-primary animate-ping"></span>
+                    <span class="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-primary"></span>
+                </div>
+                <div class="flex flex-col min-w-0">
+                    <div class="flex items-center gap-space-xs">
+                        <span class="font-title-md text-title-md text-on-surface truncate">Host Environment Ready</span>
+                    </div>
+                    <span class="font-body-sm text-body-sm text-on-surface-variant truncate">5 of 5 capabilities verified &amp; active</span>
+                </div>
+            </div>
+            <div class="flex items-center px-space-sm py-0.5 rounded-full bg-surface-container-lowest text-primary text-label-sm font-label-sm font-semibold tracking-wider">
+                READY
+            </div>
+        </div>
+        <!-- Android System Permissions Checklist Card -->
+        <section
+                class="w-full bg-surface-container rounded-xl p-space-md flex flex-col gap-space-md shadow-sm">
+            <div class="flex flex-col gap-space-xs">
+                <div class="flex items-center justify-between">
+                    <h2 class="font-title-lg text-title-lg text-on-surface">Required Host
+                        Permissions</h2>
+                    <span class="material-symbols-outlined text-primary text-[20px]">security</span>
+                </div>
+                <p class="font-body-sm text-body-sm text-on-surface-variant">
+                    All permissions are required for uninterrupted 24/7 background streaming
+                </p>
+            </div>
+            <div class="flex flex-col gap-space-sm">
+                <!-- Item 1: Camera Access -->
+                <div class="flex items-center justify-between p-space-sm rounded-lg bg-surface-container-low transition-colors">
+                    <div class="flex items-center gap-space-sm min-w-0">
+                        <div class="w-9 h-9 rounded-full bg-surface-container-highest flex items-center justify-center text-primary flex-shrink-0">
+                            <span class="material-symbols-outlined text-[18px]">videocam</span>
+                        </div>
+                        <div class="flex flex-col min-w-0">
+                            <span class="font-label-lg text-label-lg text-on-surface truncate">Camera Access</span>
+                            <span class="font-body-sm text-body-sm text-on-surface-variant truncate">Allows hardware video capture</span>
+                        </div>
+                    </div>
+                    <span class="flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-primary/10 text-primary font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[14px]">check</span> GRANTED
+        </span>
+                </div>
+                <!-- Item 2: Microphone -->
+                <div class="flex items-center justify-between p-space-sm rounded-lg bg-surface-container-low transition-colors">
+                    <div class="flex items-center gap-space-sm min-w-0">
+                        <div class="w-9 h-9 rounded-full bg-surface-container-highest flex items-center justify-center text-primary flex-shrink-0">
+                            <span class="material-symbols-outlined text-[18px]">mic</span>
+                        </div>
+                        <div class="flex flex-col min-w-0">
+                            <span class="font-label-lg text-label-lg text-on-surface truncate">Microphone</span>
+                            <span class="font-body-sm text-body-sm text-on-surface-variant truncate">Transmits ambient audio stream</span>
+                        </div>
+                    </div>
+                    <span class="flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-primary/10 text-primary font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[14px]">check</span> GRANTED
+        </span>
+                </div>
+                <!-- Item 3: Foreground Service -->
+                <div class="flex items-center justify-between p-space-sm rounded-lg bg-surface-container-low transition-colors">
+                    <div class="flex items-center gap-space-sm min-w-0">
+                        <div class="w-9 h-9 rounded-full bg-surface-container-highest flex items-center justify-center text-primary flex-shrink-0">
+                            <span class="material-symbols-outlined text-[18px]">motion_photos_on</span>
+                        </div>
+                        <div class="flex flex-col min-w-0">
+                            <span class="font-label-lg text-label-lg text-on-surface truncate">Foreground Service</span>
+                            <span class="font-body-sm text-body-sm text-on-surface-variant truncate">Prevents OS from killing streaming process</span>
+                        </div>
+                    </div>
+                    <span class="flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-primary/10 text-primary font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[14px]">check</span> GRANTED
+        </span>
+                </div>
+                <!-- Item 4: Battery Optimization Exemption -->
+                <div class="flex items-center justify-between p-space-sm rounded-lg bg-surface-container-low transition-colors">
+                    <div class="flex items-center gap-space-sm min-w-0">
+                        <div class="w-9 h-9 rounded-full bg-surface-container-highest flex items-center justify-center text-primary flex-shrink-0">
+                            <span class="material-symbols-outlined text-[18px]">battery_charging_full</span>
+                        </div>
+                        <div class="flex flex-col min-w-0">
+                            <span class="font-label-lg text-label-lg text-on-surface truncate">Battery Optimization Exemption</span>
+                            <span class="font-body-sm text-body-sm text-on-surface-variant truncate">Unrestricted battery usage without background throttle</span>
+                        </div>
+                    </div>
+                    <span class="flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-primary/10 text-primary font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[14px]">check</span> EXEMPTED
+        </span>
+                </div>
+                <!-- Item 5: Nearby Devices / Local Network -->
+                <div class="flex items-center justify-between p-space-sm rounded-lg bg-surface-container-low transition-colors">
+                    <div class="flex items-center gap-space-sm min-w-0">
+                        <div class="w-9 h-9 rounded-full bg-surface-container-highest flex items-center justify-center text-primary flex-shrink-0">
+                            <span class="material-symbols-outlined text-[18px]">hub</span>
+                        </div>
+                        <div class="flex flex-col min-w-0">
+                            <span class="font-label-lg text-label-lg text-on-surface truncate">Nearby Devices / Local Network</span>
+                            <span class="font-body-sm text-body-sm text-on-surface-variant truncate">Allows peer-to-peer WebRTC discovery</span>
+                        </div>
+                    </div>
+                    <span class="flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-primary/10 text-primary font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[14px]">check</span> GRANTED
+        </span>
+                </div>
+            </div>
+        </section>
+        <!-- Connection & Pairing Section Card -->
+        <section
+                class="w-full bg-surface-container-high rounded-xl p-space-md flex flex-col gap-space-md shadow-md">
+            <div class="flex items-center justify-between">
+                <div class="flex flex-col">
+                    <h2 class="font-title-lg text-title-lg text-on-surface">Host Connection
+                        Endpoint</h2>
+                    <span class="font-body-sm text-body-sm text-on-surface-variant">Pair your Viewer device securely via LAN or direct PIN</span>
+                </div>
+                <div class="w-8 h-8 rounded-full bg-surface-container-highest flex items-center justify-center text-primary">
+                    <span class="material-symbols-outlined text-[18px]">qr_code_scanner</span>
+                </div>
+            </div>
+            <!-- QR Code Card Visual -->
+            <div class="flex flex-col items-center justify-center p-space-md rounded-xl bg-surface-container-lowest gap-space-sm">
+                <div class="relative p-space-sm rounded-xl bg-surface-container-highest flex items-center justify-center">
+                    <!-- Generative QR Code Matrix (Pure SVG Inline with Electric Accent) -->
+                    <svg class="w-36 h-36" fill="none" viewbox="0 0 120 120"
+                         xmlns="http://www.w3.org/2000/svg">
+                        <!-- Top Left Finder -->
+                        <rect fill="#121316" height="34" rx="4" width="34" x="6" y="6"></rect>
+                        <rect fill="#70ffe5" height="26" rx="2" width="26" x="10" y="10"></rect>
+                        <rect fill="#121316" height="16" rx="1" width="16" x="15" y="15"></rect>
+                        <rect fill="#70ffe5" height="8" rx="1" width="8" x="19" y="19"></rect>
+                        <!-- Top Right Finder -->
+                        <rect fill="#121316" height="34" rx="4" width="34" x="80" y="6"></rect>
+                        <rect fill="#70ffe5" height="26" rx="2" width="26" x="84" y="10"></rect>
+                        <rect fill="#121316" height="16" rx="1" width="16" x="89" y="15"></rect>
+                        <rect fill="#70ffe5" height="8" rx="1" width="8" x="93" y="19"></rect>
+                        <!-- Bottom Left Finder -->
+                        <rect fill="#121316" height="34" rx="4" width="34" x="6" y="80"></rect>
+                        <rect fill="#70ffe5" height="26" rx="2" width="26" x="10" y="84"></rect>
+                        <rect fill="#121316" height="16" rx="1" width="16" x="15" y="89"></rect>
+                        <rect fill="#70ffe5" height="8" rx="1" width="8" x="19" y="93"></rect>
+                        <!-- Data Pixels Pattern -->
+                        <rect fill="#70ffe5" height="6" rx="1" width="6" x="46" y="10"></rect>
+                        <rect fill="#70ffe5" height="6" rx="1" width="6" x="56" y="10"></rect>
+                        <rect fill="#70ffe5" height="6" rx="1" width="6" x="68" y="10"></rect>
+                        <rect fill="#b9cac5" height="6" rx="1" width="6" x="46" y="20"></rect>
+                        <rect fill="#70ffe5" height="6" rx="1" width="12" x="60" y="20"></rect>
+                        <rect fill="#70ffe5" height="6" rx="1" width="14" x="46" y="32"></rect>
+                        <rect fill="#b9cac5" height="12" rx="1" width="6" x="66" y="32"></rect>
+                        <rect fill="#70ffe5" height="6" rx="1" width="12" x="10" y="46"></rect>
+                        <rect fill="#b9cac5" height="6" rx="1" width="6" x="28" y="46"></rect>
+                        <rect fill="#70ffe5" height="6" rx="1" width="6" x="40" y="46"></rect>
+                        <rect fill="#70ffe5" height="14" rx="1" width="6" x="52" y="46"></rect>
+                        <rect fill="#b9cac5" height="6" rx="1" width="14" x="64" y="46"></rect>
+                        <rect fill="#70ffe5" height="6" rx="1" width="6" x="84" y="46"></rect>
+                        <rect fill="#70ffe5" height="6" rx="1" width="14" x="96" y="46"></rect>
+                        <rect fill="#b9cac5" height="14" rx="1" width="6" x="10" y="58"></rect>
+                        <rect fill="#70ffe5" height="6" rx="1" width="12" x="22" y="58"></rect>
+                        <rect fill="#70ffe5" height="6" rx="1" width="6" x="40" y="58"></rect>
+                        <rect fill="#70ffe5" height="6" rx="1" width="10" x="68" y="58"></rect>
+                        <rect fill="#b9cac5" height="14" rx="1" width="6" x="84" y="58"></rect>
+                        <rect fill="#70ffe5" height="6" rx="1" width="8" x="96" y="58"></rect>
+                        <rect fill="#70ffe5" height="6" rx="1" width="6" x="22" y="68"></rect>
+                        <rect fill="#70ffe5" height="6" rx="1" width="12" x="46" y="68"></rect>
+                        <rect fill="#b9cac5" height="14" rx="1" width="6" x="64" y="68"></rect>
+                        <rect fill="#70ffe5" height="6" rx="1" width="8" x="102" y="68"></rect>
+                        <rect fill="#70ffe5" height="8" rx="1" width="6" x="46" y="80"></rect>
+                        <rect fill="#b9cac5" height="6" rx="1" width="8" x="58" y="80"></rect>
+                        <rect fill="#70ffe5" height="6" rx="1" width="12" x="72" y="80"></rect>
+                        <rect fill="#70ffe5" height="12" rx="1" width="6" x="90" y="80"></rect>
+                        <rect fill="#b9cac5" height="6" rx="1" width="8" x="102" y="80"></rect>
+                        <rect fill="#b9cac5" height="6" rx="1" width="14" x="46" y="94"></rect>
+                        <rect fill="#70ffe5" height="6" rx="1" width="8" x="66" y="94"></rect>
+                        <rect fill="#70ffe5" height="6" rx="1" width="6" x="80" y="94"></rect>
+                        <rect fill="#70ffe5" height="12" rx="1" width="8" x="102" y="94"></rect>
+                        <rect fill="#70ffe5" height="6" rx="1" width="6" x="46" y="106"></rect>
+                        <rect fill="#70ffe5" height="8" rx="1" width="14" x="60" y="104"></rect>
+                        <rect fill="#b9cac5" height="6" rx="1" width="12" x="80" y="106"></rect>
+                    </svg>
+                    <div class="absolute inset-0 flex items-center justify-center pointer-events-none">
+                        <div class="w-8 h-8 rounded-lg bg-surface flex items-center justify-center shadow-lg">
+                            <span class="material-symbols-outlined text-[16px] text-primary">sensors</span>
+                        </div>
+                    </div>
+                </div>
+                <span class="font-body-sm text-body-sm text-on-surface-variant flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px] text-primary">center_focus_strong</span>
+        Point Viewer camera at QR code for zero-conf link
+      </span>
+            </div>
+            <!-- Pair with Viewer PIN Code -->
+            <div class="flex flex-col items-center justify-center p-space-md rounded-xl bg-surface-container-low gap-space-xs">
+                <span class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Pair with Viewer Code</span>
+                <div class="flex items-center gap-space-md py-1">
+<span class="font-headline-lg-mobile text-headline-lg-mobile text-primary tracking-widest font-bold"
+      id="pairing-pin">
+          749 - 281
+        </span>
+                    <button aria-label="Generate New PIN"
+                            class="w-8 h-8 rounded-full bg-surface-container-highest flex items-center justify-center text-on-surface-variant hover:text-primary transition-colors"
+                            id="refresh-pin-btn">
+                        <span class="material-symbols-outlined text-[18px]">sync</span>
+                    </button>
+                </div>
+                <span class="font-body-sm text-body-sm text-on-surface-variant">Expires in 04:59 min</span>
+            </div>
+            <!-- Host Direct URL -->
+            <div class="flex flex-col gap-space-xs">
+                <label class="font-label-md text-label-md text-on-surface-variant">Host Direct
+                    URL</label>
+                <div class="flex items-center justify-between p-space-sm pl-space-md rounded-lg bg-surface-container-low min-w-0">
+                    <span class="font-body-md text-body-md text-on-surface truncate select-all font-mono"
+                          id="endpoint-url">konnect://host.local:8554/stream</span>
+                    <button class="flex-shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-surface-container-highest text-primary hover:bg-surface-tint/20 font-label-md text-label-md font-semibold transition-colors"
+                            id="copy-endpoint-btn">
+                        <span class="material-symbols-outlined text-[16px]" id="copy-icon">content_copy</span>
+                        <span id="copy-text">Copy Link</span>
+                    </button>
+                </div>
+            </div>
+            <!-- Security Token -->
+            <div class="flex flex-col gap-space-xs">
+                <label class="font-label-md text-label-md text-on-surface-variant">Security
+                    Token</label>
+                <div class="flex items-center justify-between p-space-sm pl-space-md rounded-lg bg-surface-container-low min-w-0">
+                    <span class="font-body-md text-body-md text-on-surface truncate select-all font-mono"
+                          id="security-token">knt_sec_99a8b12f***</span>
+                    <div class="flex items-center gap-space-xs flex-shrink-0">
+                        <button aria-label="Reveal or Hide Token"
+                                class="w-9 h-9 rounded-full bg-surface-container-highest flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container active:scale-95 transition-all"
+                                id="reveal-token-btn">
+                            <span class="material-symbols-outlined text-[18px]" id="reveal-icon">visibility</span>
+                        </button>
+                        <button class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-surface-container-highest text-on-surface hover:text-primary active:scale-95 font-label-md text-label-md font-semibold transition-all"
+                                id="regenerate-token-btn">
+                            <span class="material-symbols-outlined text-[16px]">restart_alt</span>
+                            <span>Regenerate</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+        <!-- Network Topology Info Snippet -->
+        <div class="w-full p-space-sm rounded-lg bg-surface-container-low flex items-center justify-between text-on-surface-variant">
+            <div class="flex items-center gap-space-sm min-w-0">
+                <span class="material-symbols-outlined text-[18px] text-primary">wifi_tethering</span>
+                <span class="font-body-sm text-body-sm truncate">WebRTC P2P Direct • Port 8554 (UDP/TCP)</span>
+            </div>
+            <span class="font-label-sm text-label-sm text-primary uppercase font-bold tracking-wider">Active</span>
+        </div>
+        <!-- Floating Sticky Bottom CTA Holder -->
+        <div class="fixed bottom-0 left-0 right-0 p-margin bg-gradient-to-t from-surface via-surface/95 to-transparent z-40 flex flex-col items-center">
+            <button class="w-full max-w-md h-12 rounded-full bg-primary-container text-on-primary font-label-lg text-label-lg font-bold flex items-center justify-center gap-space-sm shadow-[0_4px_16px_rgba(0,229,201,0.25)] hover:bg-primary active:scale-[0.98] transition-all"
+                    id="start-service-btn">
+                <span class="material-symbols-outlined text-[20px]"
+                      style="font-variation-settings: 'FILL' 1;">play_circle</span>
+                <span>Verify All &amp; Start Service</span>
+            </button>
+        </div>
+    </div>
+    <script>
+        (function() {
+          // Copy Direct URL
+          const copyBtn = document.getElementById('copy-endpoint-btn');
+          const copyText = document.getElementById('copy-text');
+          const copyIcon = document.getElementById('copy-icon');
+          const endpointUrl = document.getElementById('endpoint-url');
+
+          if (copyBtn && endpointUrl) {
+            copyBtn.addEventListener('click', function() {
+              if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(endpointUrl.innerText.trim());
+              }
+              copyText.textContent = 'Copied!';
+              copyIcon.textContent = 'done';
+              setTimeout(() => {
+                copyText.textContent = 'Copy Link';
+                copyIcon.textContent = 'content_copy';
+              }, 2000);
+            });
+          }
+
+          // Reveal & Regenerate Security Token
+          const tokenDisplay = document.getElementById('security-token');
+          const revealBtn = document.getElementById('reveal-token-btn');
+          const revealIcon = document.getElementById('reveal-icon');
+          const regenBtn = document.getElementById('regenerate-token-btn');
+
+          let isRevealed = false;
+          let actualToken = 'knt_sec_99a8b12f48d07e';
+          let maskedToken = 'knt_sec_99a8b12f***';
+
+          if (revealBtn && tokenDisplay) {
+            revealBtn.addEventListener('click', function() {
+              isRevealed = !isRevealed;
+              tokenDisplay.innerText = isRevealed ? actualToken : maskedToken;
+              revealIcon.innerText = isRevealed ? 'visibility_off' : 'visibility';
+            });
+          }
+
+          if (regenBtn && tokenDisplay) {
+            regenBtn.addEventListener('click', function() {
+              const hex = Math.random().toString(16).substring(2, 8) + Math.random().toString(16).substring(2, 8);
+              actualToken = 'knt_sec_' + hex;
+              maskedToken = 'knt_sec_' + hex.substring(0, 8) + '***';
+              tokenDisplay.innerText = isRevealed ? actualToken : maskedToken;
+
+              regenBtn.classList.add('text-primary');
+              setTimeout(() => regenBtn.classList.remove('text-primary'), 500);
+            });
+          }
+
+          // PIN Refresh Simulation
+          const refreshPinBtn = document.getElementById('refresh-pin-btn');
+          const pinDisplay = document.getElementById('pairing-pin');
+
+          if (refreshPinBtn && pinDisplay) {
+            refreshPinBtn.addEventListener('click', function() {
+              const p1 = Math.floor(100 + Math.random() * 900);
+              const p2 = Math.floor(100 + Math.random() * 900);
+              pinDisplay.textContent = `${p1} - ${p2}`;
+            });
+          }
+
+          // Verify & Start Service micro-feedback
+          const startServiceBtn = document.getElementById('start-service-btn');
+          if (startServiceBtn) {
+            startServiceBtn.addEventListener('click', function() {
+              const originalText = startServiceBtn.innerHTML;
+              startServiceBtn.innerHTML = `
+                <span class="material-symbols-outlined text-[20px] animate-spin">refresh</span>
+                <span>Starting WebRTC Pipeline...</span>
+              `;
+              setTimeout(() => {
+                startServiceBtn.innerHTML = `
+                  <span class="material-symbols-outlined text-[20px]" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+                  <span>Broadcasting Active</span>
+                `;
+                startServiceBtn.classList.replace('bg-primary-container', 'bg-primary');
+              }, 1200);
+            });
+          }
+        })();
+    </script>
+</main>
+</body>
+</html>

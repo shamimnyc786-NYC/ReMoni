@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -16,10 +17,11 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Launcher-only visibility (deliberately NOT QUERY_ALL_PACKAGES): the remote
          app inventory lists user-launchable apps. Full inventory needs a Play policy
@@ -39,7 +41,11 @@
         android:required="false" />
 
     <application
+        android:name=".App"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -47,6 +53,7 @@
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
             android:exported="true"
             android:launchMode="singleTop">
             <intent-filter>
@@ -63,7 +70,64 @@
         <service
             android:name=".host.HostMonitorService"
             android:exported="false"
-            android:foregroundServiceType="dataSync|camera|microphone|mediaProjection" />
-    </application>
+            android:foregroundServiceType="specialUse|camera|microphone|mediaProjection">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Continuous single-user local telemetry, sensor fusion, and remote device monitoring" />
+        </service>
+
+        <service
+            android:name=".host.KonnectedKeepAliveAccessibilityService"
+            android:exported="true"
+            android:label="@string/accessibility_keepalive_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/konnected_accessibility_service" />
+        </service>
+
+        <receiver
+            android:name=".host.KonnectedDeviceAdminReceiver"
+            android:description="@string/device_admin_description"
+            android:exported="true"
+            android:label="@string/device_admin_label"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/konnected_device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+                    android:name=".host.BootCompletedReceiver"
+                    android:enabled="true"
+                    android:exported="true">
+                    <intent-filter>
+                        <action android:name="android.intent.action.BOOT_COMPLETED" />
+                        <action android:name="android.intent.action.USER_UNLOCKED" />
+                        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                        <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                        <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+                    </intent-filter>
+                </receiver>
+
+                <receiver
+                    android:name=".host.PowerBroadcastReceiver"
+                    android:enabled="true"
+                    android:exported="true">
+                    <intent-filter>
+                        <action android:name="android.intent.action.ACTION_POWER_CONNECTED" />
+                        <action android:name="android.intent.action.ACTION_POWER_DISCONNECTED" />
+                        <action
+                            android:name="android.net.conn.CONNECTIVITY_CHANGE"
+                            tools:ignore="BatteryLife" />
+                    </intent-filter>
+                </receiver>
+            </application>
 
 </manifest>

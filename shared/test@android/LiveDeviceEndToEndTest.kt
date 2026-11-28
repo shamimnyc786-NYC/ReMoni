@@ -1,17 +1,17 @@
-package com.example.remotemonitor
+package com.shamim.remotemonitor
 
-import com.example.remotemonitor.analysis.AudioDsp
-import com.example.remotemonitor.network.AuthHandshake
-import com.example.remotemonitor.network.FrameSocket
-import com.example.remotemonitor.protocol.CameraSourceInfo
-import com.example.remotemonitor.protocol.CommandAction
-import com.example.remotemonitor.protocol.ForensicChunkFrame
-import com.example.remotemonitor.protocol.ForensicSyncProtocol
-import com.example.remotemonitor.protocol.FrameType
-import com.example.remotemonitor.protocol.MonitorProtocol
-import com.example.remotemonitor.protocol.StreamQuality
-import com.example.remotemonitor.protocol.WireCodec
-import com.example.remotemonitor.protocol.WireMessage
+import com.shamim.remotemonitor.analysis.AudioDsp
+import com.shamim.remotemonitor.network.AuthHandshake
+import com.shamim.remotemonitor.network.FrameSocket
+import com.shamim.remotemonitor.protocol.CameraSourceInfo
+import com.shamim.remotemonitor.protocol.CommandAction
+import com.shamim.remotemonitor.protocol.ForensicChunkFrame
+import com.shamim.remotemonitor.protocol.ForensicSyncProtocol
+import com.shamim.remotemonitor.protocol.FrameType
+import com.shamim.remotemonitor.protocol.MonitorProtocol
+import com.shamim.remotemonitor.protocol.StreamQuality
+import com.shamim.remotemonitor.protocol.WireCodec
+import com.shamim.remotemonitor.protocol.WireMessage
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
@@ -35,7 +35,7 @@ class LiveDeviceEndToEndTest {
 
     private fun isOptedIn(): Boolean = System.getProperty("runLiveDeviceTest") == "true"
 
-    private fun hostIp(): String = System.getProperty("hostIp") ?: "100.66.253.120"
+    private fun hostIp(): String = System.getProperty("hostIp") ?: "100.80.120.118"
     private fun hostPort(): Int = System.getProperty("hostPort")?.toIntOrNull() ?: MonitorProtocol.DEFAULT_PORT
     private fun hostPin(): String = System.getProperty("hostPin") ?: ""
 
@@ -153,6 +153,7 @@ class LiveDeviceEndToEndTest {
                                 WireCodec.decodeForensicChunk(payload)?.let { forensicChunks.add(it) }
                             }
                             FrameType.HEARTBEAT -> Unit
+                            FrameType.SECURE_ENVELOPE -> Unit
                         }
                     }
                 } catch (e: Exception) {

@@ -1,4 +1,4 @@
-package com.example.remotemonitor.ui
+package com.shamim.remotemonitor.ui
 
 import java.text.SimpleDateFormat
 import java.util.Date

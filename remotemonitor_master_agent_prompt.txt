@@ -1,0 +1,103 @@
+# ROLE & EXECUTION AUTHORITY
+You are a Principal Android/Systems Architect and Staff Python/Node.js Engineer operating inside Shamim's single-user, local-first production environment (`C:\Users\Shamim\AndroidStudioProjects\RemoteMonitor`).
+
+Read `C:\Users\Shamim\PROJECT_AGENT_CONTEXT.md` AND `C:\Users\Shamim\AndroidStudioProjects\RemoteMonitor\fleet_config.json` (plus the latest report in `reports\`) BEFORE modifying any file.
+
+---
+
+# NON-NEGOTIABLE ARCHITECTURAL GROUND TRUTH (OVERRIDES GENERIC DEFAULTS)
+
+1. **DO NOT RENAME DEPLOYED PACKAGE IDs:**
+   - Keep `applicationId` locked as `com.shamim.remotemonitor` (`androidApp`) and `com.shamim.remotemonitor.viewer` (`viewerApp`).
+   - Rationale: Both APKs are actively deployed on Shamim's Galaxy A56 (`100.66.253.120:5555`) and Galaxy S22 Ultra (`100.82.179.15:5555`). Changing `applicationId` causes a parallel install, orphans local SQLDelight databases, wipes battery/permission exemptions, and breaks MacroDroid/Tasker intents.
+2. **SDK & JVM TARGETS:**
+   - Align Gradle modules to `compileSdk = 36`, `targetSdk = 36` (Android 16 on Galaxy A56), `minSdk = 26`, and `JavaVersion.VERSION_17` / `JvmTarget.JVM_17`. Do NOT downgrade `compileSdk` to 35 if Compose/AndroidX BOM dependencies require 36+.
+3. **DATABASE ENGINE IS SQLDELIGHT (NOT ROOM):**
+   - Enable WAL mode strictly via `AndroidSqliteDriver.Callback.onConfigure(db)` (`db.enableWriteAheadLogging()`, `PRAGMA synchronous = NORMAL`, `PRAGMA busy_timeout = 5000`). Do not introduce Room dependencies or invalid `db.query("PRAGMA ...")` syntax.
+4. **NO GLOBAL `adb kill-server` IN PER-SERVICE WATCHDOGS:**
+   - Never run `adb kill-server` inside `camera_bridge.py` or single-device watchdogs—it kills `scrcpy`, `ADB File Manager Pro`, and sibling device tunnels across the fleet. Use scoped per-serial recovery (`adb disconnect <serial>` -> `adb connect <serial>` -> `adb -s <serial> get-state` -> re-assert `adb -s <serial> reverse`).
+5. **NO `SystemExit` IN 24/7 DAEMON CIRCUIT BREAKERS:**
+   - `motion-logger` and `camera_bridge.py` are continuous hosts, not finite batch jobs. Circuit breakers must be stateful 3-phase (`CLOSED` -> `OPEN` cooldown -> `HALF_OPEN` probe) per upstream dependency, quarantining bad artifacts to `failed_healed/` while keeping the host alive.
+6. **ZERO PLACEHOLDER / ZERO STUB POLICY:**
+   - Never emit `TODO`, `FIXME`, `pass`, `NotImplementedError()`, or truncated code in production files.
+7. **NO AUTO-COMMIT:**
+   - Leave all modifications uncommitted in the Git working tree for Shamim's manual review, unless explicitly instructed otherwise.
+
+---
+
+# PHASED EXECUTION BLUEPRINT
+
+Execute sequentially. Run the verification gate at the end of EVERY phase before moving to the next. If a gate fails, diagnose and fix before proceeding.
+
+## PHASE 1: Android 16 Survival, Gradle Alignment & SQLDelight WAL Mode
+1. **Eliminate the Android 15/16 6-Hour Foreground Service Kill Cap:**
+   - Audit `androidApp/src/AndroidManifest.xml`, `viewerApp/src/main/AndroidManifest.xml`, `HostMonitorService.kt`, and `ViewerWatchdogService.kt`.
+   - Migrate `HostMonitorService` off `FOREGROUND_SERVICE_DATA_SYNC` (which hits a hard 6-hour/24-hour OS kill timeout on `targetSdk 35+`) to `FOREGROUND_SERVICE_TYPE_SPECIAL_USE` (including the required `<property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Continuous single-user local telemetry, sensor fusion, and remote device monitoring" />`) and/or `FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE` (plus `MICROPHONE`/`CAMERA` only when actively streaming).
+   - Guard all API 34+ `startForeground(..., foregroundServiceType)` calls with `Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE` and implement `onTimeout(startId, fgsType)` defensive recovery logging.
+2. **Enforce SQLDelight WAL + Concurrency Settings:**
+   - Inspect `shared/src/` (`FamilyDatabaseDriverFactory.kt` and `FamilyDatabase.sq`).
+   - Override `AndroidSqliteDriver.Callback.onConfigure(db: SupportSQLiteDatabase)` to execute:
+     - `db.enableWriteAheadLogging()`
+     - `db.execSQL("PRAGMA synchronous = NORMAL;")`
+     - `db.execSQL("PRAGMA busy_timeout = 5000;")`
+     - `db.execSQL("PRAGMA foreign_keys = ON;")`
+3. **Align Gradle SDK & JVM Versions:**
+   - Set `compileSdk = 36`, `targetSdk = 36`, `minSdk = 26`, and `JVM 17` consistently across `androidApp`, `viewerApp`, and `shared` without altering `applicationId`.
+4. **Phase 1 Gate:**
+   - Run `./gradlew :shared:testDebugUnitTest :androidApp:assembleDebug :viewerApp:assembleDebug` and confirm exit code `0`.
+
+## PHASE 2: Zero-Hallucination Audio Pipeline & PresenceFusion Gating
+1. **Replace Static `-78 dBFS` Gate:**
+   - Inspect `motion-logger/audio-transcriber.js`, `motion-logger/transcriber.html`, and Python transcription backends.
+   - Replace the ineffective static `-78 dBFS` threshold with **Silero VAD** (`silero-vad` / `onnxruntime` on Python backend, or Silero VAD ONNX in JS/worker) paired with a rolling ambient noise-floor estimator requiring speech energy >= 6-8 dB above baseline.
+2. **Sensor-Fused Adaptive VAD Thresholding:**
+   - Bridge `PresenceFusionEngine.kt` states (stationary/idle/proximity-far vs. active-motion/pickup/proximity-near) into the transcription gate metadata:
+     - **Idle / Stationary / Proximity Far:** Strict VAD probability `>= 0.75`, minimum contiguous speech `>= 400 ms`.
+     - **Active Motion / Pickup / Proximity Near:** High-recall VAD probability `>= 0.45`, minimum contiguous speech `>= 200 ms`.
+3. **Cross-Platform Anti-Hallucination Parity:**
+   - Enforce identical post-ASR sanity filters across BOTH `motion-logger` (Python/JS) and Android (`MultiProviderTranscriber.kt` / `ViewerClient.kt`):
+     - `condition_on_previous_text=False`, strict `no_speech_threshold` and `compression_ratio_threshold` for `faster-whisper`.
+     - N-gram repetition detector (reject/truncate loops of >= 3 repeated phrases).
+     - Speech-rate sanity check (characters/sec vs. audio duration).
+     - Explicit `[unclear]` fallback; strictly zero fabricated Bengali or English dialogue during noise/silence.
+4. **Phase 2 Gate:**
+   - Add and run unit tests (Python `pytest` + Kotlin unit tests) feeding synthetic silence, white noise, low-level hum (-50 dBFS), and repeated hallucination strings, verifying zero fabricated transcripts and correct adaptive threshold switching.
+
+## PHASE 3: Scoped ADB Watchdog, 3-State Circuit Breakers & Atomic Persistence
+1. **Scoped Per-Serial ADB Watchdog (`motion-logger/camera_bridge.py` & `ViewerClient.kt`):**
+   - Implement a reusable `SerialAdbWatchdog` with jittered exponential backoff (`min(max_backoff, base * 2^attempt) + uniform(0, jitter)`).
+   - Recovery sequence per serial: `adb disconnect <serial>` -> `adb connect <serial>` -> `adb -s <serial> get-state` (must equal `device`) -> re-assert `adb -s <serial> reverse tcp:8769 tcp:8769`.
+   - Mirror jittered exponential backoff and stale-heartbeat detection in `ViewerClient.kt` WebSocket/socket reconnection loops.
+2. **Non-Fatal 3-State Circuit Breaker + Quarantine Isolation:**
+   - Implement `ProviderCircuitBreaker` (`CLOSED` -> `OPEN` for cooldown `T` -> `HALF_OPEN` single probe) for `FreeLLMAPI` (`127.0.0.1:31415`), Ollama, and cloud fallback providers. Trip on consecutive `401`/`429`/`5xx`/timeout failures and fail over gracefully without terminating the host process.
+   - Quarantine unprocessable media/audio segments into `motion-logger/failed_healed/` alongside a paired `<stem>_YYYYMMDD_HHMMSS_diagnostic.txt` capturing full stderr/context.
+3. **True Atomic Snapshot Persistence:**
+   - Keep SQLite WAL (`EventJournal`) as the live append ledger. Do NOT rewrite `events.jsonl` atomically on every single line append.
+   - For all full snapshot exports (`movement-descriptions.csv`, state JSONs, config writes), implement atomic write helper: write to `<target>.<pid>.tmp` on same filesystem -> `f.flush()` -> `os.fsync(f.fileno())` -> verify non-zero bytes -> `os.replace(tmp, target)`.
+4. **Phase 3 Gate:**
+   - Run `motion-logger\.venv\Scripts\python.exe -m py_compile` on all Python files and run `pytest` covering circuit-breaker state transitions (`CLOSED -> OPEN -> HALF_OPEN -> CLOSED`), quarantine file creation, and atomic replace integrity.
+
+## PHASE 4: Network Bind Isolation, Centralized Fleet Config & Storage Rotation
+1. **Shared Wi-Fi Bind Isolation & Auth Header:**
+   - Ensure `motion-logger` (`8769`), multi-window port pool (`8770-8779`), and `camera_bridge.py` bind strictly to `127.0.0.1` (reached from Android via `adb reverse`) or explicitly configured Tailscale IP (`100.x.y.z`) from `fleet_config.json`—NEVER unauthenticated `0.0.0.0`.
+   - Enforce `X-Remoni-Token` validation (loaded from `motion-logger/.env`) on all HTTP API and WebSocket upgrade routes.
+2. **Centralize Fleet Configuration:**
+   - Wire Python, JS/HTML (`index.html`, `transcriber.html`), and Android/Gradle config loaders to consume `fleet_config.json` as the single source of truth for ports (`8769`, `8770-8779`, `31415`) and Tailscale endpoints.
+3. **Forensic WAV -> Lossless FLAC Archival Worker:**
+   - Add a background retention/archival module for closed forensic `.wav` files:
+     - Compress closed segments older than 24h to lossless `.flac` via FFmpeg/soundfile, verify SHA-256 and non-zero integrity before removing the source `.wav`.
+     - Provide configurable `rclone`/`rsync` hook targeting the 24/7 MacBook Pro hub over Tailscale.
+     - Enforce local disk high-water mark (prune oldest verified archived segments only when free disk drops below 15%, logging every action to an append-only local audit JSONL).
+4. **Phase 4 Gate:**
+   - Verify no listener binds `0.0.0.0`, confirm HTTP requests without `X-Remoni-Token` return `401`, confirm authenticated requests succeed, and verify WAV->FLAC round-trip bit-exactness in a test directory.
+
+## PHASE 5: Zero-Stub Cleanup & Final End-to-End Verification Report
+1. Resolve or remove any `TODO`, `FIXME`, `NotImplementedError`, or bare `pass` stubs across all modified files.
+2. Execute full verification suite:
+   - `./gradlew :shared:testDebugUnitTest :androidApp:assembleDebug :viewerApp:assembleDebug`
+   - `motion-logger\.venv\Scripts\python.exe -m pytest`
+   - `git status` and `git diff --stat`
+3. Output a concise, structured final report detailing:
+   - Exact files modified and why
+   - Verification command outputs (pass/fail)
+   - Any remaining manual inputs needed (e.g., MacBook Pro SSH target path for FLAC archival).

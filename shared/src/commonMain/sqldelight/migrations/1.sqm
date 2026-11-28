@@ -1,0 +1,11 @@
+-- Migration v1 -> v2: sync tombstones for member/template delta sync.
+-- IF NOT EXISTS keeps it idempotent on any database state.
+CREATE TABLE IF NOT EXISTS deleted_members (
+  member_id TEXT PRIMARY KEY NOT NULL,
+  deleted_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS deleted_templates (
+  template_id TEXT PRIMARY KEY NOT NULL,
+  deleted_at_ms INTEGER NOT NULL
+);

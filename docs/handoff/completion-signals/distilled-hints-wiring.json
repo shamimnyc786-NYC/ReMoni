@@ -1,0 +1,45 @@
+{
+  "task-id": "distilled-hints-wiring",
+  "title": "Wire distilled household-corpus hints into post-ASR filtering and LLM prompt calibration (Task 1)",
+  "status": "done",
+  "completed_at": "2026-11-22T14:00:00-05:00",
+  "summary": "Distilled Bengali vocab + negative bleed samples wired into Whisper initial_prompt and XML-fenced <calibration_context>; phantom-hallucination filter added to TranscriptCleaner; exact refinement schema enforced and validated.",
+  "blockers": [],
+  "evidence": [
+    {
+      "file": "shared/src/analysis/DistilledHintsEngine.kt",
+      "command": "./gradlew :shared:compileAndroidMain --offline -q",
+      "exit_code": 0,
+      "output_snippet": "(clean compile, no output on success)",
+      "status": "PASS"
+    },
+    {
+      "file": "viewerApp/src/main/kotlin/com/shamim/remotemonitor/viewer/MultiProviderTranscriber.kt",
+      "command": "./gradlew :viewerApp:compileDebugKotlin --offline -q",
+      "exit_code": 0,
+      "output_snippet": "(clean compile, no output on success)",
+      "status": "PASS"
+    },
+    {
+      "file": "shared/test/DistilledHintsEngineTest.kt",
+      "command": "./gradlew :shared:testAndroidHostTest --offline --rerun-tasks -q",
+      "exit_code": 0,
+      "output_snippet": "242 tests completed, 1 failed -> fixed sparse-span unknown-duration bug -> EXIT=0, no failures",
+      "status": "PASS"
+    },
+    {
+      "file": "motion-logger/audio-transcriber.js",
+      "command": "node --input-type=module --check < audio-transcriber.js",
+      "exit_code": 0,
+      "output_snippet": "(clean syntax check, no output on success)",
+      "status": "PASS"
+    },
+    {
+      "file": "shared/src/analysis/DistilledHintsEngine.kt",
+      "command": "Python mirror of phantom-filter logic against real adaptive_hints_export.json",
+      "exit_code": 0,
+      "output_snippet": "repetition ratio 0.20 below 0.45 -> phantom; sparse span 10.0s with 1 tokens -> phantom; [crying] match -> phantom; real Bengali speech passes",
+      "status": "PASS"
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-package com.example.remotemonitor.analysis
+package com.shamim.remotemonitor.analysis
 
 import kotlin.math.exp
 import kotlin.math.log10
@@ -24,15 +24,15 @@ class VadUtterance(
 
 /**
  * Pure-Kotlin Hysteresis Speech VAD tuned specifically for quiet Bengali-English code-switched speech.
- *
+
  * Uses dual-threshold hysteresis + pre/post padding so whispered Bengali starts and soft endings
  * are captured intact while natural pauses during code-switching do not split utterances prematurely:
- * - `startThreshold = 0.32f`
+ * - `startThreshold = 0.28f` (lowered from 0.32f: Bengali consonants are softer/lower-energy, so we start listening sooner)
  * - `endThreshold = 0.18f`
  * - `minSpeechDurationMs = 250`
- * - `minSilenceDurationMs = 700`
+ * - `minSilenceDurationMs = 1000` (raised from 700: Bengali mid-sentence pauses naturally run 0.7–1.1s; 1000ms prevents splitting on typical pauses and avoids context-less fragments that ASR mistranscribes)
  * - `speechPadMs = 400`
- * - `maxUtteranceMs = 15_000`
+ * - `maxUtteranceMs = 15_000` (transcription callers pass 30s; 15s hard-cuts long sentences mid-word)
  */
 class HysteresisSpeechVad(
     private val sampleRate: Int = 16_000,
@@ -51,8 +51,11 @@ class HysteresisSpeechVad(
     private val postRollFrames = maxOf(1, (speechPadMs / frameMs).toInt())
     private val maxUtteranceFrames = maxOf(minSpeechFrames + 4, (maxUtteranceMs / frameMs).toInt())
 
-    // Stateful 80 Hz 2nd-order Butterworth HPF for streaming Path B frame scoring
+    // Stateful 80 Hz HPF + cascaded 4.0 kHz LPF so VAD energy, ZCR, and adaptive noise floor
+    // track true speech (80–4000 Hz) and stay blind to 4.2–8 kHz outdoor cricket chirping.
     private val hpf80 = AudioDsp.BiquadHighPass80Hz(sampleRate)
+    private val lpf4kStage1 = AudioDsp.BiquadLowPass(sampleRate, cutoffHz = 4_000.0)
+    private val lpf4kStage2 = AudioDsp.BiquadLowPass(sampleRate, cutoffHz = 4_000.0)
 
     private val residualRaw = ShortArray(frameSamples)
     private var residualLen = 0
@@ -86,9 +89,16 @@ class HysteresisSpeechVad(
     var isSpeechActive: Boolean = false
         private set
 
+    var rejectedCount: Int = 0
+        private set
+
+    var onVadTelemetry: ((utteranceStart: Long, utteranceEnd: Long, peakProb: Float, snrOverFloor: Float, rejectedCount: Int) -> Unit)? = null
+
     @Synchronized
     fun reset() {
         hpf80.reset()
+        lpf4kStage1.reset()
+        lpf4kStage2.reset()
         residualLen = 0
         preRollQueue.clear()
         inSpeech = false
@@ -102,6 +112,7 @@ class HysteresisSpeechVad(
         smoothedProb = 0f
         lastFrameProbability = 0f
         isSpeechActive = false
+        rejectedCount = 0
     }
 
     /**
@@ -165,11 +176,13 @@ class HysteresisSpeechVad(
         var prevSign = 0
         for (i in 0 until frameSamples) {
             val hp = hpf80.processSample(rawFrame[i] / 32768f)
-            val d = hp.toDouble()
+            val speechSample = lpf4kStage2.processSample(lpf4kStage1.processSample(hp))
+            val d = speechSample.toDouble()
             sumSq += d * d
-            fftRe[i] = d * fftWindow[i]
+            // Keep FFT on raw HPF signal so we can explicitly inspect 4–8 kHz cricket energy too.
+            fftRe[i] = hp.toDouble() * fftWindow[i]
             fftIm[i] = 0.0
-            val sign = if (hp >= 0f) 1 else -1
+            val sign = if (speechSample >= 0f) 1 else -1
             if (prevSign != 0 && sign != prevSign) crossings++
             prevSign = sign
         }
@@ -184,13 +197,14 @@ class HysteresisSpeechVad(
             noiseFloorInitialized = true
         }
 
-        // Compute spectral speech-band ratio (250 Hz – 3600 Hz) vs full 80 Hz – 8 kHz band
+        // Compute spectral speech-band ratio (250 Hz – 3600 Hz) while isolating 4–8 kHz crickets
+        // so loud outdoor crickets neither trigger false VAD starts nor suppress quiet distant voices.
         SignalFft.fftInPlace(fftRe, fftIm)
         val binHz = sampleRate.toFloat() / frameSamples.toFloat()
         val half = frameSamples / 2
         var speechBandPower = 0.0
-        var totalBandPower = 0.0
         var subBandPower = 0.0
+        var highBandPower = 0.0
         for (k in 2 until half) {
             val freq = k * binHz
             val magSq = fftRe[k] * fftRe[k] + fftIm[k] * fftIm[k]
@@ -200,15 +214,17 @@ class HysteresisSpeechVad(
             if (freq in 250f..3_600f) {
                 speechBandPower += magSq
             }
-            if (freq >= 80f) {
-                totalBandPower += magSq
+            if (freq >= 4_000f) {
+                highBandPower += magSq
             }
         }
-        val speechRatio = if (totalBandPower > 1e-12) {
-            (speechBandPower / totalBandPower).toFloat().coerceIn(0f, 1f)
+        val speechAndSubPower = speechBandPower + subBandPower
+        val speechRatio = if (speechAndSubPower > 1e-12) {
+            (speechBandPower / speechAndSubPower).toFloat().coerceIn(0f, 1f)
         } else {
             0f
         }
+        val isPureHighBandChirp = highBandPower > speechBandPower * 4.0 && frameDb < -44f
         val zcr = crossings.toFloat() / (frameSamples - 1).toFloat()
 
         // Speech ZCR is typically 0.02..0.42; steady low hum has ZCR < 0.015, high hiss > 0.55
@@ -227,7 +243,7 @@ class HysteresisSpeechVad(
             0f
         }
 
-        val rawProb = if (frameDb < -72f) {
+        val rawProb = if (frameDb < -72f || isPureHighBandChirp) {
             0f
         } else {
             val spectralWeight = (0.35f + 0.65f * speechRatio) * (0.4f + 0.6f * zcrScore)
@@ -295,7 +311,7 @@ class HysteresisSpeechVad(
             trailingSilenceFrames++
         }
 
-        // Enforce max utterance ceiling (15s)
+        // Enforce max utterance ceiling
         if (activeRawFrames.size >= maxUtteranceFrames) {
             return if (speechFrameCount >= minSpeechFrames) {
                 finalizeUtterance(nowUtcMs)
@@ -305,7 +321,7 @@ class HysteresisSpeechVad(
             }
         }
 
-        // End of utterance once silence exceeds minSilenceDurationMs (700ms)
+        // End of utterance once silence exceeds minSilenceDurationMs
         if (trailingSilenceFrames >= minSilenceFrames) {
             return if (speechFrameCount >= minSpeechFrames) {
                 // Trim excess trailing silence beyond postRollFrames (400ms)
@@ -337,6 +353,9 @@ class HysteresisSpeechVad(
         val peakProb = peakProbInUtterance
         val startMs = utteranceStartUtcMs
 
+        val snrOverFloor = peakProb - endThreshold
+        onVadTelemetry?.invoke(startMs, endUtcMs, peakProb, snrOverFloor, rejectedCount)
+
         discardCurrent()
 
         return VadUtterance(
@@ -351,6 +370,9 @@ class HysteresisSpeechVad(
     }
 
     private fun discardCurrent() {
+        if (inSpeech && speechFrameCount < minSpeechFrames) {
+            rejectedCount++
+        }
         inSpeech = false
         isSpeechActive = false
         preRollQueue.clear()
@@ -361,10 +383,10 @@ class HysteresisSpeechVad(
     }
 
     companion object {
-        const val DEFAULT_START_THRESHOLD = 0.32f
+        const val DEFAULT_START_THRESHOLD = 0.28f
         const val DEFAULT_END_THRESHOLD = 0.18f
         const val DEFAULT_MIN_SPEECH_MS = 250
-        const val DEFAULT_MIN_SILENCE_MS = 700
+        const val DEFAULT_MIN_SILENCE_MS = 1000
         const val DEFAULT_SPEECH_PAD_MS = 400
         const val DEFAULT_MAX_UTTERANCE_MS = 15_000
     }

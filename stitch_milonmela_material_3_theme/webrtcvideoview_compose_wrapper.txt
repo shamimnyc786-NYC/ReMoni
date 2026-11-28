@@ -1,0 +1,207 @@
+# WebRTC VideoTrack SurfaceViewRenderer Jetpack Compose Wrapper
+
+This document provides a production-grade, lifecycle-aware Jetpack Compose wrapper for native Android WebRTC (`org.webrtc.SurfaceViewRenderer` / `org.webrtc.VideoTrack`). It bridges native WebRTC video rendering into the **Konnected** Material 3 UI architecture (`KonnectedMilon` viewer app).
+
+---
+
+## 1. Architecture Overview
+
+- **Native WebRTC Component**: `org.webrtc.SurfaceViewRenderer`
+- **Compose Bridge**: `AndroidView` with clean `DisposableEffect` and `LifecycleEventObserver` attachments to release `EglBase.Context` and detach `VideoTrack.removeSink(...)` cleanly to prevent memory leaks and GL context crashes.
+- **Aspect Scaling**: Supports `RendererCommon.ScalingType.SCALE_ASPECT_FIT`, `SCALE_ASPECT_FILL`, and `SCALE_ASPECT_BALANCED`.
+- **Mirroring**: Configurable `mirror` parameter (e.g. for front-facing host camera feeds).
+- **Placeholder & Buffering Overlays**: Integrated M3 overlay shimmer/loading indicator when `videoTrack == null` or during ICE reconnection.
+
+---
+
+## 2. Implementation: `WebRtcVideoView.kt`
+**Target Location**: `com.konnected.milon.ui.components.WebRtcVideoView.kt`
+
+```kotlin
+package com.konnected.milon.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import org.webrtc.EglBase
+import org.webrtc.RendererCommon
+import org.webrtc.SurfaceViewRenderer
+import org.webrtc.VideoTrack
+
+/**
+ * CompositionLocal provider for sharing the application-level EglBase context.
+ */
+val LocalEglBaseContext = compositionLocalOf<EglBase.Context?> { null }
+
+/**
+ * Production-ready WebRTC [SurfaceViewRenderer] wrapper for Jetpack Compose.
+ *
+ * @param videoTrack Active WebRTC [VideoTrack] to render, or null if connecting/buffering.
+ * @param modifier Composable modifier for sizing, clipping, and aspect ratio.
+ * @param eglContext Shared EGL Base Context. If omitted, falls back to [LocalEglBaseContext].
+ * @param mirror Whether to flip video horizontally (useful for front-facing camera feeds).
+ * @param scalingType WebRTC aspect ratio scaling mode (FIT, FILL, or BALANCED).
+ * @param enableHardwareScaler Enables hardware scaling pipeline on supported devices.
+ * @param onFirstFrameRendered Callback fired when the first video frame arrives.
+ */
+@Composable
+fun WebRtcVideoView(
+    videoTrack: VideoTrack?,
+    modifier: Modifier = Modifier,
+    eglContext: EglBase.Context? = LocalEglBaseContext.current,
+    mirror: Boolean = false,
+    scalingType: RendererCommon.ScalingType = RendererCommon.ScalingType.SCALE_ASPECT_FIT,
+    enableHardwareScaler: Boolean = true,
+    onFirstFrameRendered: (() -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isFirstFrameArrived by remember { mutableStateOf(false) }
+
+    // Maintain a single SurfaceViewRenderer instance across recompositions
+    val surfaceViewRenderer = remember {
+        SurfaceViewRenderer(context).apply {
+            setEnableHardwareScaler(enableHardwareScaler)
+        }
+    }
+
+    // Manage EGL initialization & teardown lifecycle
+    DisposableEffect(surfaceViewRenderer, eglContext) {
+        if (eglContext != null) {
+            surfaceViewRenderer.init(
+                eglContext,
+                object : RendererCommon.RendererEvents {
+                    override fun onFirstFrameRendering() {
+                        isFirstFrameArrived = true
+                        onFirstFrameRendered?.invoke()
+                    }
+
+                    override fun onFrameResolutionChanged(
+                        videoWidth: Int,
+                        videoHeight: Int,
+                        rotation: Int
+                    ) {
+                        // Resolution updates can be piped into telemetry state if needed
+                    }
+                }
+            )
+        }
+
+        onDispose {
+            try {
+                surfaceViewRenderer.release()
+            } catch (e: Exception) {
+                // Safeguard against double releases during rapid configuration changes
+            }
+        }
+    }
+
+    // Dynamically update view properties
+    LaunchedEffect(mirror) {
+        surfaceViewRenderer.setMirror(mirror)
+    }
+
+    LaunchedEffect(scalingType) {
+        surfaceViewRenderer.setScalingType(scalingType)
+    }
+
+    // Manage track attachment and detachment
+    DisposableEffect(videoTrack, surfaceViewRenderer) {
+        videoTrack?.addSink(surfaceViewRenderer)
+
+        onDispose {
+            videoTrack?.removeSink(surfaceViewRenderer)
+        }
+    }
+
+    // Pause/Resume rendering based on Android Lifecycle to preserve battery & GPU
+    DisposableEffect(lifecycleOwner, surfaceViewRenderer) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> surfaceViewRenderer.pauseVideo()
+                Lifecycle.Event.ON_RESUME -> surfaceViewRenderer.disableFpsReduction()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    Box(
+        modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerLowest),
+        contentAlignment = Alignment.Center
+    ) {
+        // Native WebRTC SurfaceView
+        AndroidView(
+            factory = { surfaceViewRenderer },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Loading shimmer / buffering indicator
+        AnimatedVisibility(
+            visible = videoTrack == null || !isFirstFrameArrived,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.surfaceContainerLowest),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(
+                    color = MaterialTheme.colorScheme.primary,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(36.dp)
+                )
+            }
+        }
+    }
+}
+```
+
+---
+
+## 3. Integration into `LiveCameraScreen.kt`
+
+To replace the mock box inside `com.konnected.milon.ui.screens.live.LiveCameraScreen`:
+
+```kotlin
+// In LiveCameraScreen.kt
+Box(
+    modifier = Modifier
+        .fillMaxWidth()
+        .aspectRatio(16f / 9f)
+        .clip(MaterialTheme.shapes.large)
+        .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+) {
+    // 1. Native WebRTC Render Layer
+    WebRtcVideoView(
+        videoTrack = state.remoteVideoTrack, // VideoTrack from WebRTC PeerConnection
+        mirror = state.isFrontFacing,
+        scalingType = RendererCommon.ScalingType.SCALE_ASPECT_FIT,
+        modifier = Modifier.fillMaxSize()
+    )
+
+    // 2. HUD Overlays (Stream Duration, Bitrate, Translucent Control Rail)
+    // ... keep existing overlay HUD composables on top ...
+}
+```

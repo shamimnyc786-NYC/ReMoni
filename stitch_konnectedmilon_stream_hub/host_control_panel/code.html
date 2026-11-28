@@ -1,0 +1,352 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Host Control Panel — KonnectedHost</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#8ED5FF',
+        'on-primary': '#00354A',
+        'surface': '#0B1326',
+        'on-surface': '#DAE2FD',
+        'on-surface-variant': '#BDC8D1',
+        'surface-row': '#131B2E',
+        'surface-card': '#171F33',
+        'surface-control': '#222A3D',
+        'outline-variant': '#3E484F',
+        'listening': '#4DE082',
+        'on-listening': '#052E16',
+        'warning': '#FFC42F',
+        'on-warning': '#402D00',
+        'surface-terminal': '#060E20',
+        'error-container': '#93000A',
+        'on-error-container': '#FFDAD6',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"Roboto Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-md': ['28px', { lineHeight: '36px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'headline-sm': ['24px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['20px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '600' }],
+        'mono-xl': ['24px', { lineHeight: '32px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;family=Roboto+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-surface text-on-surface antialiased font-body">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-surface flex flex-col" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Top App Bar: 48x48 circular Back and Settings buttons on #222A3D -->
+    <header class="sticky top-0 z-20 bg-surface/95 backdrop-blur-sm px-page-margin py-gutter-md flex items-center justify-between gap-gutter-sm border-b border-outline-variant/60">
+      <button type="button" aria-label="Back" onclick="window.location.href=&#39;../host-agent-dashboard/HostAgentDashboard.html&#39;" class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-surface-control border border-outline-variant text-on-surface hover:border-primary transition-colors duration-state-change ease-state-change">
+        <span class="material-symbols-outlined text-[24px]" aria-hidden="true">arrow_back</span>
+      </button>
+
+      <div class="flex flex-col items-center text-center">
+        <h1 class="font-title text-title-lg text-on-surface" data-design-text-token="title-lg">Host Control Panel</h1>
+        <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">KonnectedHost · :hostApp</span>
+      </div>
+
+      <button type="button" aria-label="Settings" onclick="window.location.href=&#39;../settings/Settings.html&#39;" class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-surface-control border border-outline-variant text-on-surface hover:border-primary transition-colors duration-state-change ease-state-change">
+        <span class="material-symbols-outlined text-[24px]" aria-hidden="true">settings</span>
+      </button>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 px-page-margin pt-gutter-lg pb-gutter-lg flex flex-col gap-gutter-lg">
+
+      <!-- Pass 1: Hero Host Daemon Card (16px rounded corners, #4DE082 LISTENING • 8765 pill, monospace uptime, 48px toggle) -->
+      <section aria-label="Host Daemon Status">
+        <article class="rounded-lg bg-surface-card border border-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex items-center justify-between gap-gutter-sm">
+            <span id="daemon-status-pill" class="inline-flex items-center gap-gutter-xs h-7 px-gutter-md rounded-full bg-listening text-on-listening font-label text-label-md font-bold tracking-wide">
+              <span class="w-2 h-2 rounded-full bg-on-listening" aria-hidden="true"></span>
+              <span id="daemon-status-text" data-design-text-token="label-md">LISTENING • 8765</span>
+            </span>
+            <span class="font-mono text-mono-md text-on-surface-variant tabular-nums" data-design-text-token="mono-md">04:18:42</span>
+          </div>
+
+          <div class="flex items-center justify-between gap-gutter-md pt-gutter-xs">
+            <div class="flex flex-col gap-gutter-xs">
+              <h2 class="font-title text-title-md text-on-surface" data-design-text-token="title-md">HostMonitorService</h2>
+              <p id="daemon-subtitle" class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">Tailscale &amp; LAN capture daemon active</p>
+            </div>
+
+            <!-- 48px tall primary toggle switch -->
+            <button id="daemon-master-toggle" type="button" role="switch" aria-checked="true" aria-label="Toggle HostMonitorService" class="shrink-0 w-20 h-12 rounded-full bg-primary p-1.5 flex items-center justify-end transition-colors duration-state-change ease-state-change">
+              <span class="w-9 h-9 rounded-full bg-on-primary flex items-center justify-center text-primary">
+                <span id="daemon-toggle-icon" class="material-symbols-outlined text-[20px]" aria-hidden="true">power_settings_new</span>
+              </span>
+            </button>
+          </div>
+        </article>
+      </section>
+
+      <!-- Pass 2: Hardware Capture & Pipeline Toggles (12px rounded #131B2E rows, >=56px height, >=14px labels, 48x48 #8ED5FF/#00354A toggles) -->
+      <section aria-label="Hardware Capture and Pipeline Toggles" class="flex flex-col gap-gutter-sm">
+        <h2 class="font-title text-title-md text-on-surface px-gutter-xs" data-design-text-token="title-md">Hardware &amp; Pipeline</h2>
+
+        <div class="flex flex-col gap-gutter-sm">
+          <!-- Row 1: Camera2 Stream -->
+          <div class="min-h-[56px] rounded-md bg-surface-row border border-outline-variant px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-md min-w-0">
+              <span class="w-10 h-10 rounded-md bg-surface-terminal border border-outline-variant flex items-center justify-center text-primary shrink-0">
+                <span class="material-symbols-outlined text-[20px]" aria-hidden="true">videocam</span>
+              </span>
+              <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Camera2 Stream</span>
+            </div>
+            <button type="button" role="switch" aria-checked="true" aria-label="Toggle Camera2 Stream" class="pipeline-toggle shrink-0 w-12 h-12 rounded-full bg-primary text-on-primary flex items-center justify-center transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">check</span>
+            </button>
+          </div>
+
+          <!-- Row 2: Lens Switch Front/Back (segmented pill) -->
+          <div class="min-h-[56px] rounded-md bg-surface-row border border-outline-variant px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-md min-w-0">
+              <span class="w-10 h-10 rounded-md bg-surface-terminal border border-outline-variant flex items-center justify-center text-listening shrink-0">
+                <span class="material-symbols-outlined text-[20px]" aria-hidden="true">cameraswitch</span>
+              </span>
+              <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Lens Switch</span>
+            </div>
+            <div class="inline-flex items-center gap-gutter-xs shrink-0" role="group" aria-label="Lens Switch Front or Back">
+              <button type="button" data-lens="Front" class="lens-btn min-h-[48px] px-gutter-md rounded-full bg-surface-control text-on-surface-variant font-label text-label-lg inline-flex items-center justify-center transition-colors duration-state-change">
+                <span data-design-text-token="label-lg">Front</span>
+              </button>
+              <button type="button" data-lens="Back" aria-pressed="true" class="lens-btn min-h-[48px] px-gutter-md rounded-full bg-primary text-on-primary font-label text-label-lg inline-flex items-center justify-center transition-colors duration-state-change">
+                <span data-design-text-token="label-lg">Back</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Row 3: Microphone Audio -->
+          <div class="min-h-[56px] rounded-md bg-surface-row border border-outline-variant px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-md min-w-0">
+              <span class="w-10 h-10 rounded-md bg-surface-terminal border border-outline-variant flex items-center justify-center text-primary shrink-0">
+                <span class="material-symbols-outlined text-[20px]" aria-hidden="true">mic</span>
+              </span>
+              <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Microphone Audio</span>
+            </div>
+            <button type="button" role="switch" aria-checked="true" aria-label="Toggle Microphone Audio" class="pipeline-toggle shrink-0 w-12 h-12 rounded-full bg-primary text-on-primary flex items-center justify-center transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">check</span>
+            </button>
+          </div>
+
+          <!-- Row 4: Screen Capture -->
+          <div class="min-h-[56px] rounded-md bg-surface-row border border-outline-variant px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-md min-w-0">
+              <span class="w-10 h-10 rounded-md bg-surface-terminal border border-outline-variant flex items-center justify-center text-primary shrink-0">
+                <span class="material-symbols-outlined text-[20px]" aria-hidden="true">cast</span>
+              </span>
+              <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Screen Capture</span>
+            </div>
+            <button type="button" role="switch" aria-checked="false" aria-label="Toggle Screen Capture" class="pipeline-toggle shrink-0 w-12 h-12 rounded-full bg-surface-control border border-outline-variant text-on-surface-variant flex items-center justify-center transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">power_settings_new</span>
+            </button>
+          </div>
+
+          <!-- Row 5: Forensic Segment Archiver -->
+          <div class="min-h-[56px] rounded-md bg-surface-row border border-outline-variant px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-md min-w-0">
+              <span class="w-10 h-10 rounded-md bg-surface-terminal border border-outline-variant flex items-center justify-center text-listening shrink-0">
+                <span class="material-symbols-outlined text-[20px]" aria-hidden="true">inventory_2</span>
+              </span>
+              <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Forensic Segment Archiver</span>
+            </div>
+            <button type="button" role="switch" aria-checked="true" aria-label="Toggle Forensic Segment Archiver" class="pipeline-toggle shrink-0 w-12 h-12 rounded-full bg-primary text-on-primary flex items-center justify-center transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">check</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Pass 3: H.264 Stream Profile Card with 48px selectable chips -->
+      <section aria-label="H.264 Stream Profile">
+        <article class="rounded-md bg-surface-card border border-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex items-center justify-between gap-gutter-sm">
+            <h2 class="font-title text-title-md text-on-surface" data-design-text-token="title-md">H.264 Stream Profile</h2>
+            <span class="font-mono text-mono-sm text-on-surface-variant" data-design-text-token="mono-sm">Hardware Enc</span>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-gutter-sm" role="radiogroup" aria-label="H.264 Stream Profile">
+            <button type="button" role="radio" aria-checked="false" class="h264-chip min-h-[48px] px-gutter-lg rounded-sm bg-surface-control text-on-surface-variant font-label text-label-lg inline-flex items-center justify-center transition-colors duration-state-change">
+              <span data-design-text-token="label-lg">720p</span>
+            </button>
+            <button type="button" role="radio" aria-checked="true" class="h264-chip min-h-[48px] px-gutter-lg rounded-sm bg-primary text-on-primary font-label text-label-lg inline-flex items-center justify-center transition-colors duration-state-change">
+              <span data-design-text-token="label-lg">1080p</span>
+            </button>
+            <button type="button" role="radio" aria-checked="false" class="h264-chip min-h-[48px] px-gutter-lg rounded-sm bg-surface-control text-on-surface-variant font-label text-label-lg inline-flex items-center justify-center transition-colors duration-state-change">
+              <span data-design-text-token="label-lg">Adaptive Bitrate</span>
+            </button>
+          </div>
+        </article>
+      </section>
+
+    </main>
+
+    <!-- Pass 3: Anchored Bottom Thumb-Zone Actions (two full-width 48px CTAs) -->
+    <footer class="sticky bottom-0 z-30 w-full bg-surface/95 backdrop-blur-md border-t border-outline-variant px-page-margin py-gutter-md flex flex-col gap-gutter-sm">
+      <button id="restart-daemon-btn" type="button" class="w-full min-h-[48px] px-gutter-xl rounded-full bg-primary text-on-primary font-label text-label-lg inline-flex items-center justify-center gap-gutter-sm hover:opacity-90 transition-opacity duration-state-change">
+        <span class="material-symbols-outlined text-[20px]" aria-hidden="true">restart_alt</span>
+        <span id="restart-daemon-label" data-design-text-token="label-lg">Restart Host Daemon</span>
+      </button>
+
+      <button id="emergency-stop-btn" type="button" class="w-full min-h-[48px] px-gutter-xl rounded-full bg-error-container text-on-error-container font-label text-label-lg inline-flex items-center justify-center gap-gutter-sm hover:opacity-90 transition-opacity duration-state-change">
+        <span class="material-symbols-outlined text-[20px]" aria-hidden="true">stop_circle</span>
+        <span id="emergency-stop-label" data-design-text-token="label-lg">Emergency Stop All Streams</span>
+      </button>
+    </footer>
+
+  </div>
+
+  <script>
+    (function () {
+      var masterToggle = document.getElementById('daemon-master-toggle');
+      var statusPill = document.getElementById('daemon-status-pill');
+      var statusText = document.getElementById('daemon-status-text');
+      var subtitle = document.getElementById('daemon-subtitle');
+
+      if (masterToggle && statusPill && statusText && subtitle) {
+        masterToggle.addEventListener('click', function () {
+          var isListening = masterToggle.getAttribute('aria-checked') === 'true';
+          masterToggle.setAttribute('aria-checked', isListening ? 'false' : 'true');
+          masterToggle.classList.toggle('justify-end', !isListening);
+          masterToggle.classList.toggle('justify-start', isListening);
+          masterToggle.classList.toggle('bg-primary', !isListening);
+          masterToggle.classList.toggle('bg-surface-control', isListening);
+          if (isListening) {
+            statusPill.classList.remove('bg-listening', 'text-on-listening');
+            statusPill.classList.add('bg-surface-control', 'text-on-surface-variant');
+            statusText.textContent = 'PAUSED • 8765';
+            subtitle.textContent = 'HostMonitorService paused';
+          } else {
+            statusPill.classList.add('bg-listening', 'text-on-listening');
+            statusPill.classList.remove('bg-surface-control', 'text-on-surface-variant');
+            statusText.textContent = 'LISTENING • 8765';
+            subtitle.textContent = 'Tailscale & LAN capture daemon active';
+          }
+        });
+      }
+
+      document.querySelectorAll('.pipeline-toggle').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var checked = btn.getAttribute('aria-checked') === 'true';
+          btn.setAttribute('aria-checked', checked ? 'false' : 'true');
+          var icon = btn.querySelector('.material-symbols-outlined');
+          if (checked) {
+            btn.classList.remove('bg-primary', 'text-on-primary');
+            btn.classList.add('bg-surface-control', 'border', 'border-outline-variant', 'text-on-surface-variant');
+            if (icon) icon.textContent = 'power_settings_new';
+          } else {
+            btn.classList.add('bg-primary', 'text-on-primary');
+            btn.classList.remove('bg-surface-control', 'border', 'border-outline-variant', 'text-on-surface-variant');
+            if (icon) icon.textContent = 'check';
+          }
+        });
+      });
+
+      var lensBtns = document.querySelectorAll('.lens-btn');
+      lensBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          lensBtns.forEach(function (other) {
+            other.setAttribute('aria-pressed', 'false');
+            other.classList.remove('bg-primary', 'text-on-primary');
+            other.classList.add('bg-surface-control', 'text-on-surface-variant');
+          });
+          btn.setAttribute('aria-pressed', 'true');
+          btn.classList.add('bg-primary', 'text-on-primary');
+          btn.classList.remove('bg-surface-control', 'text-on-surface-variant');
+        });
+      });
+
+      var h264Chips = document.querySelectorAll('.h264-chip');
+      h264Chips.forEach(function (chip) {
+        chip.addEventListener('click', function () {
+          h264Chips.forEach(function (other) {
+            other.setAttribute('aria-checked', 'false');
+            other.classList.remove('bg-primary', 'text-on-primary');
+            other.classList.add('bg-surface-control', 'text-on-surface-variant');
+          });
+          chip.setAttribute('aria-checked', 'true');
+          chip.classList.add('bg-primary', 'text-on-primary');
+          chip.classList.remove('bg-surface-control', 'text-on-surface-variant');
+        });
+      });
+
+      var restartBtn = document.getElementById('restart-daemon-btn');
+      var restartLabel = document.getElementById('restart-daemon-label');
+      if (restartBtn && restartLabel) {
+        restartBtn.addEventListener('click', function () {
+          restartLabel.textContent = 'Restarting HostMonitorService...';
+          setTimeout(function () {
+            restartLabel.textContent = 'Restart Host Daemon';
+          }, 1200);
+        });
+      }
+
+      var stopBtn = document.getElementById('emergency-stop-btn');
+      var stopLabel = document.getElementById('emergency-stop-label');
+      if (stopBtn && stopLabel && statusPill && statusText) {
+        stopBtn.addEventListener('click', function () {
+          statusPill.classList.remove('bg-listening', 'text-on-listening');
+          statusPill.classList.add('bg-error-container', 'text-on-error-container');
+          statusText.textContent = 'STOPPED • 8765';
+          stopLabel.textContent = 'All Streams Stopped';
+          setTimeout(function () {
+            stopLabel.textContent = 'Emergency Stop All Streams';
+          }, 1600);
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

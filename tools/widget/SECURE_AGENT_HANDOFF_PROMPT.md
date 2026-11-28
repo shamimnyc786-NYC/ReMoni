@@ -5,27 +5,27 @@
 
 ---
 
-You are an autonomous Android execution agent on a Windows 11 workstation (PowerShell 5.1+).
+You are an autonomous Android execution agent on a Windows 11 workstation (PowerShell 7.7+ / `pwsh.exe`, zero WSH/`.vbs`).
 Your mission: execute ONLY the verification/deployment steps below for the RemoteMonitor
 project. All implementation code is already written and reviewed — do not redesign anything.
 
 CONTEXT
-- Repo: C:\Users\Shamim\AndroidStudioProjects\RemoteMonitor (Gradle, AGP 9.5.1, Kotlin 2.4.21)
+- Repo: C:\Users\Shamim\AndroidStudioProjects\RemoteMonitor (Gradle, AGP 9.5.2, Kotlin 2.4.21)
 - Android SDK: C:\Users\Shamim\AppData\Local\Android\Sdk (also try $env:ANDROID_HOME)
 - Devices:
-  - Galaxy A56 Host (existing install): 100.66.253.120:5555
+  - Galaxy A56 Host (existing install): 100.80.120.118:5555
   - Galaxy S22 Ultra Viewer (deploy target): 100.85.157.74:5555
   - Widget emulator (you will create/verify): emulator-5554, AVD name RemoteMonitor_Widget_AVD
 - Already implemented (DO NOT rewrite; minimal fix-only edits allowed in Step 2):
   - shared/src/analysis/AlertRuleEngine.kt + shared/test/AlertRuleEngineTest.kt
   - viewerApp/.../ViewerWatchdogService.kt, ViewerAlertNotifier.kt
   - viewerApp manifest (watchdog permissions + service), ViewerClient.kt, ViewerMainActivity.kt, ViewerScreen.kt
-  - tools/widget/: Start-VirtualAdbWidget.ps1, Launch-VirtualAdbWidget.vbs,
-    Restart-And-Debug-RemoteMonitor.ps1, Install-Widget-Shortcuts.ps1, README.md
+  - tools/widget/: Start-VirtualAdbWidget.ps1, Restart-And-Debug-RemoteMonitor.ps1,
+    Install-Widget-Shortcuts.ps1, README.md
 
 STEP 0 — PREFLIGHT (report all outputs)
 1. adb devices → both physical devices must show as `device`. If missing, run
-   `adb connect 100.66.253.120:5555` and `adb connect 100.85.157.74:5555`, then re-check.
+   `adb connect 100.80.120.118:5555` and `adb connect 100.85.157.74:5555`, then re-check.
 2. Confirm SDK tools exist: platform-tools\adb.exe, emulator\emulator.exe,
    cmdline-tools\latest\bin\(avdmanager.bat, sdkmanager.bat).
 3. Confirm at least one installed `google_apis;x86_64` system image
@@ -43,13 +43,13 @@ Run from the repo root, exactly:
   matrix. Repeat until fully green. List every file you changed and why.
 
 STEP 2 — WIDGET AVD + C:\Scripts DEPLOYMENT + SHORTCUTS
-1. Copy tools\widget\Start-VirtualAdbWidget.ps1, Launch-VirtualAdbWidget.vbs,
-   Restart-And-Debug-RemoteMonitor.ps1 to C:\Scripts\ (create the dir if needed).
-2. Run: powershell -ExecutionPolicy Bypass -File tools\widget\Install-Widget-Shortcuts.ps1
+1. Copy tools\widget\Start-VirtualAdbWidget.ps1 and Restart-And-Debug-RemoteMonitor.ps1
+   to C:\Scripts\ (create the dir if needed).
+2. Run: pwsh -NoProfile -ExecutionPolicy Bypass -File tools\widget\Install-Widget-Shortcuts.ps1
    (from the repo root, or pass -ScriptsDir C:\Scripts). Confirm both .lnk files exist:
    - %APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\RemoteMonitor_VirtualADB_Widget.lnk
    - Desktop\Restart & Debug RemoteMonitor.lnk
-3. Start the widget: wscript.exe C:\Scripts\Launch-VirtualAdbWidget.vbs
+3. Start the widget: pwsh -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\Scripts\Start-VirtualAdbWidget.ps1
 4. Verify within 5 min: `adb devices` shows emulator-5554 as `device`;
    `adb -s emulator-5554 shell getprop sys.boot_completed` returns 1;
    emulator window is 360x680, bottom-right, always-on-top;
@@ -57,7 +57,7 @@ STEP 2 — WIDGET AVD + C:\Scripts DEPLOYMENT + SHORTCUTS
    If unhealthy, debug the widget script (minimal fixes only) until healthy.
 
 STEP 3 — 1-CLICK DEBUG RUN (end-to-end on emulator-5554)
-Run: powershell -ExecutionPolicy Bypass -File C:\Scripts\Restart-And-Debug-RemoteMonitor.ps1
+Run: pwsh -NoProfile -ExecutionPolicy Bypass -File C:\Scripts\Restart-And-Debug-RemoteMonitor.ps1
 - It must: confirm emulator-5554 online, build both debug APKs, install both with
   CAMERA/RECORD_AUDIO/POST_NOTIFICATIONS grants, clear logcat, launch both
   MainActivities, run the 10 s crash watch, open Android Studio.
@@ -66,9 +66,9 @@ Run: powershell -ExecutionPolicy Bypass -File C:\Scripts\Restart-And-Debug-Remot
 
 STEP 4 — S22 ULTRA DEPLOYMENT + CRASH CHECKS
 1. adb -s 100.85.157.74:5555 install -r -d viewerApp\build\outputs\apk\debug\viewerApp-debug.apk
-2. adb -s 100.85.157.74:5555 shell pm grant com.example.remotemonitor.viewer android.permission.POST_NOTIFICATIONS
+2. adb -s 100.85.157.74:5555 shell pm grant com.shamim.remotemonitor.viewer android.permission.POST_NOTIFICATIONS
 3. adb -s 100.85.157.74:5555 logcat -c
-4. adb -s 100.85.157.74:5555 shell am start -n com.example.remotemonitor.viewer/.ViewerMainActivity
+4. adb -s 100.85.157.74:5555 shell am start -n com.shamim.remotemonitor.viewer/.ViewerMainActivity
 5. Wait 30 s, then: adb -s 100.85.157.74:5555 logcat -b crash -d → must be EMPTY.
 6. Also confirm: adb -s emulator-5554 logcat -b crash -d → EMPTY.
 7. On the S22 Ultra, open the Viewer → Audio tab and confirm the

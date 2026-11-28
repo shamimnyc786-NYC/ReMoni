@@ -1,0 +1,59 @@
+{
+  "task-id": "adversarial-audit-layer-1-3",
+  "title": "Adversarial end-to-end verification audit — Layers 1-3",
+  "status": "done",
+  "completed_at": "2026-11-22T14:05:00-05:00",
+  "summary": "Read-only audit complete: implementation hygiene, build/test gates, and live connections verified. 5 defects/gaps documented (none code-fixable in this repo; all runtime/external).",
+  "blockers": [],
+  "evidence": [
+    {
+      "file": ".gitignore",
+      "command": "git check-ignore -v transcribe-settings.json .env freellmapi-keys.json .remoni_token",
+      "exit_code": 0,
+      "output_snippet": "all 4 secret files matched (exit 0)",
+      "status": "PASS"
+    },
+    {
+      "file": "androidApp/src/AndroidManifest.xml:72",
+      "command": "grep foregroundServiceType androidApp/src/AndroidManifest.xml",
+      "exit_code": 0,
+      "output_snippet": "foregroundServiceType=\"specialUse|camera|microphone|mediaProjection\"",
+      "status": "PASS"
+    },
+    {
+      "file": "shared/src/analysis/DistilledHintsEngine.kt + MultiProviderTranscriber.kt + TranscriptEnsemble.kt",
+      "command": "./gradlew :shared:testAndroidHostTest :androidApp:testDebugUnitTest :viewerApp:testDebugUnitTest --rerun-tasks --offline",
+      "exit_code": 0,
+      "output_snippet": "BUILD SUCCESSFUL in 57s, 90 actionable tasks; all test XML failures=0 errors=0",
+      "status": "PASS"
+    },
+    {
+      "file": "motion-logger/camera-apk/motion-log-integration/camera_bridge.py:5396",
+      "command": "netstat -ano | grep :(8769|8770|8771|8772|31415)",
+      "exit_code": 0,
+      "output_snippet": "8769/8770-8772 LISTENING on 127.0.0.1 PID 2912; 31415 LISTENING on 0.0.0.0 PIDs 16772/14488",
+      "status": "PASS"
+    },
+    {
+      "file": "motion-logger port 8769",
+      "command": "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8769/",
+      "exit_code": 0,
+      "output_snippet": "HTTP 200 (root SPA serves without token - by design; mutations require X-Motion-Token)",
+      "status": "PASS"
+    },
+    {
+      "file": "FreeLLMAPI 31415 /v1/models",
+      "command": "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:31415/v1/models",
+      "exit_code": 0,
+      "output_snippet": "HTTP 401 (auth enforced) but bound to 0.0.0.0 - external server, out of repo scope",
+      "status": "BLOCKED"
+    },
+    {
+      "file": "ADB devices",
+      "command": "adb devices -l",
+      "exit_code": 0,
+      "output_snippet": "A56 100.66.253.120:5555 device; emulator-5554 device; S22 Ultra 100.82.179.15 NOT present (Samsung 100.85.157.74 online instead)",
+      "status": "BLOCKED"
+    }
+  ]
+}
