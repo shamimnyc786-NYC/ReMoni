@@ -116,6 +116,12 @@ class DistilledHintsEngineTest {
     }
 
     @Test
+    fun phantomFilterTokenizesBengaliWithMatrasWithoutShattering() {
+        val verdict = PhantomHallucinationFilter.verdict("বাংলাদেশ", 2.0f, emptyList())
+        assertFalse(verdict.isPhantom)
+    }
+
+    @Test
     fun refinementSchemaAcceptsValidJson() {
         val json = """{"origin":"FOREGROUND_SPEECH","speaker_hint":"UNKNOWN","bn_verbatim":"না কি","en_translation":"what not","confidence":0.92,"ambiguity_note":null}"""
         val seg = DistilledHintsEngine.parseAndValidateRefinement(json)
@@ -127,6 +133,26 @@ class DistilledHintsEngineTest {
         assertEquals("what not", s.enTranslation)
         assertEquals(0.92f, s.confidence, 0.001f)
         assertNull(s.ambiguityNote)
+    }
+
+    @Test
+    fun refinementSchemaAcceptsJsonWithMarkdownFences() {
+        val fencedJson = """
+            ```json
+            {
+              "origin": "FOREGROUND_SPEECH",
+              "speaker_hint": "speaker_1",
+              "bn_verbatim": "হ্যালো",
+              "en_translation": "hello",
+              "confidence": 0.95,
+              "ambiguity_note": null
+            }
+            ```
+        """.trimIndent()
+        val seg = DistilledHintsEngine.parseAndValidateRefinement(fencedJson)
+        assertNotNull(seg)
+        assertEquals("হ্যালো", seg.bnVerbatim)
+        assertEquals("hello", seg.enTranslation)
     }
 
     @Test

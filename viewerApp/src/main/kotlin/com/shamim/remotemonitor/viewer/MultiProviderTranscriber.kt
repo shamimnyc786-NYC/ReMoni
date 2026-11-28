@@ -494,15 +494,26 @@ class MultiProviderTranscriber(context: Context) {
         // household words are spelled exactly instead of drifting to Hindi/English phonetics.
         val effectiveLanguageMode = TranscriptLanguageMode.BENGALI_ONLY
         val history = snapshotContext(config.contextCarryoverEnabled)
+        val lowSnrClip = gated.speechBandRmsDb < -45f || gated.humDetected || gated.cricketsDetected || effectiveVadPeakProb < 0.5f
+        val resolvedHints = resolveAsrHints(
+            suppliedHints = adaptiveHints,
+            suppliedVocabulary = vocabularyKeywords,
+            fallbackHints = DistilledHintsEngine.buildCalibrationContextXml(distilledHints, calibrationPack),
+            fallbackVocabulary = distilledHints.topBengaliVocab,
+            history = history,
+            negativeSamples = distilledHints.negativeHallucinationSamples,
+            lowSnrClip = lowSnrClip,
+        )
+
         // Chat-audio engines (incl. the Bengali Omni route) need the same adaptive
         // vocabulary hints as Gemini; previously only the Gemini prompt carried them.
         val audioSystemPrompt = TranscriptConsensus.buildAudioSystemPrompt(
             languageMode = effectiveLanguageMode,
-            adaptiveHints = adaptiveHints,
+            adaptiveHints = resolvedHints.adaptiveHints,
         )
         val geminiSystemPrompt = TranscriptConsensus.buildAudioSystemPrompt(
             languageMode = effectiveLanguageMode,
-            adaptiveHints = adaptiveHints,
+            adaptiveHints = resolvedHints.adaptiveHints,
         )
         val audioPrompt = TranscriptConsensus.buildAudioPrompt(
             durationSeconds = gated.trimmedSeconds,
@@ -520,11 +531,7 @@ class MultiProviderTranscriber(context: Context) {
                 recentContext = emptyList(),
             )
         }
-        val whisperPrompt = TranscriptConsensus.buildWhisperContextPrompt(
-            languageMode = effectiveLanguageMode,
-            recentContext = history,
-            vocabularyTerms = vocabularyKeywords,
-        )
+        val whisperPrompt = resolvedHints.whisperPrompt
 
         val bengaliClip = PreparedAudioClip(
             cleanAsrWav = speechBoostedWav,
@@ -536,10 +543,8 @@ class MultiProviderTranscriber(context: Context) {
             audioPrompt = audioPrompt,
             audioPromptNoContext = audioPromptNoContext,
             whisperPrompt = whisperPrompt,
-            // Wire distilled Bengali vocab into Whisper initial_prompt via keywords, and the
-            // XML-fenced calibration context into LLM prompts when the caller didn't supply them.
-            adaptiveHints = adaptiveHints.ifBlank { DistilledHintsEngine.buildCalibrationContextXml(distilledHints, calibrationPack) },
-            vocabularyKeywords = vocabularyKeywords.takeIf { it.isNotEmpty() } ?: distilledHints.topBengaliVocab,
+            adaptiveHints = resolvedHints.adaptiveHints,
+            vocabularyKeywords = resolvedHints.vocabulary,
             recentContext = history,
             vadPeakProb = effectiveVadPeakProb,
             durationSec = gated.trimmedSeconds,
