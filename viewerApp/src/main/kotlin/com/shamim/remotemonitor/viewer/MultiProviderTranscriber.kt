@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import androidx.core.content.edit
+import java.io.File
 import com.shamim.remotemonitor.analysis.AudioDsp
 import com.shamim.remotemonitor.analysis.CalibrationPackLoader
 import com.shamim.remotemonitor.analysis.DistilledHintsEngine
@@ -148,9 +149,43 @@ class MultiProviderTranscriber(context: Context) {
     private val resolvedGeminiModelOverrides = ConcurrentHashMap<String, String>()
     private val speakerIdentifier = SpeakerIdentifier()
     /** Lazily loads distilled household hints (gracefully empty if the distilled artifact is not on-device). */
-    private val distilledHints by lazy { DistilledHintsEngine.loadHints() }
+    private val distilledHints by lazy {
+        val overrideFile = File(appContext.filesDir, "distilled/adaptive_hints_export.json")
+        val rawOverride = runCatching { overrideFile.readText(Charsets.UTF_8) }.getOrNull()
+        val hints = if (!rawOverride.isNullOrBlank()) {
+            DistilledHintsEngine.loadHintsFromText(rawOverride, overrideFile.absolutePath)
+        } else {
+            val assetRaw = runCatching {
+                appContext.assets.open("distilled/adaptive_hints_export.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            }.getOrNull()
+            if (!assetRaw.isNullOrBlank()) {
+                DistilledHintsEngine.loadHintsFromText(assetRaw, "asset:distilled/adaptive_hints_export.json")
+            } else {
+                DistilledHintsEngine.loadHints()
+            }
+        }
+        Log.i(TAG, "Loaded distilledHints: sourcePath=${hints.sourcePath}, topBengaliVocab.size=${hints.topBengaliVocab.size}, negativeHallucinationSamples.size=${hints.negativeHallucinationSamples.size}")
+        hints
+    }
     /** Lazily loads the few-shot Bengali calibration pack (gracefully empty if not on-device). */
-    private val calibrationPack by lazy { CalibrationPackLoader.loadPack() }
+    private val calibrationPack by lazy {
+        val overrideFile = File(appContext.filesDir, "distilled/few_shot_calibration_pack.md")
+        val rawOverride = runCatching { overrideFile.readText(Charsets.UTF_8) }.getOrNull()
+        val pack = if (!rawOverride.isNullOrBlank()) {
+            CalibrationPackLoader.loadPackFromText(rawOverride, overrideFile.absolutePath)
+        } else {
+            val assetRaw = runCatching {
+                appContext.assets.open("distilled/few_shot_calibration_pack.md").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            }.getOrNull()
+            if (!assetRaw.isNullOrBlank()) {
+                CalibrationPackLoader.loadPackFromText(assetRaw, "asset:distilled/few_shot_calibration_pack.md")
+            } else {
+                CalibrationPackLoader.loadPack()
+            }
+        }
+        Log.i(TAG, "Loaded calibrationPack: sourcePath=${pack.sourcePath}, examples.size=${pack.examples.size}")
+        pack
+    }
     private val recentContextLock = Any()
     private val recentContext = ArrayDeque<String>(4)
 

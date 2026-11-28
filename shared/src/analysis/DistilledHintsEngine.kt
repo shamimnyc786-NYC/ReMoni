@@ -85,15 +85,13 @@ object DistilledHintsEngine {
     private val WHITESPACE_RUN_REGEX = Regex("\\s+")
 
     /** Loads and sanitizes `adaptive_hints_export.json`. Returns an empty hints object if the file is absent/malformed. */
-    fun loadHints(path: String = DEFAULT_HINTS_PATH): DistilledHints {
-        val file = File(path)
-        val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
-        if (raw.isNullOrBlank()) {
-            return emptyHints(path)
+    fun loadHintsFromText(raw: String, sourcePath: String = "memory"): DistilledHints {
+        if (raw.isBlank()) {
+            return emptyHints(sourcePath)
         }
         val parsed = runCatching { SimpleJsonParser(raw).parseValue() }.getOrNull()
         @Suppress("UNCHECKED_CAST")
-        val root = parsed as? Map<String, Any?> ?: return emptyHints(path)
+        val root = parsed as? Map<String, Any?> ?: return emptyHints(sourcePath)
 
         val schemaVersion = ((root["schema_version"] as? Number)?.toInt() ?: 0)
         val generatedAt = (root["generated_at"] as? String) ?: ""
@@ -136,9 +134,18 @@ object DistilledHintsEngine {
             negativeHallucinationSamples = negativeHallucinationSamples,
             knownSpeakers = knownSpeakers,
             quarantineReasonCounts = quarantineReasonCounts,
-            sourcePath = path,
+            sourcePath = sourcePath,
             loadedAtUtcMs = System.currentTimeMillis(),
         )
+    }
+
+    fun loadHints(path: String = DEFAULT_HINTS_PATH): DistilledHints {
+        val file = File(path)
+        val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+        if (raw.isNullOrBlank()) {
+            return emptyHints(path)
+        }
+        return loadHintsFromText(raw, path)
     }
 
     private fun emptyHints(path: String) = DistilledHints(
@@ -389,9 +396,8 @@ object CalibrationPackLoader {
     )
     private val CONTROL_CHAR_REGEX = Regex("""\p{Cc}""")
 
-    fun loadPack(path: String = DEFAULT_CALIBRATION_PACK_PATH): FewShotCalibrationPack {
-        val raw = runCatching { File(path).readText(Charsets.UTF_8) }.getOrNull()
-        if (raw.isNullOrBlank()) return FewShotCalibrationPack(emptyList(), path)
+    fun loadPackFromText(raw: String, sourcePath: String = "memory"): FewShotCalibrationPack {
+        if (raw.isBlank()) return FewShotCalibrationPack(emptyList(), sourcePath)
         val examples = ArrayList<CalibrationExample>()
         for (line in raw.lines()) {
             val m = EXAMPLE_REGEX.matchEntire(line) ?: continue
@@ -402,7 +408,13 @@ object CalibrationPackLoader {
             examples.add(CalibrationExample(parseTimestampMs(m.groupValues[1]), parseTimestampMs(m.groupValues[2]), speaker, bn, en))
             if (examples.size >= MAX_EXAMPLES) break
         }
-        return FewShotCalibrationPack(examples.toList(), path)
+        return FewShotCalibrationPack(examples.toList(), sourcePath)
+    }
+
+    fun loadPack(path: String = DEFAULT_CALIBRATION_PACK_PATH): FewShotCalibrationPack {
+        val raw = runCatching { File(path).readText(Charsets.UTF_8) }.getOrNull()
+        if (raw.isNullOrBlank()) return FewShotCalibrationPack(emptyList(), path)
+        return loadPackFromText(raw, path)
     }
 
     private fun sanitizePackText(s: String): String =
