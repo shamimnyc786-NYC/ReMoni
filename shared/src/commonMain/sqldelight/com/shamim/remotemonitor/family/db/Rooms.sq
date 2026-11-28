@@ -1,0 +1,178 @@
+CREATE TABLE rooms (
+  room_id TEXT PRIMARY KEY NOT NULL,
+  display_name TEXT NOT NULL,
+  baseline_low_mid_db REAL,
+  baseline_mid_high_db REAL,
+  baseline_high_db REAL,
+  updated_at_ms INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE room_static_objects (
+  room_id TEXT NOT NULL REFERENCES rooms(room_id) ON DELETE CASCADE,
+  object_label TEXT NOT NULL,
+  added_at_ms INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (room_id, object_label)
+);
+
+CREATE TABLE room_label_aliases (
+  room_id TEXT NOT NULL REFERENCES rooms(room_id) ON DELETE CASCADE,
+  raw_label TEXT NOT NULL,
+  alias TEXT NOT NULL,
+  PRIMARY KEY (room_id, raw_label)
+);
+
+CREATE TABLE memory_counters (
+  counter_key TEXT PRIMARY KEY NOT NULL,
+  counter_value INTEGER NOT NULL DEFAULT 0,
+  updated_at_ms INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE memory_meta (
+  meta_key TEXT PRIMARY KEY NOT NULL,
+  meta_value TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE deleted_rooms (
+  room_id TEXT PRIMARY KEY NOT NULL,
+  deleted_at_ms INTEGER NOT NULL
+);
+
+upsertRoom {
+  INSERT OR IGNORE INTO rooms(room_id, display_name, baseline_low_mid_db, baseline_mid_high_db, baseline_high_db, updated_at_ms)
+  VALUES (:roomId, :displayName, :lowMidDb, :midHighDb, :highDb, :updatedAtMs);
+  UPDATE rooms
+  SET display_name = :displayName,
+      baseline_low_mid_db = :lowMidDb,
+      baseline_mid_high_db = :midHighDb,
+      baseline_high_db = :highDb,
+      updated_at_ms = :updatedAtMs
+  WHERE room_id = :roomId;
+}
+
+selectRoomById:
+SELECT
+  room_id AS roomId,
+  display_name AS displayName,
+  baseline_low_mid_db AS baselineLowMidDb,
+  baseline_mid_high_db AS baselineMidHighDb,
+  baseline_high_db AS baselineHighDb,
+  updated_at_ms AS updatedAtMs
+FROM rooms
+WHERE room_id = :roomId;
+
+selectAllRooms:
+SELECT
+  room_id AS roomId,
+  display_name AS displayName,
+  baseline_low_mid_db AS baselineLowMidDb,
+  baseline_mid_high_db AS baselineMidHighDb,
+  baseline_high_db AS baselineHighDb,
+  updated_at_ms AS updatedAtMs
+FROM rooms
+ORDER BY room_id;
+
+countRooms:
+SELECT COUNT(*) FROM rooms;
+
+deleteRoom:
+DELETE FROM rooms WHERE room_id = :roomId;
+
+touchRoom:
+UPDATE rooms SET updated_at_ms = :updatedAtMs WHERE room_id = :roomId;
+
+updateRoomBaselines:
+UPDATE rooms
+SET baseline_low_mid_db = :lowMidDb,
+    baseline_mid_high_db = :midHighDb,
+    baseline_high_db = :highDb,
+    updated_at_ms = :updatedAtMs
+WHERE room_id = :roomId;
+
+clearRoomMemory:
+UPDATE rooms
+SET baseline_low_mid_db = NULL,
+    baseline_mid_high_db = NULL,
+    baseline_high_db = NULL,
+    updated_at_ms = :updatedAtMs
+WHERE room_id = :roomId;
+
+insertStaticObject:
+INSERT OR REPLACE INTO room_static_objects(room_id, object_label, added_at_ms)
+VALUES (:roomId, :objectLabel, :addedAtMs);
+
+selectStaticObjects:
+SELECT object_label FROM room_static_objects WHERE room_id = :roomId ORDER BY added_at_ms, object_label;
+
+countStaticObjects:
+SELECT COUNT(*) FROM room_static_objects WHERE room_id = :roomId;
+
+deleteStaticObject:
+DELETE FROM room_static_objects WHERE room_id = :roomId AND object_label = :objectLabel;
+
+deleteOldestStaticObjects:
+DELETE FROM room_static_objects
+WHERE room_id = :roomId AND object_label IN (
+  SELECT object_label FROM room_static_objects
+  WHERE room_id = :roomId
+  ORDER BY added_at_ms, object_label
+  LIMIT :overflow
+);
+
+deleteAllStaticObjectsForRoom:
+DELETE FROM room_static_objects WHERE room_id = :roomId;
+
+upsertAlias:
+INSERT OR REPLACE INTO room_label_aliases(room_id, raw_label, alias)
+VALUES (:roomId, :rawLabel, :alias);
+
+selectAliasesForRoom:
+SELECT raw_label AS rawLabel, alias AS alias FROM room_label_aliases WHERE room_id = :roomId;
+
+deleteAllAliasesForRoom:
+DELETE FROM room_label_aliases WHERE room_id = :roomId;
+
+upsertCounter:
+INSERT OR REPLACE INTO memory_counters(counter_key, counter_value, updated_at_ms)
+VALUES (:key, :value, :updatedAtMs);
+
+selectCounter:
+SELECT counter_key AS counterKey, counter_value AS counterValue, updated_at_ms AS updatedAtMs FROM memory_counters WHERE counter_key = :key;
+
+selectCountersUpdatedSince:
+SELECT counter_key AS counterKey, counter_value AS counterValue, updated_at_ms AS updatedAtMs FROM memory_counters WHERE updated_at_ms > :sinceMs ORDER BY updated_at_ms;
+
+upsertMeta:
+INSERT OR REPLACE INTO memory_meta(meta_key, meta_value)
+VALUES (:key, :value);
+
+selectMeta:
+SELECT meta_value FROM memory_meta WHERE meta_key = :key;
+
+selectRoomsUpdatedSince:
+SELECT
+  room_id AS roomId,
+  display_name AS displayName,
+  baseline_low_mid_db AS baselineLowMidDb,
+  baseline_mid_high_db AS baselineMidHighDb,
+  baseline_high_db AS baselineHighDb,
+  updated_at_ms AS updatedAtMs
+FROM rooms
+WHERE updated_at_ms > :sinceMs
+ORDER BY updated_at_ms;
+
+selectDeletedRoomTombstonesSince:
+SELECT room_id AS roomId, deleted_at_ms AS deletedAtMs
+FROM deleted_rooms
+WHERE deleted_at_ms > :sinceMs
+ORDER BY deleted_at_ms;
+
+insertDeletedRoomTombstone:
+INSERT OR REPLACE INTO deleted_rooms(room_id, deleted_at_ms)
+VALUES (:roomId, :deletedAtMs);
+
+deleteDeletedRoomTombstone:
+DELETE FROM deleted_rooms WHERE room_id = :roomId;
+
+selectDeletedRoomTombstone:
+SELECT room_id AS roomId, deleted_at_ms AS deletedAtMs
+FROM deleted_rooms WHERE room_id = :roomId;

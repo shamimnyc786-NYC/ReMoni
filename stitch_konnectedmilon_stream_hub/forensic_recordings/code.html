@@ -1,0 +1,306 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Forensic Recordings — KonnectedMilon</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#D0BCFF',
+        'on-primary': '#381E72',
+        'primary-container': '#4F378B',
+        'on-primary-container': '#EADDFF',
+        'secondary': '#CCC2DC',
+        'on-secondary': '#332D41',
+        'secondary-container': '#4A4458',
+        'on-secondary-container': '#E8DEF8',
+        'tertiary': '#EFB8C8',
+        'on-tertiary': '#492532',
+        'tertiary-container': '#633B48',
+        'on-tertiary-container': '#FFD8E4',
+        'error': '#F2B8B5',
+        'on-error': '#601410',
+        'error-container': '#8C1D18',
+        'on-error-container': '#F9DEDC',
+        'surface': '#141218',
+        'on-surface': '#E6E0E9',
+        'on-surface-variant': '#CAC4D0',
+        'surface-container-low': '#1D1B20',
+        'surface-container': '#211F26',
+        'surface-container-high': '#2B2930',
+        'surface-container-highest': '#36343B',
+        'outline': '#938F99',
+        'outline-variant': '#49454F',
+        'success': '#8DD8A1',
+        'on-success': '#00391C',
+        'success-container': '#00522B',
+        'on-success-container': '#A8F5BC',
+        'warning': '#F5BF48',
+        'on-warning': '#3D2B00',
+        'warning-container': '#5C4200',
+        'on-warning-container': '#FFE08B',
+        'nav-pill-active': '#005046',
+        'on-nav-pill-active': '#66FFE6',
+        'nav-icon-active': '#66FFE6',
+        'dock-surface': '#0D0E11',
+        'caption-primary': '#E3E2E6',
+        'caption-secondary': '#B9CAC5',
+        'telemetry-bg': '#121316',
+        'telemetry-card': '#1F1F23',
+        'telemetry-sheet': '#292A2D',
+        'telemetry-widget': '#1B1B1F',
+        'telemetry-widget-border': '#3F4947',
+        'teal-cta': '#00E5C9',
+        'on-teal-cta': '#003830',
+        'teal-muted': '#344B48',
+        'teal-confidence': '#70FFE5',
+        'failover-bg': '#634000',
+        'failover-text': '#FFDDB5',
+        'failover-progress': '#FFB951',
+        'alert-border': '#FFB4AB',
+        'alert-badge': '#93000A',
+        'status-direct': '#34D399',
+        'on-status-direct': '#022C22',
+        'status-direct-bg': '#064E3B',
+        'status-derp': '#22D3EE',
+        'on-status-derp': '#083344',
+        'status-derp-bg': '#164E63',
+        'status-fallback': '#FBBF24',
+        'on-status-fallback': '#451A03',
+        'status-fallback-bg': '#78350F',
+        'status-reconnecting': '#FDBA74',
+        'on-status-reconnecting': '#431407',
+        'status-reconnecting-bg': '#4A1A06',
+        'status-offline': '#FCA5A5',
+        'on-status-offline': '#450A0A',
+        'status-offline-bg': '#4B1010',
+      },
+      borderRadius: {
+        'xs': '4px',
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '28px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Roboto"', 'sans-serif'],
+        'headline': ['"Roboto"', 'sans-serif'],
+        'title': ['"Roboto"', 'sans-serif'],
+        'body': ['"Roboto"', 'sans-serif'],
+        'label': ['"Roboto"', 'sans-serif'],
+        'mono': ['"Roboto Mono"', 'monospace'],
+        'caption': ['"Noto Sans Bengali"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-sm': ['36px', { lineHeight: '44px', letterSpacing: '0px', fontWeight: '400' }],
+        'display-sm-mobile': ['32px', { lineHeight: '40px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-lg': ['32px', { lineHeight: '40px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-md': ['28px', { lineHeight: '36px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-sm': ['24px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-lg': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0.15px', fontWeight: '500' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0.5px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0.25px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.4px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.5px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '16px', letterSpacing: '0.5px', fontWeight: '500' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'caption-en': ['16px', { lineHeight: '24px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'caption-bn': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '250ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&amp;family=Roboto+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-telemetry-bg text-on-surface antialiased">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-telemetry-bg flex flex-col" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Top App Bar -->
+    <header class="sticky top-0 z-20 bg-telemetry-bg/95 backdrop-blur-sm px-page-margin py-gutter-md flex items-center justify-between gap-gutter-sm border-b border-outline-variant/40">
+      <div class="flex items-center gap-gutter-sm">
+        <button type="button" aria-label="Back" onclick="window.location.href=&#39;../host/Host.html&#39;" class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-telemetry-card text-on-surface hover:bg-surface-container-highest transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[24px]" aria-hidden="true">arrow_back</span>
+        </button>
+        <div class="flex flex-col">
+          <h1 class="font-title text-title-lg text-on-surface" data-design-text-token="title-lg">Forensic Recordings</h1>
+          <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">18 Segments · 1.4 GB</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="flex-1 px-page-margin pt-gutter-lg pb-gutter-xl flex flex-col gap-gutter-lg">
+
+      <!-- Horizontal Filter Bar of 48px-tall Chips (#005046 selected fills) -->
+      <nav aria-label="Segment Filters" class="flex items-center gap-gutter-sm overflow-x-auto pb-1">
+        <button type="button" data-filter="all" class="filter-chip min-h-[48px] px-gutter-lg rounded-full bg-nav-pill-active text-on-nav-pill-active font-label text-label-md shrink-0 transition-colors duration-state-change" data-design-text-token="label-md">All</button>
+        <button type="button" data-filter="motion" class="filter-chip min-h-[48px] px-gutter-lg rounded-full bg-telemetry-card border border-outline-variant text-on-surface-variant font-label text-label-md shrink-0 hover:text-on-surface transition-colors duration-state-change" data-design-text-token="label-md">Motion</button>
+        <button type="button" data-filter="speech" class="filter-chip min-h-[48px] px-gutter-lg rounded-full bg-telemetry-card border border-outline-variant text-on-surface-variant font-label text-label-md shrink-0 hover:text-on-surface transition-colors duration-state-change" data-design-text-token="label-md">Speech</button>
+        <button type="button" data-filter="quarantined" class="filter-chip min-h-[48px] px-gutter-lg rounded-full bg-telemetry-card border border-outline-variant text-on-surface-variant font-label text-label-md shrink-0 hover:text-on-surface transition-colors duration-state-change" data-design-text-token="label-md">Quarantined</button>
+      </nav>
+
+      <!-- Vertical Event Cards List (16px-rounded #1F1F23) -->
+      <section aria-label="Recorded Forensic Segments" class="flex flex-col gap-gutter-md">
+
+        <!-- Card 1 -->
+        <article data-tags="motion speech" class="segment-card rounded-lg bg-telemetry-card border border-outline-variant p-gutter-md flex items-center gap-gutter-md">
+          <div class="w-20 h-20 rounded-md bg-dock-surface overflow-hidden shrink-0 border border-outline-variant/50">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrDv_6b3wEFxzHiN-bNkvuwKxdAXP9Djxkv0dxR-4d9ZtM1un1Ac9qsM4K9cSUOpDf9BQdob6VZ2SRcK_LPnPS7GBy4k2RtdrJuEi1hK2OQb1SmhFCR9SrbbTdJxLrzu_m2lIuouUqIzrpc9cLaG2MksvTHnWoH0AIl8Q4U6ETeXYecqPwnaAkUpbuwcI9ti2bT_sHMtMqzQreLQzEf6HFjf1g2spVIm6d2kN_03QZQCUcdYtsA1AVEijA" alt="Front Porch Segment" class="w-full h-full object-cover">
+          </div>
+          <div class="flex-1 min-w-0 flex flex-col gap-gutter-xs">
+            <div class="flex items-center gap-gutter-xs flex-wrap">
+              <span class="inline-flex items-center h-6 px-gutter-sm rounded-sm bg-nav-pill-active text-on-nav-pill-active font-label text-label-sm" data-design-text-token="label-sm">MOTION</span>
+              <span class="inline-flex items-center h-6 px-gutter-sm rounded-sm bg-teal-muted text-caption-primary font-label text-label-sm" data-design-text-token="label-sm">SPEECH</span>
+            </div>
+            <h2 class="font-title text-title-sm text-on-surface truncate" data-design-text-token="title-sm">Front Porch Bullet</h2>
+            <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">18:02:44 · 00:38</span>
+          </div>
+          <div class="flex items-center gap-gutter-xs shrink-0">
+            <button type="button" aria-label="Play segment" aria-pressed="false" class="play-btn w-12 h-12 rounded-full bg-teal-cta text-on-teal-cta flex items-center justify-center hover:opacity-90 transition-opacity duration-state-change">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">play_arrow</span>
+            </button>
+            <button type="button" aria-label="Export WAV or MP4" class="export-btn w-12 h-12 rounded-full bg-dock-surface border border-outline-variant text-on-surface flex items-center justify-center hover:border-teal-cta transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">download</span>
+            </button>
+          </div>
+        </article>
+
+        <!-- Card 2 -->
+        <article data-tags="speech" class="segment-card rounded-lg bg-telemetry-card border border-outline-variant p-gutter-md flex items-center gap-gutter-md">
+          <div class="w-20 h-20 rounded-md bg-dock-surface overflow-hidden shrink-0 border border-outline-variant/50">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrDsvKn9t3hU35KgAuO3D0ZSzx_vP4lkEgGDuaW9JlKzZBwf1YMbGkDvTTzHMqOfzAhWt4PPlKGAL6lHTpaSfsAeUsQ0UQrfw1pbX5Q_CYp2n-yueiv3qqjM1elQK7ewFfv0yH2fC5sNQmfoaMgyeFGenJURBDN3-AMRM11iMHA4qYwYkG5iOOInuXPuS7nRgC3HDvfDZy-sHqhW5HiPVDMLRnM0IA4ENebJ8uAK2yliIs_hJrjlTmPF0Q" alt="Living Room Segment" class="w-full h-full object-cover">
+          </div>
+          <div class="flex-1 min-w-0 flex flex-col gap-gutter-xs">
+            <div class="flex items-center gap-gutter-xs flex-wrap">
+              <span class="inline-flex items-center h-6 px-gutter-sm rounded-sm bg-teal-muted text-caption-primary font-label text-label-sm" data-design-text-token="label-sm">SPEECH</span>
+            </div>
+            <h2 class="font-title text-title-sm text-on-surface truncate" data-design-text-token="title-sm">Living Room PTZ</h2>
+            <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">17:48:10 · 01:12</span>
+          </div>
+          <div class="flex items-center gap-gutter-xs shrink-0">
+            <button type="button" aria-label="Play segment" aria-pressed="false" class="play-btn w-12 h-12 rounded-full bg-teal-cta text-on-teal-cta flex items-center justify-center hover:opacity-90 transition-opacity duration-state-change">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">play_arrow</span>
+            </button>
+            <button type="button" aria-label="Export WAV or MP4" class="export-btn w-12 h-12 rounded-full bg-dock-surface border border-outline-variant text-on-surface flex items-center justify-center hover:border-teal-cta transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">download</span>
+            </button>
+          </div>
+        </article>
+
+        <!-- Card 3 -->
+        <article data-tags="quarantined" class="segment-card rounded-lg bg-telemetry-card border border-outline-variant p-gutter-md flex items-center gap-gutter-md">
+          <div class="w-20 h-20 rounded-md bg-dock-surface overflow-hidden shrink-0 border border-outline-variant/50">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrD0QbvpsTrHXnEiowqT4id8t9dIp2EGHKOiOzaSDomPlYMQe1k13iw-8jm911jstk_cuVMV6Ay_jZ_Hw1jWtqgOnXuRL3skDvl5ck4ZY1OUMVMBTuTV8ItHIbvJulRJpQy_JYRP-3mEoTCFQakT6F33PEl-ysilgJE84pDTvO29xUCwZyHx0atQQIoITrgXgTiU8IU0r3NsR__qY1FmQ_sNCNqydhk-9szsRzy7cD3s2qQtMSGlb1Ohmq1M" alt="Garage Turret Segment" class="w-full h-full object-cover">
+          </div>
+          <div class="flex-1 min-w-0 flex flex-col gap-gutter-xs">
+            <div class="flex items-center gap-gutter-xs flex-wrap">
+              <span class="inline-flex items-center h-6 px-gutter-sm rounded-sm bg-alert-badge text-on-error-container font-label text-label-sm" data-design-text-token="label-sm">QUARANTINED</span>
+            </div>
+            <h2 class="font-title text-title-sm text-on-surface truncate" data-design-text-token="title-sm">Garage Turret</h2>
+            <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">16:15:02 · 00:24</span>
+          </div>
+          <div class="flex items-center gap-gutter-xs shrink-0">
+            <button type="button" aria-label="Play segment" aria-pressed="false" class="play-btn w-12 h-12 rounded-full bg-teal-cta text-on-teal-cta flex items-center justify-center hover:opacity-90 transition-opacity duration-state-change">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">play_arrow</span>
+            </button>
+            <button type="button" aria-label="Export WAV or MP4" class="export-btn w-12 h-12 rounded-full bg-dock-surface border border-outline-variant text-on-surface flex items-center justify-center hover:border-teal-cta transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">download</span>
+            </button>
+          </div>
+        </article>
+
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      var chips = document.querySelectorAll('.filter-chip');
+      var cards = document.querySelectorAll('.segment-card');
+      chips.forEach(function (chip) {
+        chip.addEventListener('click', function () {
+          var filter = chip.getAttribute('data-filter');
+          chips.forEach(function (c) {
+            c.classList.remove('bg-nav-pill-active', 'text-on-nav-pill-active');
+            c.classList.add('bg-telemetry-card', 'border', 'border-outline-variant', 'text-on-surface-variant');
+          });
+          chip.classList.add('bg-nav-pill-active', 'text-on-nav-pill-active');
+          chip.classList.remove('bg-telemetry-card', 'border', 'border-outline-variant', 'text-on-surface-variant');
+          cards.forEach(function (card) {
+            var tags = (card.getAttribute('data-tags') || '').split(' ');
+            card.classList.toggle('hidden', filter !== 'all' && tags.indexOf(filter) === -1);
+          });
+        });
+      });
+
+      var playBtns = document.querySelectorAll('.play-btn');
+      playBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var wasPlaying = btn.getAttribute('aria-pressed') === 'true';
+          playBtns.forEach(function (b) {
+            b.setAttribute('aria-pressed', 'false');
+            var i = b.querySelector('.material-symbols-outlined');
+            if (i) i.textContent = 'play_arrow';
+          });
+          if (!wasPlaying) {
+            btn.setAttribute('aria-pressed', 'true');
+            var icon = btn.querySelector('.material-symbols-outlined');
+            if (icon) icon.textContent = 'pause';
+          }
+        });
+      });
+
+      document.querySelectorAll('.export-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var icon = btn.querySelector('.material-symbols-outlined');
+          if (!icon) return;
+          icon.textContent = 'check';
+          btn.classList.add('border-teal-cta', 'text-teal-cta');
+          setTimeout(function () {
+            icon.textContent = 'download';
+            btn.classList.remove('border-teal-cta', 'text-teal-cta');
+          }, 1200);
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>

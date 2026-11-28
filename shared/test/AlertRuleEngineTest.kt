@@ -1,12 +1,12 @@
-package com.example.remotemonitor
+package com.shamim.remotemonitor
 
-import com.example.remotemonitor.analysis.AlertCategory
-import com.example.remotemonitor.analysis.AlertRuleEngine
-import com.example.remotemonitor.analysis.AmbientDriftEvent
-import com.example.remotemonitor.analysis.AudioSourceType
-import com.example.remotemonitor.analysis.DriftFrequencyBand
-import com.example.remotemonitor.analysis.StructuredTranscriptEvent
-import com.example.remotemonitor.analysis.ViewerAlertConfig
+import com.shamim.remotemonitor.analysis.AlertCategory
+import com.shamim.remotemonitor.analysis.AlertRuleEngine
+import com.shamim.remotemonitor.analysis.AmbientDriftEvent
+import com.shamim.remotemonitor.analysis.AudioSourceType
+import com.shamim.remotemonitor.analysis.DriftFrequencyBand
+import com.shamim.remotemonitor.analysis.StructuredTranscriptEvent
+import com.shamim.remotemonitor.analysis.ViewerAlertConfig
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -242,5 +242,29 @@ class AlertRuleEngineTest {
 
         engine.resetCooldowns()
         assertNotNull(engine.evaluateHostOffline("Galaxy A56", config, nowMs = 55_000L))
+    }
+
+    @Test
+    fun ambientDriftSuppressesSteadyCricketChirpingAlerts() {
+        val engine = AlertRuleEngine()
+        val cricketDrift = AmbientDriftEvent(
+            timestampUtcMs = 10_000L,
+            timestampIso = "2026-11-24T12:00:00Z",
+            band = DriftFrequencyBand.HIGH,
+            baselineDb = -52f,
+            currentDb = -36f,
+            deltaDb = 16f,
+            zScore = 4.5f,
+            acousticClass = "crickets_or_high_tonal_chirp",
+            confidence = 0.90f,
+        )
+        assertNull(
+            engine.evaluateAmbientDrift(
+                cricketDrift,
+                ViewerAlertConfig(alertOnAmbientDrift = true),
+                nowMs = 10_000L,
+            ),
+            "Outdoor cricket chirping must not spam ambient drift alerts",
+        )
     }
 }

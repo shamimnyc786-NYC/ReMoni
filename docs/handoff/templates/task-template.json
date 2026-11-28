@@ -1,0 +1,13 @@
+{
+  "task-id": "<your-task-id>",
+  "title": "<human-readable title>",
+  "owner": "<your-agent-id>",
+  "status": "claimed",
+  "created_at": "<ISO-8601 UTC>",
+  "updated_at": "<ISO-8601 UTC>",
+  "completed_at": null,
+  "files": [],
+  "evidence_ref": "completion-signals/<your-task-id>.json",
+  "blockers": [],
+  "notes": "<context for the next agent>"
+}

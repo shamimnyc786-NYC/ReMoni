@@ -1,4 +1,4 @@
-package com.example.remotemonitor.analysis
+package com.shamim.remotemonitor.analysis
 
 import java.time.Instant
 import java.time.ZoneOffset
@@ -85,13 +85,33 @@ class AmbientDriftObserver(
         RollingBandStats(baselineCapacity)
     }
     private val lastAlertMsByBand = HashMap<DriftFrequencyBand, Long>()
+    private var steadyCricketStreak: Int = 0
+    private var lastHighBandFlatness: Float = 1f
 
     @Synchronized
     fun reset() {
         accumPos = 0
         bandTrackers.values.forEach { it.clear() }
         lastAlertMsByBand.clear()
+        steadyCricketStreak = 0
+        lastHighBandFlatness = 1f
     }
+
+    /**
+     * Returns true when continuous high-frequency tonal cricket/insect chirping (`4–8 kHz`,
+     * low spectral flatness) is active in the steady-state background — even if it started
+     * before baseline calibration and therefore no longer triggers a `+3 dB` drift alert.
+     */
+    @Synchronized
+    fun isSteadyCricketBackgroundActive(): Boolean = steadyCricketStreak >= 2
+
+    /**
+     * Returns the current steady-state ambient background class (currently
+     * `"crickets_or_high_tonal_chirp"` when outdoor crickets are active, else `""`).
+     */
+    @Synchronized
+    fun latestAmbientClass(): String =
+        if (isSteadyCricketBackgroundActive()) "crickets_or_high_tonal_chirp" else ""
 
     /**
      * Restores a saved per-room 3-band FFT baseline immediately upon room switching so
@@ -188,6 +208,17 @@ class AmbientDriftObserver(
             val flatness = (geomMean / maxOf(avgPower, 1e-12)).toFloat().coerceIn(0f, 1f)
             bandPowerDb[band] = db
             bandFlatness[band] = flatness
+        }
+
+        val highDb = bandPowerDb[DriftFrequencyBand.HIGH] ?: -110f
+        val midDb = bandPowerDb[DriftFrequencyBand.MID_HIGH] ?: -110f
+        val highFlatness = bandFlatness[DriftFrequencyBand.HIGH] ?: 1f
+        lastHighBandFlatness = highFlatness
+        val isCricketWindow = highFlatness < 0.28f && highDb >= -64f && highDb >= (midDb - 4f)
+        steadyCricketStreak = if (isCricketWindow) {
+            (steadyCricketStreak + 1).coerceAtMost(10)
+        } else {
+            (steadyCricketStreak - 1).coerceAtLeast(0)
         }
 
         val triggered = ArrayList<AmbientDriftEvent>()

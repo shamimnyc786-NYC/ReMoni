@@ -1,4 +1,4 @@
-package com.example.remotemonitor.host
+package com.shamim.remotemonitor.host
 
 import android.Manifest
 import android.app.NotificationChannel
@@ -16,13 +16,13 @@ import android.os.VibratorManager
 import android.speech.tts.TextToSpeech
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import com.example.remotemonitor.R
-import com.example.remotemonitor.protocol.CameraBrightnessMode
-import com.example.remotemonitor.protocol.CommandAction
-import com.example.remotemonitor.protocol.ForensicSyncProtocol
-import com.example.remotemonitor.protocol.StreamQuality
-import com.example.remotemonitor.protocol.VideoCodecMode
-import com.example.remotemonitor.protocol.WireMessage
+import com.shamim.remotemonitor.R
+import com.shamim.remotemonitor.protocol.CameraBrightnessMode
+import com.shamim.remotemonitor.protocol.CommandAction
+import com.shamim.remotemonitor.protocol.ForensicSyncProtocol
+import com.shamim.remotemonitor.protocol.StreamQuality
+import com.shamim.remotemonitor.protocol.VideoCodecMode
+import com.shamim.remotemonitor.protocol.WireMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -61,6 +61,11 @@ class CommandExecutor(
     private val onFetchForensicSegment: (String, Long) -> Pair<Boolean, String> = { _, _ -> false to "Forensic archive unavailable" },
     private val onAckForensicSegment: suspend (String, String, Boolean) -> Pair<Boolean, String> = { _, _, _ -> false to "Forensic archive unavailable" },
     private val onSetVideoCodec: (VideoCodecMode) -> Pair<Boolean, String> = { mode -> true to "Video codec set to ${mode.label}" },
+    private val onEnrollFaceFromHost: suspend (String, Int?) -> Pair<Boolean, String> = { _, _ -> false to "Face enrollment unavailable" },
+    private val onSetRetentionTtlDays: suspend (Int) -> Pair<Boolean, String> = { _ -> false to "Retention unavailable" },
+    private val onUpdateLinkMetrics: (String) -> Pair<Boolean, String> = { _ -> true to "Link metrics ignored" },
+    private val onRequestDiagnostics: () -> Pair<Boolean, String> = { false to "Diagnostics unavailable" },
+    private val onRequestKeyFrame: () -> Pair<Boolean, String> = { false to "Keyframe request unavailable" },
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -88,7 +93,7 @@ class CommandExecutor(
             CommandAction.SET_CAMERA_LENS -> onSelectCameraSource(command.message)
             CommandAction.SET_CAMERA_ZOOM -> {
                 val zoom = command.message.trim().toFloatOrNull()
-                if (zoom == null || !zoom.isFinite()) {
+                if ((zoom == null) || !zoom.isFinite()) {
                     false to "Invalid camera zoom value: '${command.message.trim()}'"
                 } else {
                     onSetCameraZoom(zoom)
@@ -162,6 +167,27 @@ class CommandExecutor(
                 val mode = VideoCodecMode.fromNameOrDefault(command.message)
                 onSetVideoCodec(mode)
             }
+            CommandAction.ENROLL_FACE_FROM_HOST -> {
+                val parts = command.message.trim().split("|")
+                val memberId = parts.getOrNull(0)?.trim().orEmpty()
+                val trackId = parts.getOrNull(1)?.trim()?.toIntOrNull()
+                if (memberId.isEmpty()) {
+                    false to "Missing member id for face enrollment"
+                } else {
+                    onEnrollFaceFromHost(memberId, trackId)
+                }
+            }
+            CommandAction.SET_RETENTION_TTL_DAYS -> {
+                val days = command.message.trim().toIntOrNull()
+                if (days == null) {
+                    false to "Invalid retention TTL value: '${command.message.trim()}'"
+                } else {
+                    onSetRetentionTtlDays(days)
+                }
+            }
+            CommandAction.UPDATE_LINK_METRICS -> onUpdateLinkMetrics(command.message)
+            CommandAction.REQUEST_DIAGNOSTICS -> onRequestDiagnostics()
+            CommandAction.REQUEST_KEYFRAME -> onRequestKeyFrame()
         }
 
         return WireMessage.CommandAck(
@@ -200,12 +226,7 @@ class CommandExecutor(
                 return false to "Device has no vibrator"
             }
             val pattern = longArrayOf(0, 220, 120, 220)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator.vibrate(pattern, -1)
-            }
+            vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
             true to "Vibrated host device"
         } catch (e: Exception) {
             false to "Vibrate failed: ${e.message ?: "error"}"
@@ -286,8 +307,7 @@ class CommandExecutor(
 
                 val created = TextToSpeech(appContext) { status ->
                     callbackStatus.set(status)
-                    val engine = instanceRef.get()
-                    if (engine != null) {
+                    instanceRef.get()?.let { engine ->
                         finalizeInit(engine, status)
                     }
                 }
@@ -353,14 +373,12 @@ class CommandExecutor(
         val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             ?: return false to "NotificationManager unavailable"
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                ALERT_CHANNEL_ID,
-                "RemoteMonitor Alerts",
-                NotificationManager.IMPORTANCE_HIGH,
-            )
-            manager.createNotificationChannel(channel)
-        }
+        val channel = NotificationChannel(
+            ALERT_CHANNEL_ID,
+            "RemoteMonitor Alerts",
+            NotificationManager.IMPORTANCE_HIGH,
+        )
+        manager.createNotificationChannel(channel)
 
         val text = rawMessage.trim().ifBlank { "Remote ping alert from Viewer" }
         val notification = NotificationCompat.Builder(appContext, ALERT_CHANNEL_ID)

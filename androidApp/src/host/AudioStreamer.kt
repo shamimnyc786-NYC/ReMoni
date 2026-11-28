@@ -1,4 +1,4 @@
-package com.example.remotemonitor.host
+package com.shamim.remotemonitor.host
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -14,10 +14,14 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
-import com.example.remotemonitor.analysis.AudioDsp
-import com.example.remotemonitor.protocol.MonitorEventType
-import com.example.remotemonitor.protocol.MonitorProtocol
-import com.example.remotemonitor.protocol.WireMessage
+import com.shamim.remotemonitor.analysis.AudioDsp
+import com.shamim.remotemonitor.analysis.CapturedEventClip
+import com.shamim.remotemonitor.analysis.EdgeAcousticEvent
+import com.shamim.remotemonitor.analysis.EdgeAcousticPreFilter
+import com.shamim.remotemonitor.analysis.PrePostAudioRingBuffer
+import com.shamim.remotemonitor.protocol.MonitorEventType
+import com.shamim.remotemonitor.protocol.MonitorProtocol
+import com.shamim.remotemonitor.protocol.WireMessage
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -33,10 +37,21 @@ class AudioStreamer(
     private val onSoundEvent: (WireMessage.MonitorEvent) -> Unit,
     private val onStatusChange: (streaming: Boolean, message: String) -> Unit,
     private val onRawArchivePcm: (pcmBytes: ByteArray) -> Unit = {},
+    private val onEdgeAcousticEvent: (EdgeAcousticEvent) -> Unit = {},
+    private val onCapturedEventClip: (CapturedEventClip) -> Unit = {},
 ) {
     private val appContext = context.applicationContext
     private val running = AtomicBoolean(false)
     private val sessionSeq = AtomicInteger(0)
+    private val edgeAcousticPreFilter = EdgeAcousticPreFilter(
+        sampleRate = MonitorProtocol.AUDIO_SAMPLE_RATE,
+        cooldownMs = 6_000L,
+    )
+    private val prePostRingBuffer = PrePostAudioRingBuffer(
+        sampleRate = MonitorProtocol.AUDIO_SAMPLE_RATE,
+        preRollSeconds = 4,
+        postRollSeconds = 4,
+    )
 
     @Volatile
     private var captureThread: Thread? = null
@@ -55,6 +70,12 @@ class AudioStreamer(
     @Volatile
     var isAudioActive: Boolean = false
         private set
+
+    @Volatile
+    var lastFrameElapsedMs: Long = 0L
+        private set
+
+    fun snapshotPreRollPcm(): ShortArray = prePostRingBuffer.snapshotPreRoll()
 
     fun start(): Pair<Boolean, String> {
         try {
@@ -188,13 +209,27 @@ class AudioStreamer(
             isStreaming = true
             onStatusChange(true, "Ambient mic streaming (16 kHz, $sourceLabel, raw DSP)")
 
+            var consecutiveZeroReads = 0
             while (isCurrentSession() && !Thread.currentThread().isInterrupted) {
                 var filled = 0
                 while (filled < CHUNK_SAMPLES && isCurrentSession()) {
                     val read = record.read(pcmChunk, filled, CHUNK_SAMPLES - filled)
                     if (read > 0) {
                         filled += read
+                        consecutiveZeroReads = 0
                     } else if (read == 0) {
+                        consecutiveZeroReads++
+                        if (consecutiveZeroReads >= 40) {
+                            Log.w(TAG, "AudioRecord.read returned 0 for $consecutiveZeroReads consecutive iterations; restarting capture")
+                            readErrorCode = AudioRecord.ERROR_INVALID_OPERATION
+                            break
+                        }
+                        try {
+                            Thread.sleep(5L)
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            break
+                        }
                         continue
                     } else {
                         Log.w(TAG, "AudioRecord.read returned $read")
@@ -204,10 +239,33 @@ class AudioStreamer(
                 }
                 if (readErrorCode != null || filled <= 0 || !isCurrentSession()) break
 
+                val nowWallMs = System.currentTimeMillis()
+                lastFrameElapsedMs = SystemClock.elapsedRealtime()
+
                 val db = AudioDsp.computeRmsDb(pcmChunk, filled)
                 val active = db >= AudioDsp.AMBIENT_ALERT_DB
                 latestLevelDb = db
                 isAudioActive = active
+
+                // Rolling pre/post-event ring buffer + offline-first edge acoustic event pre-filter.
+                val completedClip = prePostRingBuffer.push(pcmChunk, filled)
+                if (completedClip != null) {
+                    runCatching { onCapturedEventClip(completedClip) }
+                }
+                val edgeEvent = edgeAcousticPreFilter.processFrame(pcmChunk, filled, nowWallMs)
+                if (edgeEvent != null) {
+                    prePostRingBuffer.beginCapture(edgeEvent)
+                    runCatching { onEdgeAcousticEvent(edgeEvent) }
+                    onSoundEvent(
+                        WireMessage.MonitorEvent(
+                            type = MonitorEventType.SOUND,
+                            title = "Edge: ${edgeEvent.kind.label}",
+                            detail = edgeEvent.summary,
+                            audioLevelDb = edgeEvent.peakDb,
+                            timestampMs = edgeEvent.timestampMs,
+                        ),
+                    )
+                }
 
                 val bytes = AudioDsp.shortsToPcm16LeBytes(pcmChunk, filled)
                 onRawArchivePcm(bytes)
@@ -231,7 +289,7 @@ class AudioStreamer(
                                 title = intensity,
                                 detail = "Host microphone picked up audio at $levelStr",
                                 audioLevelDb = db,
-                                timestampMs = System.currentTimeMillis(),
+                                timestampMs = nowWallMs,
                             ),
                         )
                     }

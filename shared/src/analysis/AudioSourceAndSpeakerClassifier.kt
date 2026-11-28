@@ -1,5 +1,6 @@
-package com.example.remotemonitor.analysis
+package com.shamim.remotemonitor.analysis
 
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -35,12 +36,11 @@ data class SpeakerProfileSnapshot(
     val sampleCount: Int = 1,
 ) {
     override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        return (other is SpeakerProfileSnapshot) &&
-            (name == other.name) &&
-            embedding.contentEquals(other.embedding) &&
-            (isEnrolled == other.isEnrolled) &&
-            (sampleCount == other.sampleCount)
+        return this === other || (other is SpeakerProfileSnapshot) &&
+                (name == other.name) &&
+                embedding.contentEquals(other.embedding) &&
+                (isEnrolled == other.isEnrolled) &&
+                (sampleCount == other.sampleCount)
     }
 
     override fun hashCode(): Int {
@@ -62,6 +62,10 @@ data class StructuredTranscriptEvent(
     val englishText: String,
     val vadPeakProb: Float = 1.0f,
     val rawRmsDb: Float = -40f,
+    /** Origin classification (FOREGROUND_SPEECH / BG_MEDIA / NON_VERBAL / SILENCE). */
+    val origin: TranscriptOrigin = TranscriptOrigin.FOREGROUND_SPEECH,
+    /** Acoustic speaker hint (acoustic_id or "UNKNOWN"); never a family name guessed from text. */
+    val speakerHint: String = "",
 ) {
     fun toJson(): String {
         val conf = ((confidence * 100f).roundToInt() / 100f).coerceIn(0f, 1f)
@@ -74,6 +78,8 @@ data class StructuredTranscriptEvent(
             append("\"lang_mix\":\"").append(jsonEscape(langMix)).append("\",")
             append("\"original_text\":\"").append(jsonEscape(originalText)).append("\",")
             append("\"english_text\":\"").append(jsonEscape(englishText)).append('"')
+            append(",\"origin\":\"").append(origin.name).append("\"")
+            append(",\"speaker_hint\":\"").append(jsonEscape(speakerHint)).append('"')
             append('}')
         }
     }
@@ -89,6 +95,8 @@ data class StructuredTranscriptEvent(
             vadPeakProb: Float = 1.0f,
             rawRmsDb: Float = -40f,
             nowUtcMs: Long = System.currentTimeMillis(),
+            origin: TranscriptOrigin = TranscriptOrigin.FOREGROUND_SPEECH,
+            speakerHint: String = "",
         ): StructuredTranscriptEvent {
             val trimmed = cleanedText.trim()
             val hasBengali = trimmed.any { it in '\u0980'..'\u09FF' }
@@ -127,6 +135,8 @@ data class StructuredTranscriptEvent(
                 englishText = englishText,
                 vadPeakProb = vadPeakProb,
                 rawRmsDb = rawRmsDb,
+                origin = origin,
+                speakerHint = speakerHint,
             )
         }
     }
@@ -160,12 +170,18 @@ object AudioSourceClassifier {
             )
         }
 
-        // 1. Crest factor (peak / RMS in dB) using 99.5th percentile peak to ignore 1-sample clicks
+        // 1. Crest factor & 40ms syllable envelope computed on 4 kHz speech-band filtered samples
+        //    so continuous 4.2–8 kHz outdoor crickets cannot flatten crest/syllable depth and
+        //    falsely push LIVE_PERSON speech toward TV_MEDIA.
+        val lpf1 = AudioDsp.BiquadLowPass(sampleRate, cutoffHz = 4_000.0)
+        val lpf2 = AudioDsp.BiquadLowPass(sampleRate, cutoffHz = 4_000.0)
+        val speechSamples = FloatArray(rawSamplesPathA.size)
         var sumSq = 0.0
         val absList = FloatArray((rawSamplesPathA.size + 3) / 4)
         var absCount = 0
         for (i in rawSamplesPathA.indices) {
-            val v = rawSamplesPathA[i] / 32768f
+            val v = lpf2.processSample(lpf1.processSample(rawSamplesPathA[i] / 32768f))
+            speechSamples[i] = v
             sumSq += v.toDouble() * v.toDouble()
             if ((i and 3) == 0 && absCount < absList.size) {
                 absList[absCount++] = abs(v)
@@ -204,28 +220,21 @@ object AudioSourceClassifier {
 
         // 3. Music/soundtrack bed continuity: compressed broadcast audio has very small gaps between syllables
         val frameSize = (sampleRate * 40) / 1000 // 40ms frames
-        val frameCount = rawSamplesPathA.size / frameSize
+        val frameCount = speechSamples.size / frameSize
         val frameDbs = FloatArray(maxOf(1, frameCount))
         for (f in 0 until frameCount) {
             val base = f * frameSize
             var fSum = 0.0
             for (i in 0 until frameSize) {
-                val s = rawSamplesPathA[base + i] / 32768.0
+                val s = speechSamples[base + i].toDouble()
                 fSum += s * s
             }
             val fRms = sqrt(fSum / frameSize)
             frameDbs[f] = (20.0 * log10(maxOf(fRms, 1e-6))).toFloat()
         }
         if (frameCount == 0) {
-            // Utterance shorter than one 40ms frame: fall back to overall RMS so the
-            // continuity scores below see real energy instead of a 0 dB placeholder.
-            var totalSum = 0.0
-            for (i in rawSamplesPathA.indices) {
-                val s = rawSamplesPathA[i] / 32768.0
-                totalSum += s * s
-            }
-            val overallRms = sqrt(totalSum / rawSamplesPathA.size)
-            frameDbs[0] = (20.0 * log10(maxOf(overallRms, 1e-6))).toFloat()
+            // Utterance shorter than one 40ms frame: fall back to overall speech-band RMS.
+            frameDbs[0] = (20.0 * log10(maxOf(rms.toDouble(), 1e-6))).toFloat()
         }
         frameDbs.sort()
         val p15Db = frameDbs[(frameDbs.size * 0.15f).toInt().coerceIn(0, frameDbs.lastIndex)]
@@ -266,6 +275,165 @@ object AudioSourceClassifier {
 }
 
 /**
+ * Acoustic proximity class separating near-field speech at the device camera from
+ * muffled/reverberant voices originating in another room.
+ */
+enum class SpeechProximity(val wireValue: String, val label: String) {
+    NEAR_FIELD("NEAR_FIELD", "Near Camera"),
+    MID_ROOM("MID_ROOM", "Same Room"),
+    ANOTHER_ROOM("ANOTHER_ROOM", "Another Room"),
+}
+
+data class AudioProximityEstimate(
+    val proximity: SpeechProximity,
+    val confidence: Float,
+    val speechBandRmsDb: Float,
+    val consonantClarityRatio: Float,
+    val speechModulationDepthDb: Float,
+    val cricketsDetected: Boolean,
+)
+
+/**
+ * Pure-Kotlin **Path A** acoustic proximity estimator distinguishing near-field speech at
+ * the phone microphone from muffled, reverberant speech coming from another room — while
+ * staying completely immune to 4.2–8 kHz outdoor cricket chirping.
+ *
+ * Acoustic cues combined:
+ * 1. **True speech-band RMS (`115 Hz – 3.8 kHz`):** excludes 50/60 Hz hum and 4–8 kHz crickets.
+ * 2. **Wall-attenuation / consonant clarity ratio (`1.5–3.8 kHz` vs `200–900 Hz`):** walls and
+ *    doorways act as a low-pass filter on speech, strongly attenuating upper consonant formants.
+ * 3. **Direct-to-reverberant syllable modulation depth (`p85 - p15` dB on 40 ms speech frames):**
+ *    near-field speech has crisp inter-syllable valleys; another-room speech is smeared by reverb.
+ */
+object AudioProximityClassifier {
+    fun classify(
+        rawSamplesPathA: ShortArray,
+        sampleRate: Int = 16_000,
+    ): AudioProximityEstimate {
+        if (rawSamplesPathA.size < 512) {
+            return AudioProximityEstimate(
+                proximity = SpeechProximity.MID_ROOM,
+                confidence = 0.5f,
+                speechBandRmsDb = AudioDsp.SILENCE_DB,
+                consonantClarityRatio = 0.25f,
+                speechModulationDepthDb = 0f,
+                cricketsDetected = false,
+            )
+        }
+
+        val hpf = AudioDsp.BiquadHighPass80Hz(sampleRate, cutoffHz = 115.0)
+        val lpf1 = AudioDsp.BiquadLowPass(sampleRate, cutoffHz = 3_800.0)
+        val lpf2 = AudioDsp.BiquadLowPass(sampleRate, cutoffHz = 3_800.0)
+        val speechSamples = FloatArray(rawSamplesPathA.size)
+        var sumSq = 0.0
+        for (i in rawSamplesPathA.indices) {
+            val hp = hpf.processSample(rawSamplesPathA[i] / 32768f)
+            val sb = lpf2.processSample(lpf1.processSample(hp))
+            speechSamples[i] = sb
+            sumSq += sb.toDouble() * sb.toDouble()
+        }
+        val speechRms = sqrt(sumSq / speechSamples.size).coerceAtLeast(0.000015849)
+        val speechBandDb = (20.0 * log10(speechRms))
+            .coerceIn(AudioDsp.SILENCE_DB.toDouble(), 0.0)
+            .toFloat()
+
+        val frameSize = maxOf(1, (sampleRate * 40) / 1000)
+        val frameCount = speechSamples.size / frameSize
+        val frameDbs = FloatArray(maxOf(1, frameCount))
+        for (f in 0 until frameCount) {
+            val base = f * frameSize
+            var fSum = 0.0
+            for (i in 0 until frameSize) {
+                val s = speechSamples[base + i].toDouble()
+                fSum += s * s
+            }
+            val fRms = sqrt(fSum / frameSize).coerceAtLeast(0.000015849)
+            frameDbs[f] =
+                (20.0 * log10(fRms)).coerceIn(AudioDsp.SILENCE_DB.toDouble(), 0.0).toFloat()
+        }
+        if (frameCount == 0) {
+            frameDbs[0] = speechBandDb
+        }
+        frameDbs.sort()
+        val p15Db = frameDbs[(frameDbs.size * 0.15f).toInt().coerceIn(0, frameDbs.lastIndex)]
+        val p85Db = frameDbs[(frameDbs.size * 0.85f).toInt().coerceIn(0, frameDbs.lastIndex)]
+        val modDepthDb = (p85Db - p15Db).coerceAtLeast(0f)
+
+        val fftSize = 1024
+        val psd = SignalFft.computeWelchPsd(rawSamplesPathA, fftSize = fftSize, hopSize = 512)
+        val binHz = sampleRate.toFloat() / fftSize.toFloat()
+        val half = fftSize / 2
+        var lowMidVowelPower = 0.0
+        var consonantPower = 0.0
+        var highBandPower = 0.0
+        var highBandLogSum = 0.0
+        var highBandBins = 0
+        for (b in 1 until half) {
+            val hz = b * binHz
+            val p = maxOf(psd[b], 1e-12)
+            when {
+                hz in 200f..900f -> lowMidVowelPower += p
+                hz in 1_500f..3_800f -> consonantPower += p
+                hz >= 4_200f -> {
+                    highBandPower += p
+                    highBandLogSum += ln(p)
+                    highBandBins++
+                }
+            }
+        }
+        val clarityRatio =
+            (consonantPower / maxOf(lowMidVowelPower, 1e-12)).toFloat().coerceIn(0f, 4f)
+        val highMean = highBandPower / maxOf(1, highBandBins)
+        val highDb = (10.0 * log10(maxOf(highMean, 1e-12))).coerceIn(-110.0, 0.0).toFloat()
+        val highFlatness = if (highBandBins > 0) {
+            (kotlin.math.exp(highBandLogSum / highBandBins) / maxOf(highMean, 1e-12)).toFloat()
+                .coerceIn(0f, 1f)
+        } else {
+            1f
+        }
+        val cricketsDetected = highFlatness < 0.28f && highDb >= -62f
+
+        val isClearlyDistant = speechBandDb <= -40f ||
+                (speechBandDb <= -33f && clarityRatio < 0.15f && modDepthDb < 9.5f) ||
+                (speechBandDb <= -35f && clarityRatio < 0.10f)
+
+        val isClearlyNear = speechBandDb >= -30f &&
+                (clarityRatio >= 0.14f || modDepthDb >= 9.0f)
+
+        val proximity = when {
+            isClearlyDistant -> SpeechProximity.ANOTHER_ROOM
+            isClearlyNear -> SpeechProximity.NEAR_FIELD
+            else -> SpeechProximity.MID_ROOM
+        }
+
+        val confidence = when (proximity) {
+            SpeechProximity.ANOTHER_ROOM -> {
+                val levelEvidence = ((-34f - speechBandDb) / 14f).coerceIn(0f, 1f)
+                val muffleEvidence = ((0.18f - clarityRatio) / 0.15f).coerceIn(0f, 1f)
+                (0.60f + 0.25f * levelEvidence + 0.13f * muffleEvidence).coerceIn(0.60f, 0.96f)
+            }
+
+            SpeechProximity.NEAR_FIELD -> {
+                val levelEvidence = ((speechBandDb + 32f) / 14f).coerceIn(0f, 1f)
+                val clarityEvidence = ((clarityRatio - 0.12f) / 0.25f).coerceIn(0f, 1f)
+                (0.62f + 0.24f * levelEvidence + 0.12f * clarityEvidence).coerceIn(0.62f, 0.96f)
+            }
+
+            SpeechProximity.MID_ROOM -> 0.58f
+        }
+
+        return AudioProximityEstimate(
+            proximity = proximity,
+            confidence = confidence,
+            speechBandRmsDb = ((speechBandDb * 10f).roundToInt() / 10f),
+            consonantClarityRatio = clarityRatio,
+            speechModulationDepthDb = ((modDepthDb * 10f).roundToInt() / 10f),
+            cricketsDetected = cricketsDetected,
+        )
+    }
+}
+
+/**
  * Lightweight on-device Speaker Identification engine using 20-dimensional vocal tract
  * embeddings (14 mel-cepstral coefficients + pitch F0 + spectral tilt/centroid/formants)
  * computed on **Path A raw audio** for `LIVE_PERSON` utterances.
@@ -288,6 +456,11 @@ class SpeakerIdentifier(
     private val effectiveMaxSessionClusters = maxSessionClusters.coerceAtLeast(1)
     private var nextClusterId: Int = 1
 
+    /** Last voiceprint enrollment rejection reason, for UI/log diagnostics. */
+    @Volatile
+    var lastEnrollmentRejectionReason: String = ""
+        private set
+
     private fun nextClusterName(): String {
         while (true) {
             val candidate = "Speaker_${nextClusterId++}"
@@ -302,8 +475,47 @@ class SpeakerIdentifier(
 
     @Synchronized
     fun enrollProfile(name: String, rawSamplesPathA: ShortArray, sampleRate: Int = 16_000): Boolean {
+        return enrollProfile(name, rawSamplesPathA, sampleRate, vadPeakProb = 1.0f)
+    }
+
+    /**
+     * Enrolls a voiceprint only if it passes the quality gate:
+     * - vadPeakProb >= 0.60f (clear speech activity)
+     * - durationSeconds >= 1.0 (enough audio to characterize the voice)
+     * - raw RMS > -45.0 dBFS (not buried in noise)
+     *
+     * Returns false and sets [lastEnrollmentRejectionReason] on any gate failure.
+     */
+    @Synchronized
+    fun enrollProfile(
+        name: String,
+        rawSamplesPathA: ShortArray,
+        sampleRate: Int = 16_000,
+        vadPeakProb: Float = 1.0f,
+    ): Boolean {
         val cleanName = sanitizeSpeakerName(name)
-        if (cleanName.isEmpty()) return false
+        if (cleanName.isEmpty()) {
+            lastEnrollmentRejectionReason = "Empty speaker name"
+            return false
+        }
+
+        val durationSec = rawSamplesPathA.size.toDouble() / sampleRate.toDouble()
+        if (durationSec < 1.0) {
+            lastEnrollmentRejectionReason = "Duration ${String.format(Locale.US, "%.2f", durationSec)}s < 1.0s"
+            return false
+        }
+
+        val rmsDb = AudioDsp.computeRmsDb(rawSamplesPathA)
+        if (rmsDb <= -45.0f) {
+            lastEnrollmentRejectionReason = "RMS ${String.format(Locale.US, "%.1f", rmsDb)} dBFS <= -45.0 dBFS"
+            return false
+        }
+
+        if (vadPeakProb < 0.60f) {
+            lastEnrollmentRejectionReason = "VAD peak prob ${String.format(Locale.US, "%.2f", vadPeakProb)} < 0.60"
+            return false
+        }
+
         val emb = extractEmbedding(rawSamplesPathA, sampleRate) ?: return false
         return enrollProfileEmbedding(cleanName, emb)
     }
@@ -450,7 +662,7 @@ class SpeakerIdentifier(
         adaptationAlpha: Float = SAFE_ADAPTATION_ALPHA,
     ): Pair<SpeakerMatchResult, Boolean> {
         val emb = extractEmbedding(rawSamplesPathA, sampleRate)
-            ?: return SpeakerMatchResult("Speaker_1", 0.5f, isEnrolledProfile = false) to false
+            ?: return SpeakerMatchResult("UNKNOWN", 0f, isEnrolledProfile = false) to false
 
         // 1. Check enrolled known voices first (threshold >= 0.75)
         var bestEnrolled: VoiceProfile? = null
@@ -543,6 +755,7 @@ class SpeakerIdentifier(
      * Extracts a 20-D L2-normalized speaker voiceprint from raw Path A PCM16 audio.
      */
     fun extractEmbedding(rawSamples: ShortArray, sampleRate: Int = 16_000): FloatArray? {
+        if (sampleRate <= 0 || rawSamples.isEmpty() || AudioDsp.computeRmsDb(rawSamples) <= -45f) return null
         if (rawSamples.size < 512) return null
 
         val fftSize = 512
@@ -550,10 +763,11 @@ class SpeakerIdentifier(
         val half = fftSize / 2
         val binHz = sampleRate.toFloat() / fftSize.toFloat()
 
-        // 16 triangular Mel filterbanks spanning 85 Hz – 7200 Hz
+        // 16 triangular Mel filterbanks spanning 85 Hz – 4000 Hz (excluding 4.2–8 kHz
+        // outdoor cricket chirps so nighttime insect noise cannot corrupt voiceprints)
         val numFilters = 16
         val melLow = hzToMel(85.0)
-        val melHigh = hzToMel(minOf(7_200.0, sampleRate / 2.0 - 100.0))
+        val melHigh = hzToMel(minOf(4_000.0, sampleRate / 2.0 - 100.0))
         val melPoints = DoubleArray(numFilters + 2) { i ->
             melLow + (melHigh - melLow) * i / (numFilters + 1).toDouble()
         }
@@ -592,7 +806,8 @@ class SpeakerIdentifier(
         val f0Hz = estimatePitchHz(rawSamples, sampleRate)
         emb[14] = ((f0Hz - 180f) / 90f).coerceIn(-2f, 2f) * 2.5f
 
-        // Spectral centroid, spread, and formant band energy ratios (volume-invariant)
+        // Spectral centroid, spread, and formant band energy ratios restricted to 85–4000 Hz
+        // speech band (volume-invariant and immune to >4 kHz cricket chirping)
         var totalPow = 0.0
         var weightedFreq = 0.0
         var bandLow = 0.0
@@ -601,14 +816,15 @@ class SpeakerIdentifier(
         var bandF3 = 0.0
         for (k in 1 until half) {
             val hz = k * binHz
+            if (hz < 85f || hz > 4_000f) continue
             val p = psd[k]
             totalPow += p
             weightedFreq += hz * p
             when {
-                hz in 85f..300f -> bandLow += p
-                hz in 300f..1000f -> bandF1 += p
-                hz in 1000f..2500f -> bandF2 += p
-                hz in 2500f..4500f -> bandF3 += p
+                hz < 300f -> bandLow += p
+                hz < 1000f -> bandF1 += p
+                hz < 2500f -> bandF2 += p
+                else -> bandF3 += p
             }
         }
         val safeTotal = maxOf(totalPow, 1e-12)
@@ -630,9 +846,15 @@ class SpeakerIdentifier(
         val maxLag = (sampleRate / 80).coerceAtMost(windowLen / 2 - 1)
         if (maxLag <= minLag) return 160f
 
+        // Low-pass the pitch window at 1000 Hz so >4 kHz crickets do not inflate
+        // zeroLagEnergy or obscure fundamental voice periodicity (80–360 Hz).
+        val lp1 = AudioDsp.BiquadLowPass(sampleRate = sampleRate, cutoffHz = 1_000.0)
+        val lp2 = AudioDsp.BiquadLowPass(sampleRate = sampleRate, cutoffHz = 1_000.0)
+        val filtered = DoubleArray(windowLen)
         var zeroLagEnergy = 0.0
         for (i in 0 until windowLen) {
-            val s = samples[startOffset + i] / 32768.0
+            val s = lp2.process(lp1.process(samples[startOffset + i] / 32768.0))
+            filtered[i] = s
             zeroLagEnergy += s * s
         }
         if (zeroLagEnergy < 1e-6) return 160f
@@ -644,7 +866,7 @@ class SpeakerIdentifier(
             val limit = windowLen - lag
             var i = 0
             while (i < limit) {
-                corr += (samples[startOffset + i] / 32768.0) * (samples[startOffset + i + lag] / 32768.0)
+                corr += filtered[i] * filtered[i + lag]
                 i += 2
             }
             val normCorr = (corr * 2.0) / zeroLagEnergy

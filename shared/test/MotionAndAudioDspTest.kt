@@ -1,19 +1,19 @@
-package com.example.remotemonitor
+package com.shamim.remotemonitor
 
-import com.example.remotemonitor.analysis.AmbientAudioProcessor
-import com.example.remotemonitor.analysis.AmbientBoostMode
-import com.example.remotemonitor.analysis.AudioDsp
-import com.example.remotemonitor.analysis.LowLightEnhancer
-import com.example.remotemonitor.analysis.MotionAnalyzer
-import com.example.remotemonitor.analysis.SemanticDetection
-import com.example.remotemonitor.protocol.CameraBrightnessMode
-import com.example.remotemonitor.protocol.CameraLens
-import com.example.remotemonitor.protocol.CommandAction
-import com.example.remotemonitor.protocol.FrameType
-import com.example.remotemonitor.protocol.MonitorEventType
-import com.example.remotemonitor.protocol.StreamQuality
-import com.example.remotemonitor.protocol.WireCodec
-import com.example.remotemonitor.protocol.WireMessage
+import com.shamim.remotemonitor.analysis.AmbientAudioProcessor
+import com.shamim.remotemonitor.analysis.AmbientBoostMode
+import com.shamim.remotemonitor.analysis.AudioDsp
+import com.shamim.remotemonitor.analysis.LowLightEnhancer
+import com.shamim.remotemonitor.analysis.MotionAnalyzer
+import com.shamim.remotemonitor.analysis.SemanticDetection
+import com.shamim.remotemonitor.protocol.CameraBrightnessMode
+import com.shamim.remotemonitor.protocol.CameraLens
+import com.shamim.remotemonitor.protocol.CommandAction
+import com.shamim.remotemonitor.protocol.FrameType
+import com.shamim.remotemonitor.protocol.MonitorEventType
+import com.shamim.remotemonitor.protocol.StreamQuality
+import com.shamim.remotemonitor.protocol.WireCodec
+import com.shamim.remotemonitor.protocol.WireMessage
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.test.Test
@@ -60,7 +60,7 @@ class MotionAndAudioDspTest {
             storageUsedGb = 44.5f,
             storageTotalGb = 128f,
             networkType = "Wi-Fi (VPN)",
-            ipAddress = "100.66.253.120",
+            ipAddress = "100.80.120.118",
             cameraStreaming = true,
             cameraLens = CameraLens.ULTRA_WIDE,
             screenStreaming = false,
@@ -69,7 +69,7 @@ class MotionAndAudioDspTest {
             streamQuality = StreamQuality.MEDIUM,
             uptimeMinutes = 240L,
             screenOn = false,
-            allAddresses = "100.66.253.120, 192.168.0.232",
+            allAddresses = "100.80.120.118, 100.80.120.118",
             audioStreaming = true,
             audioLevelDb = -34.5f,
             audioActive = true,

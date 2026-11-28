@@ -1,0 +1,219 @@
+CREATE TABLE family_members (
+  member_id TEXT PRIMARY KEY NOT NULL,
+  display_name TEXT NOT NULL,
+  role TEXT NOT NULL,
+  aliases_json TEXT NOT NULL DEFAULT '[]',
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE biometric_templates (
+  template_id TEXT PRIMARY KEY NOT NULL,
+  member_id TEXT NOT NULL REFERENCES family_members(member_id) ON DELETE CASCADE,
+  modality TEXT NOT NULL,
+  embedding_blob BLOB NOT NULL,
+  dim INTEGER NOT NULL,
+  quality_score REAL NOT NULL DEFAULT 0,
+  room_id TEXT,
+  source_confidence REAL NOT NULL DEFAULT 0,
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL
+);
+
+CREATE INDEX biometric_templates_member_modality ON biometric_templates(member_id, modality);
+
+CREATE TABLE deleted_members (
+  member_id TEXT PRIMARY KEY NOT NULL,
+  deleted_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE deleted_templates (
+  template_id TEXT PRIMARY KEY NOT NULL,
+  deleted_at_ms INTEGER NOT NULL
+);
+
+insertMember:
+INSERT INTO family_members(member_id, display_name, role, aliases_json, created_at_ms, updated_at_ms)
+VALUES (:memberId, :displayName, :role, :aliasesJson, :createdAtMs, :updatedAtMs);
+
+updateMember:
+UPDATE family_members
+SET display_name = :displayName, role = :role, aliases_json = :aliasesJson, updated_at_ms = :updatedAtMs
+WHERE member_id = :memberId;
+
+selectMemberById:
+SELECT
+  member_id AS memberId,
+  display_name AS displayName,
+  role AS role,
+  aliases_json AS aliasesJson,
+  created_at_ms AS createdAtMs,
+  updated_at_ms AS updatedAtMs
+FROM family_members
+WHERE member_id = :memberId;
+
+selectAllMembers:
+SELECT
+  member_id AS memberId,
+  display_name AS displayName,
+  role AS role,
+  aliases_json AS aliasesJson,
+  created_at_ms AS createdAtMs,
+  updated_at_ms AS updatedAtMs
+FROM family_members
+ORDER BY display_name;
+
+selectMembersUpdatedSince:
+SELECT
+  member_id AS memberId,
+  display_name AS displayName,
+  role AS role,
+  aliases_json AS aliasesJson,
+  created_at_ms AS createdAtMs,
+  updated_at_ms AS updatedAtMs
+FROM family_members
+WHERE updated_at_ms > :sinceMs
+ORDER BY updated_at_ms;
+
+deleteMember:
+DELETE FROM family_members WHERE member_id = :memberId;
+
+insertTemplate:
+INSERT INTO biometric_templates(template_id, member_id, modality, embedding_blob, dim, quality_score, room_id, source_confidence, created_at_ms, updated_at_ms)
+VALUES (:templateId, :memberId, :modality, :embeddingBlob, :dim, :qualityScore, :roomId, :sourceConfidence, :createdAtMs, :updatedAtMs);
+
+selectTemplateById:
+SELECT
+  template_id AS templateId,
+  member_id AS memberId,
+  modality AS modality,
+  embedding_blob AS embeddingBlob,
+  dim AS dim,
+  quality_score AS qualityScore,
+  room_id AS roomId,
+  source_confidence AS sourceConfidence,
+  created_at_ms AS createdAtMs,
+  updated_at_ms AS updatedAtMs
+FROM biometric_templates
+WHERE template_id = :templateId;
+
+selectTemplatesForMemberModality:
+SELECT
+  template_id AS templateId,
+  member_id AS memberId,
+  modality AS modality,
+  embedding_blob AS embeddingBlob,
+  dim AS dim,
+  quality_score AS qualityScore,
+  room_id AS roomId,
+  source_confidence AS sourceConfidence,
+  created_at_ms AS createdAtMs,
+  updated_at_ms AS updatedAtMs
+FROM biometric_templates
+WHERE member_id = :memberId AND modality = :modality
+ORDER BY quality_score DESC, created_at_ms;
+
+selectTemplatesByModality:
+SELECT
+  template_id AS templateId,
+  member_id AS memberId,
+  modality AS modality,
+  embedding_blob AS embeddingBlob,
+  dim AS dim,
+  quality_score AS qualityScore,
+  room_id AS roomId,
+  source_confidence AS sourceConfidence,
+  created_at_ms AS createdAtMs,
+  updated_at_ms AS updatedAtMs
+FROM biometric_templates
+WHERE modality = :modality;
+
+selectTemplatesUpdatedSince:
+SELECT
+  template_id AS templateId,
+  member_id AS memberId,
+  modality AS modality,
+  embedding_blob AS embeddingBlob,
+  dim AS dim,
+  quality_score AS qualityScore,
+  room_id AS roomId,
+  source_confidence AS sourceConfidence,
+  created_at_ms AS createdAtMs,
+  updated_at_ms AS updatedAtMs
+FROM biometric_templates
+WHERE updated_at_ms > :sinceMs
+ORDER BY updated_at_ms;
+
+countTemplatesForMemberModality:
+SELECT COUNT(*) FROM biometric_templates WHERE member_id = :memberId AND modality = :modality;
+
+deleteTemplatesForMember:
+DELETE FROM biometric_templates WHERE member_id = :memberId;
+
+deleteTemplateById:
+DELETE FROM biometric_templates WHERE template_id = :templateId;
+
+selectWorstTemplateIdsForMemberModality:
+SELECT template_id
+FROM biometric_templates
+WHERE member_id = :memberId AND modality = :modality
+ORDER BY quality_score ASC, created_at_ms ASC
+LIMIT :overflow;
+
+deleteWorstTemplatesForMemberModality:
+DELETE FROM biometric_templates
+WHERE template_id IN (
+  SELECT template_id FROM biometric_templates
+  WHERE member_id = :memberId AND modality = :modality
+  ORDER BY quality_score ASC, created_at_ms ASC
+  LIMIT :overflow
+);
+
+insertMemberTombstone:
+INSERT OR REPLACE INTO deleted_members(member_id, deleted_at_ms)
+VALUES (:memberId, :deletedAtMs);
+
+insertTemplateTombstone:
+INSERT OR REPLACE INTO deleted_templates(template_id, deleted_at_ms)
+VALUES (:templateId, :deletedAtMs);
+
+selectMemberTombstonesSince:
+SELECT member_id AS memberId, deleted_at_ms AS deletedAtMs
+FROM deleted_members
+WHERE deleted_at_ms > :sinceMs
+ORDER BY deleted_at_ms;
+
+selectTemplateTombstonesSince:
+SELECT template_id AS templateId, deleted_at_ms AS deletedAtMs
+FROM deleted_templates
+WHERE deleted_at_ms > :sinceMs
+ORDER BY deleted_at_ms;
+
+deleteMemberTombstone:
+DELETE FROM deleted_members WHERE member_id = :memberId;
+
+deleteTemplateTombstone:
+DELETE FROM deleted_templates WHERE template_id = :templateId;
+
+selectMemberTombstone:
+SELECT member_id AS memberId, deleted_at_ms AS deletedAtMs
+FROM deleted_members
+WHERE member_id = :memberId;
+
+selectTemplateTombstone:
+SELECT template_id AS templateId, deleted_at_ms AS deletedAtMs
+FROM deleted_templates
+WHERE template_id = :templateId;
+
+updateTemplate:
+UPDATE biometric_templates
+SET member_id = :memberId, modality = :modality, embedding_blob = :embeddingBlob, dim = :dim,
+    quality_score = :qualityScore, room_id = :roomId, source_confidence = :sourceConfidence,
+    created_at_ms = :createdAtMs, updated_at_ms = :updatedAtMs
+WHERE template_id = :templateId;
+
+pruneMemberTombstones:
+DELETE FROM deleted_members WHERE deleted_at_ms < :olderThanMs;
+
+pruneTemplateTombstones:
+DELETE FROM deleted_templates WHERE deleted_at_ms < :olderThanMs;

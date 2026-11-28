@@ -1,4 +1,4 @@
-package com.example.remotemonitor.analysis
+package com.shamim.remotemonitor.analysis
 
 import kotlin.math.PI
 import kotlin.math.abs
@@ -95,6 +95,38 @@ class SmartAudioPipelineTest {
     }
 
     @Test
+    fun transcriptionVadKeepsNineHundredMsMidSentencePauseInOneUtterance() {
+        // Regression: 700ms end-silence split natural Bengali mid-sentence pauses
+        // into context-less fragments. Transcription segmentation uses 1200ms/30s.
+        val vad = HysteresisSpeechVad(
+            sampleRate = 16_000,
+            minSilenceDurationMs = 1200,
+            maxUtteranceMs = 30_000,
+        )
+        val utterances = ArrayList<VadUtterance>()
+        var tMs = 1_700_000_000_000L
+        listOf(
+            ShortArray(16_000),
+            generateVoiceLike(f0Hz = 175.0, durationSec = 0.7, amplitude = 0.08),
+            ShortArray(14_400), // 900ms pause: must NOT split
+            generateVoiceLike(f0Hz = 190.0, durationSec = 0.6, amplitude = 0.08),
+            ShortArray(24_000), // 1500ms silence: closes
+        ).forEach { block ->
+            utterances.addAll(vad.processRawPcm(block, block.size, tMs))
+            tMs += (block.size * 1000L) / 16_000L
+        }
+        assertEquals(1, utterances.size, "900ms mid-sentence pause must stay in one utterance")
+    }
+
+    @Test
+    fun pathBDoesNotOverBoostNormalSpeechIntoLimiter() {
+        // Regression: -14 dBFS / 16x normalization squashed normal speech peaks.
+        val normal = generateVoiceLike(f0Hz = 180.0, durationSec = 1.0, amplitude = 0.25)
+        val outDb = AudioDsp.computeRmsDb(AudioDsp.conditionForSpeechPathB(normal))
+        assertTrue(outDb <= -16f, "Normal speech must not be boosted to hot ASR levels, got $outDb dBFS")
+    }
+
+    @Test
     fun ambientDriftObserver_detectsHighBandCricketShiftOverBaseline() {
         val observer = AmbientDriftObserver(
             sampleRate = 16_000,
@@ -165,28 +197,28 @@ class SmartAudioPipelineTest {
         val cleanedBn = TranscriptCleaner.clean(
             rawText = bnLoop,
             clipRmsDb = -30f,
-            languageMode = TranscriptLanguageMode.BENGALI_ENGLISH,
+            languageMode = TranscriptLanguageMode.BENGALI_ONLY,
             vadPeakProb = 0.85f,
         )
         assertFalse(cleanedBn.isNoSpeech)
         assertEquals("আমি আসছি এখন", cleanedBn.text)
 
-        // 2. Latin 3-word n-gram repeated 3+ times -> collapsed to 1
-        val enLoop = "open the door open the door open the door please"
+        // 2. Bengali 3-word n-gram repeated 3+ times -> collapsed to 1 (Latin loops are rejected as non-Bengali now)
+        val enLoop = "দরজা খোলো প্লিজ দরজা খোলো প্লিজ দরজা খোলো প্লিজ"
         val cleanedEn = TranscriptCleaner.clean(
             rawText = enLoop,
             clipRmsDb = -28f,
-            languageMode = TranscriptLanguageMode.BENGALI_ENGLISH,
+            languageMode = TranscriptLanguageMode.BENGALI_ONLY,
             vadPeakProb = 0.90f,
         )
         assertFalse(cleanedEn.isNoSpeech)
-        assertEquals("open the door please", cleanedEn.text)
+        assertEquals("দরজা খোলো প্লিজ", cleanedEn.text)
 
         // 3. Isolated Bengali "ধন্যবাদ" when VAD peak < 0.45 -> dropped as hallucination
         val lowVadThanksBn = TranscriptCleaner.clean(
             rawText = "ধন্যবাদ (Thank you)",
             clipRmsDb = -34f,
-            languageMode = TranscriptLanguageMode.BENGALI_ENGLISH,
+            languageMode = TranscriptLanguageMode.BENGALI_ONLY,
             vadPeakProb = 0.38f,
         )
         assertTrue(lowVadThanksBn.isNoSpeech, "Low-VAD isolated ধন্যবাদ must be rejected")
@@ -195,7 +227,7 @@ class SmartAudioPipelineTest {
         val lowVadThanksEn = TranscriptCleaner.clean(
             rawText = "Thank you.",
             clipRmsDb = -32f,
-            languageMode = TranscriptLanguageMode.BENGALI_ENGLISH,
+            languageMode = TranscriptLanguageMode.BENGALI_ONLY,
             vadPeakProb = 0.40f,
         )
         assertTrue(lowVadThanksEn.isNoSpeech, "Low-VAD isolated Thank you must be rejected")
@@ -204,7 +236,7 @@ class SmartAudioPipelineTest {
         val clearThanksBn = TranscriptCleaner.clean(
             rawText = "ধন্যবাদ (Thank you)",
             clipRmsDb = -24f,
-            languageMode = TranscriptLanguageMode.BENGALI_ENGLISH,
+            languageMode = TranscriptLanguageMode.BENGALI_ONLY,
             vadPeakProb = 0.88f,
         )
         assertFalse(clearThanksBn.isNoSpeech)
@@ -302,5 +334,277 @@ class SmartAudioPipelineTest {
         // Remove enrolled profile
         assertTrue(reloaded.removeEnrolledProfile("Amma"))
         assertTrue(reloaded.enrolledNames().isEmpty())
+    }
+
+    private fun generateCrickets(
+        durationSec: Double,
+        amplitude: Double,
+        carrierHz: Double = 5_800.0,
+        chirpRateHz: Double = 4.5,
+        sampleRate: Int = 16_000,
+    ): ShortArray {
+        val n = (durationSec * sampleRate).toInt()
+        return ShortArray(n) { i ->
+            val t = i.toDouble() / sampleRate
+            // Pulsed high-frequency insect chirp with 45 Hz wing-stroke AM + 4.5 Hz chirp bursts
+            val burst = if (sin(2.0 * PI * chirpRateHz * t) > -0.25) 1.0 else 0.12
+            val pulse = 0.65 + 0.35 * sin(2.0 * PI * 45.0 * t)
+            val carrier =
+                0.75 * sin(2.0 * PI * carrierHz * t) + 0.25 * sin(2.0 * PI * (carrierHz + 420.0) * t)
+            (amplitude * burst * pulse * carrier * 32767.0).toInt().coerceIn(-32768, 32767)
+                .toShort()
+        }
+    }
+
+    private fun mixClips(a: ShortArray, b: ShortArray): ShortArray {
+        val n = minOf(a.size, b.size)
+        return ShortArray(n) { i ->
+            (a[i].toInt() + b[i].toInt()).coerceIn(-32768, 32767).toShort()
+        }
+    }
+
+    @Test
+    fun cricketsRejection_keepsSpeechRmsVadSourceClassifierAndVoiceprintsAccurate() {
+        val sr = 16_000
+        val cricketsOnly = generateCrickets(durationSec = 2.0, amplitude = 0.18, sampleRate = sr)
+        val rawCricketDb = AudioDsp.computeRmsDb(cricketsOnly)
+        val speechBandCricketDb =
+            AudioDsp.computeSpeechBandRmsDb(cricketsOnly, cricketsOnly.size, sr)
+        assertTrue(
+            rawCricketDb - speechBandCricketDb >= 15f,
+            "Speech-band RMS must reject 5.8 kHz crickets by >=15 dB (raw=$rawCricketDb, speechBand=$speechBandCricketDb)",
+        )
+
+        // Steady nighttime crickets present since startup (0 dB drift) must still be tracked
+        val driftObserver = AmbientDriftObserver(sampleRate = sr)
+        var tMs = 10_000L
+        repeat(16) {
+            val frame = cricketsOnly.copyOfRange(0, 4_000)
+            driftObserver.processRawPcm(frame, frame.size, tMs)
+            tMs += 250L
+        }
+        assertTrue(
+            driftObserver.isSteadyCricketBackgroundActive(),
+            "Steady crickets present from startup must be flagged active",
+        )
+        assertEquals("crickets_or_high_tonal_chirp", driftObserver.latestAmbientClass())
+
+        // VAD must reject pure 5.8 kHz crickets (zero speech utterances)
+        val cricketVad = HysteresisSpeechVad(sampleRate = sr)
+        val chunkSize = 320
+        val cricketUtterances = mutableListOf<VadUtterance>()
+        var offset = 0
+        var nowMs = 1_000L
+        while (offset + chunkSize <= cricketsOnly.size) {
+            val chunk = cricketsOnly.copyOfRange(offset, offset + chunkSize)
+            cricketUtterances.addAll(cricketVad.processRawPcm(chunk, chunk.size, nowMs))
+            offset += chunkSize
+            nowMs += 20L
+        }
+        assertTrue(
+            cricketUtterances.isEmpty() && !cricketVad.isSpeechActive,
+            "Pure cricket chirping must not trigger speech VAD (got ${cricketUtterances.size})",
+        )
+
+        // Quiet distant voice mixed with loud crickets must still trigger VAD
+        val quietDistantVoice =
+            generateVoiceLike(f0Hz = 165.0, durationSec = 2.0, amplitude = 0.045, sampleRate = sr)
+        val voicePlusCrickets = mixClips(quietDistantVoice, cricketsOnly)
+        val mixedVad = HysteresisSpeechVad(sampleRate = sr)
+        var sawSpeech = false
+        // Feed 0.8s crickets baseline first, then voice+crickets, then 0.8s crickets silence tail
+        val baseline = generateCrickets(durationSec = 0.8, amplitude = 0.14, sampleRate = sr)
+        val combinedStream = ShortArray(baseline.size + voicePlusCrickets.size + baseline.size)
+        baseline.copyInto(combinedStream, 0)
+        voicePlusCrickets.copyInto(combinedStream, baseline.size)
+        baseline.copyInto(combinedStream, baseline.size + voicePlusCrickets.size)
+        offset = 0
+        nowMs = 1_000L
+        while (offset + chunkSize <= combinedStream.size) {
+            val chunk = combinedStream.copyOfRange(offset, offset + chunkSize)
+            if (mixedVad.processRawPcm(chunk, chunk.size, nowMs)
+                    .isNotEmpty() || mixedVad.isSpeechActive
+            ) {
+                sawSpeech = true
+            }
+            offset += chunkSize
+            nowMs += 20L
+        }
+        assertTrue(sawSpeech, "Distant speech underneath loud crickets must still trigger VAD")
+
+        // AudioSourceClassifier must still classify live voice + crickets as LIVE_PERSON (not TV_MEDIA)
+        val liveVoice =
+            generateVoiceLike(f0Hz = 140.0, durationSec = 2.0, amplitude = 0.25, sampleRate = sr)
+        val liveWithCrickets = mixClips(
+            liveVoice,
+            generateCrickets(durationSec = 2.0, amplitude = 0.15, sampleRate = sr)
+        )
+        val cls = AudioSourceClassifier.classify(liveWithCrickets, sr)
+        assertEquals(
+            AudioSourceType.LIVE_PERSON,
+            cls.sourceType,
+            "Live voice mixed with crickets must stay LIVE_PERSON, got $cls",
+        )
+
+        // SpeakerIdentifier voiceprints must stay consistent with vs. without loud 5.8 kHz crickets
+        val spk = SpeakerIdentifier()
+        val embClean = spk.extractEmbedding(liveVoice, sr)
+        val embCrickets = spk.extractEmbedding(liveWithCrickets, sr)
+        assertTrue(embClean != null && embCrickets != null)
+        val sim = SpeakerIdentifier.cosineSimilarity(embClean, embCrickets)
+        assertTrue(
+            sim >= 0.88f,
+            "Speaker voiceprint must be invariant to 5.8 kHz crickets (cosine sim=$sim)",
+        )
+    }
+
+    @Test
+    fun audioProximityClassifier_separatesNearFieldFromAnotherRoomWithCrickets() {
+        val sr = 16_000
+        // Crisp near-field voice right at front camera: strong consonants (1.5-3.8 kHz) & dynamic syllables
+        val nearField = ShortArray(sr * 2) { i ->
+            val t = i.toDouble() / sr
+            val env = maxOf(0.0, sin(2.0 * PI * 3.2 * t)).let { it * it }
+            val wave = 0.35 * sin(2.0 * PI * 190.0 * t) +
+                    0.30 * sin(2.0 * PI * 570.0 * t) +
+                    0.28 * sin(2.0 * PI * 1_950.0 * t) +
+                    0.24 * sin(2.0 * PI * 2_900.0 * t)
+            (0.32 * env * wave * 32767.0).toInt().coerceIn(-32768, 32767).toShort()
+        }
+        val nearEst = AudioProximityClassifier.classify(nearField, sr)
+        assertEquals(
+            SpeechProximity.NEAR_FIELD,
+            nearEst.proximity,
+            "Crisp close voice must be NEAR_FIELD, got $nearEst",
+        )
+
+        // Distant voice from another room: quiet, low-pass muffled through wall, reverberant + loud crickets
+        val distantVoice = ShortArray(sr * 2) { i ->
+            val t = i.toDouble() / sr
+            // Reverberant wall smear reduces modulation depth + wall attenuates >1.5 kHz
+            val env = 0.55 + 0.45 * maxOf(0.0, sin(2.0 * PI * 3.0 * t))
+            val wave = 0.60 * sin(2.0 * PI * 150.0 * t) +
+                    0.45 * sin(2.0 * PI * 420.0 * t) +
+                    0.25 * sin(2.0 * PI * 760.0 * t) +
+                    0.03 * sin(2.0 * PI * 2_400.0 * t)
+            (0.018 * env * wave * 32767.0).toInt().coerceIn(-32768, 32767).toShort()
+        }
+        val distantWithCrickets = mixClips(
+            distantVoice,
+            generateCrickets(durationSec = 2.0, amplitude = 0.14, sampleRate = sr)
+        )
+        val farEst = AudioProximityClassifier.classify(distantWithCrickets, sr)
+        assertEquals(
+            SpeechProximity.ANOTHER_ROOM,
+            farEst.proximity,
+            "Muffled quiet another-room voice + crickets must be ANOTHER_ROOM, got $farEst",
+        )
+        assertTrue(
+            farEst.cricketsDetected,
+            "Expected cricketsDetected=true on distant+crickets clip"
+        )
+    }
+
+    @Test
+    fun postureHeuristicAndCorroboration_detectLayingDownAndBlockFalseFrontCamCorroboration() {
+        // Sideways head roll -> laying down
+        assertEquals(
+            "laying down",
+            PostureHeuristic.classifyFaceTrait(yawDeg = 5f, pitchDeg = 0f, rollDeg = 42f),
+        )
+        assertEquals(
+            "laying down, eyes closed",
+            PostureHeuristic.classifyFaceTrait(
+                yawDeg = 5f,
+                rollDeg = -50f,
+                leftEyeOpenProb = 0.12f,
+                rightEyeOpenProb = 0.15f,
+            ),
+        )
+        assertEquals(
+            "laying down",
+            PostureHeuristic.classifyFaceTrait(
+                yawDeg = 8f,
+                rollDeg = 10f,
+                bedContextPresent = true,
+                isMoving = false,
+            ),
+        )
+        assertEquals(
+            "resting",
+            PostureHeuristic.classifyFaceTrait(
+                yawDeg = 5f,
+                rollDeg = 4f,
+                leftEyeOpenProb = 0.10f,
+                rightEyeOpenProb = 0.12f,
+                bedContextPresent = false,
+                isMoving = false,
+            ),
+        )
+        assertEquals(
+            "Person (laying down)",
+            PostureHeuristic.classifyPersonLabel(boxWidth = 0.62f, boxHeight = 0.34f),
+        )
+        assertEquals(
+            "Person (laying down)",
+            PostureHeuristic.classifyPersonLabel(
+                boxWidth = 0.30f,
+                boxHeight = 0.45f,
+                hasLayingDownFaceInside = true,
+            ),
+        )
+
+        val layingSummary = com.shamim.remotemonitor.protocol.MotionSceneSummary(
+            activeTrackCount = 1,
+            peakScore = 0.6f,
+            regions = listOf(
+                com.shamim.remotemonitor.protocol.TrackedRegion(
+                    id = 1,
+                    kind = "face",
+                    label = "Face (laying down)",
+                    confidence = 0.94f,
+                    left = 0.25f,
+                    top = 0.35f,
+                    right = 0.55f,
+                    bottom = 0.65f,
+                ),
+            ),
+            sceneLabels = listOf("Bed 88%", "Pillow 79%"),
+        )
+        assertTrue(PostureHeuristic.isSummarySubjectRestingOrLayingDown(layingSummary))
+
+        // AdaptiveMemoryEngine must NOT visually corroborate another-room speech or mid-room speech
+        // when the visible front-camera person is laying down quietly
+        val memory = AdaptiveMemoryEngine()
+        val now = 200_000L
+        val farCorrob = memory.corroborateEvent(
+            sourceType = AudioSourceType.LIVE_PERSON,
+            baseConfidence = 0.85f,
+            audioTimestampMs = now,
+            latestMotionSummary = layingSummary,
+            lastMotionTimestampMs = now - 500L,
+            speechProximity = SpeechProximity.ANOTHER_ROOM,
+            visiblePersonRestingOrLayingDown = true,
+        )
+        assertFalse(
+            farCorrob.corroborated,
+            "Another-room speech must not be visually corroborated with laying-down face"
+        )
+        assertEquals("Audio (Another Room)", farCorrob.tag)
+
+        val midRestingCorrob = memory.corroborateEvent(
+            sourceType = AudioSourceType.LIVE_PERSON,
+            baseConfidence = 0.85f,
+            audioTimestampMs = now,
+            latestMotionSummary = layingSummary,
+            lastMotionTimestampMs = now - 500L,
+            speechProximity = SpeechProximity.MID_ROOM,
+            visiblePersonRestingOrLayingDown = true,
+        )
+        assertFalse(
+            midRestingCorrob.corroborated,
+            "Mid-room speech must not corroborate with quiet laying-down subject"
+        )
+        assertEquals("Audio (Another Room)", midRestingCorrob.tag)
     }
 }

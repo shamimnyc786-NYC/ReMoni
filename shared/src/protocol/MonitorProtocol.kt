@@ -1,4 +1,4 @@
-package com.example.remotemonitor.protocol
+package com.shamim.remotemonitor.protocol
 
 import kotlin.math.roundToInt
 
@@ -18,6 +18,7 @@ enum class FrameType(val code: Byte) {
     AUDIO_PCM(5),
     FORENSIC_CHUNK(6),
     CAMERA_H264(7),
+    SECURE_ENVELOPE(8),
     ;
 
     companion object {
@@ -36,6 +37,54 @@ enum class VideoCodecMode(val label: String) {
     }
 }
 
+enum class VideoCodec(val mimeType: String) {
+    AVC("video/avc"),
+    HEVC("video/hevc"),
+    ;
+
+    companion object {
+        fun fromMimeType(mime: String): VideoCodec =
+            entries.firstOrNull { it.mimeType.equals(mime.trim(), ignoreCase = true) } ?: AVC
+    }
+}
+
+/**
+ * Encoded access unit supporting both H.264 (AVC) and H.265 (HEVC) transmitted
+ * over [FrameType.CAMERA_H264] for high-efficiency low-latency streaming.
+ */
+data class EncodedAccessUnit(
+    val codec: VideoCodec,
+    val width: Int,
+    val height: Int,
+    val flags: Int,
+    val ptsUs: Long,
+    val data: ByteArray,
+) {
+    val isKeyFrame: Boolean get() = (flags and H264AccessUnit.FLAG_KEY_FRAME) != 0
+    val isCodecConfig: Boolean get() = (flags and H264AccessUnit.FLAG_CODEC_CONFIG) != 0
+    val isHevc: Boolean get() = (flags and H264AccessUnit.FLAG_CODEC_HEVC) != 0 || codec == VideoCodec.HEVC
+
+    override fun equals(other: Any?): Boolean {
+        return this === other || ((other is EncodedAccessUnit) &&
+                (codec == other.codec) &&
+                (width == other.width) &&
+                (height == other.height) &&
+                (flags == other.flags) &&
+                (ptsUs == other.ptsUs) &&
+                data.contentEquals(other.data))
+    }
+
+    override fun hashCode(): Int {
+        var result = codec.hashCode()
+        result = 31 * result + width
+        result = 31 * result + height
+        result = 31 * result + flags
+        result = 31 * result + ptsUs.hashCode()
+        result = 31 * result + data.contentHashCode()
+        return result
+    }
+}
+
 /**
  * Hardware-encoded H.264 Annex-B access unit (SPS/PPS config or IDR/P-frame) transmitted
  * over [FrameType.CAMERA_H264] for ~60–70% lower bandwidth and battery draw vs MJPEG.
@@ -49,15 +98,15 @@ data class H264AccessUnit(
 ) {
     val isKeyFrame: Boolean get() = (flags and FLAG_KEY_FRAME) != 0
     val isCodecConfig: Boolean get() = (flags and FLAG_CODEC_CONFIG) != 0
+    val isHevc: Boolean get() = (flags and FLAG_CODEC_HEVC) != 0
 
     override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        return (other is H264AccessUnit) &&
-            (width == other.width) &&
-            (height == other.height) &&
-            (flags == other.flags) &&
-            (ptsUs == other.ptsUs) &&
-            data.contentEquals(other.data)
+        return this === other || ((other is H264AccessUnit) &&
+                (width == other.width) &&
+                (height == other.height) &&
+                (flags == other.flags) &&
+                (ptsUs == other.ptsUs) &&
+                data.contentEquals(other.data))
     }
 
     override fun hashCode(): Int {
@@ -72,6 +121,7 @@ data class H264AccessUnit(
     companion object {
         const val FLAG_KEY_FRAME: Int = 1
         const val FLAG_CODEC_CONFIG: Int = 2
+        const val FLAG_CODEC_HEVC: Int = 4
     }
 }
 
@@ -100,12 +150,11 @@ data class ForensicChunkFrame(
     val data: ByteArray,
 ) {
     override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        return (other is ForensicChunkFrame) &&
-            (segmentId == other.segmentId) &&
-            (offsetBytes == other.offsetBytes) &&
-            (totalBytes == other.totalBytes) &&
-            data.contentEquals(other.data)
+        return this === other || (other is ForensicChunkFrame) &&
+                (segmentId == other.segmentId) &&
+                (offsetBytes == other.offsetBytes) &&
+                (totalBytes == other.totalBytes) &&
+                data.contentEquals(other.data)
     }
 
     override fun hashCode(): Int {
@@ -123,9 +172,12 @@ object ForensicSyncProtocol {
 
     fun isValidSegmentId(segmentId: String): Boolean {
         val trimmed = segmentId.trim()
-        if (trimmed.isEmpty() || trimmed != segmentId) return false
-        if (trimmed.contains("..") || trimmed.contains('/') || trimmed.contains('\\')) return false
-        return SEGMENT_ID_REGEX.matches(trimmed)
+        return trimmed.isNotEmpty() &&
+            trimmed == segmentId &&
+            !trimmed.contains("..") &&
+            !trimmed.contains('/') &&
+            !trimmed.contains('\\') &&
+            SEGMENT_ID_REGEX.matches(trimmed)
     }
 
     fun isValidSha256(sha256: String): Boolean = SHA256_REGEX.matches(sha256.trim())
@@ -203,16 +255,16 @@ data class CameraSourceInfo(
 ) {
     companion object {
         fun encodeList(items: List<CameraSourceInfo>): String =
-            items.joinToString("\n") { item ->
-                val safeKey = item.key.replace("|", "_").replace("\n", "")
-                val safeLabel = item.label.replace("|", " ").replace("\n", " ")
+            items.joinToString("\n") { (key, label, isBack, equivalentMm, minZoom, maxZoom) ->
+                val safeKey = key.replace("|", "_").replace("\n", "")
+                val safeLabel = label.replace("|", " ").replace("\n", " ")
                 listOf(
                     safeKey,
                     safeLabel,
-                    if (item.isBack) "1" else "0",
-                    item.equivalentMm.toString(),
-                    item.minZoom.toString(),
-                    item.maxZoom.toString(),
+                    if (isBack) "1" else "0",
+                    equivalentMm.toString(),
+                    minZoom.toString(),
+                    maxZoom.toString(),
                 ).joinToString("|")
             }
 
@@ -257,6 +309,8 @@ data class TrackedRegion(
     val dwellSec: Float = 0f,
     val speedLabel: String = "",
     val directionLabel: String = "",
+    val labelSource: String = "LOCAL",
+    val attributes: List<String> = emptyList(),
 )
 
 /**
@@ -278,6 +332,7 @@ data class MotionSceneSummary(
     val sceneLabels: List<String> = emptyList(),
     val newSceneLabels: List<String> = emptyList(),
     val regions: List<TrackedRegion> = emptyList(),
+    val faceCount: Int = regions.count { it.kind.equals("face", ignoreCase = true) },
 ) {
     fun encode(): String {
         fun clean(text: String): String = text
@@ -290,8 +345,8 @@ data class MotionSceneSummary(
         val heatStr = (0 until 9).joinToString(",") { i ->
             (zoneHeat.getOrNull(i) ?: 0).coerceIn(0, 100).toString()
         }
-        val labelsStr = sceneLabels.take(8).joinToString(",") { clean(it).replace(",", " ") }
-        val newLabelsStr = newSceneLabels.take(6).joinToString(",") { clean(it).replace(",", " ") }
+        val labelsStr = sceneLabels.asSequence().take(8).joinToString(",") { clean(it).replace(",", " ") }
+        val newLabelsStr = newSceneLabels.asSequence().take(6).joinToString(",") { clean(it).replace(",", " ") }
         val header = listOf(
             "H",
             clean(activitySummary),
@@ -327,6 +382,8 @@ data class MotionSceneSummary(
                 round1(r.dwellSec).toString(),
                 clean(r.speedLabel),
                 clean(r.directionLabel),
+                clean(r.labelSource),
+                r.attributes.take(8).joinToString(",") { clean(it).replace(",", " ") },
             ).joinToString("|")
         }
         return lines.joinToString("\n")
@@ -375,6 +432,16 @@ data class MotionSceneSummary(
                         dwellSec = p.getOrNull(12)?.toFloatOrNull() ?: 0f,
                         speedLabel = p.getOrNull(13).orEmpty(),
                         directionLabel = p.getOrNull(14).orEmpty(),
+                        labelSource = p.getOrNull(15)?.takeIf {
+                            it in setOf(
+                                "LOCAL",
+                                "LEARNED_CACHE",
+                                "CLOUD_LIVE",
+                                "USER_TAUGHT"
+                            )
+                        } ?: "LOCAL",
+                        attributes = p.getOrNull(16).orEmpty().split(",").filter(String::isNotBlank)
+                            .take(8),
                     )
                 }
                 .toList()
@@ -409,27 +476,27 @@ enum class StreamQuality(
 ) {
     LOW(
         label = "Low",
-        cameraMaxWidth = 360,
-        screenMaxWidth = 420,
-        jpegQuality = 48,
-        cameraIntervalMs = 200L,
-        screenIntervalMs = 280L,
+        cameraMaxWidth = 960,
+        screenMaxWidth = 540,
+        jpegQuality = 65,
+        cameraIntervalMs = 42L,
+        screenIntervalMs = 220L,
     ),
     MEDIUM(
         label = "Med",
-        cameraMaxWidth = 540,
-        screenMaxWidth = 580,
-        jpegQuality = 62,
-        cameraIntervalMs = 125L,
-        screenIntervalMs = 180L,
+        cameraMaxWidth = 1280,
+        screenMaxWidth = 720,
+        jpegQuality = 75,
+        cameraIntervalMs = 33L,
+        screenIntervalMs = 150L,
     ),
     HIGH(
         label = "High",
-        cameraMaxWidth = 720,
-        screenMaxWidth = 760,
-        jpegQuality = 75,
-        cameraIntervalMs = 85L,
-        screenIntervalMs = 120L,
+        cameraMaxWidth = 1920,
+        screenMaxWidth = 960,
+        jpegQuality = 85,
+        cameraIntervalMs = 33L,
+        screenIntervalMs = 100L,
     ),
     ;
 
@@ -469,6 +536,11 @@ enum class CommandAction(val label: String) {
     FETCH_FORENSIC_SEGMENT("Fetch Forensic Segment"),
     ACK_FORENSIC_SEGMENT("Ack Forensic Segment"),
     SET_VIDEO_CODEC("Video Codec"),
+    ENROLL_FACE_FROM_HOST("Enroll Face on Host"),
+    SET_RETENTION_TTL_DAYS("Set Retention TTL"),
+    UPDATE_LINK_METRICS("Update Link Metrics"),
+    REQUEST_DIAGNOSTICS("Request Diagnostics"),
+    REQUEST_KEYFRAME("Request Keyframe"),
     ;
 
     companion object {
@@ -581,6 +653,77 @@ sealed interface WireMessage {
 
     data class ForensicSegmentListSnapshot(
         val segments: List<ForensicSegmentInfo>,
+    ) : WireMessage
+
+    /**
+     * Host face recognition report. Carries the match result only — embeddings
+     * never cross the wire. [memberId] is empty when the face matched nothing.
+     */
+    data class FaceObservationReport(
+        val trackId: Int,
+        val memberId: String,
+        val displayName: String,
+        val similarity: Float,
+        val qualityScore: Float,
+        val boxLeft: Float,
+        val boxTop: Float,
+        val boxRight: Float,
+        val boxBottom: Float,
+        val timestampMs: Long,
+    ) : WireMessage
+
+    /**
+     * Delta sync handshake: asks the peer for rows newer than [watermarksJson]
+     * (`{table: maxUpdatedMs}`). JSON keeps the frame table-generic.
+     */
+    data class SyncRequest(
+        val nodeId: String,
+        val watermarksJson: String,
+    ) : WireMessage
+
+    /** Delta sync batch: [rowsJson] is a JSON array of versioned rows. */
+    data class SyncBatch(
+        val nodeId: String,
+        val rowsJson: String,
+    ) : WireMessage
+
+    /** On-demand compact diagnostic snapshot (JSON payload + role + timestamp). */
+    data class DiagnosticReport(
+        val role: String,
+        val snapshotJson: String,
+        val timestampMs: Long,
+    ) : WireMessage
+
+    data class TeachHudObject(
+        val trackId: Int,
+        val label: String,
+        val category: String = "",
+        val attributes: List<String> = emptyList(),
+    ) : WireMessage
+
+    data class ForgetHudObject(val trackId: Int, val label: String = "") : WireMessage
+
+    data class UpdateVisionProxyConfig(
+        val baseUrl: String,
+        val model: String = "",
+        val enabled: Boolean = true,
+    ) : WireMessage
+
+    data class HostHealthTelemetry(
+        val deviceModel: String? = null,
+        val batteryPercent: Int? = null,
+        val isCharging: Boolean? = null,
+        val chargeSource: String? = null,
+        val batteryTempC: Float? = null,
+        val thermalStatus: String? = null,
+        val thermalHeadroom: Float? = null,
+        val hostServiceUptimeSec: Long? = null,
+        val deviceBootUptimeSec: Long? = null,
+        val motionState: String? = null,
+        val accelPeakG: Float? = null,
+        val proximityNear: Boolean? = null,
+        val proximityCm: Float? = null,
+        val timestampMs: Long = System.currentTimeMillis(),
     ) : WireMessage
 }
 

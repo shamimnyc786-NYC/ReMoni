@@ -5,16 +5,26 @@ plugins {
     alias(libs.plugins.androidKmpLibrary)
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
+    alias(libs.plugins.sqldelight)
+    alias(libs.plugins.kotlinx.serialization)
+}
+
+sqldelight {
+    databases {
+        register("FamilyDatabase") {
+            packageName.set("com.shamim.remotemonitor.family.db")
+        }
+    }
 }
 
 kotlin {
     android {
-        namespace = "com.example.remotemonitor.shared"
-        compileSdk = libs.versions.android.compileSdk.get().toInt()
-        minSdk = libs.versions.android.minSdk.get().toInt()
+        namespace = "com.shamim.remotemonitor.shared"
+        compileSdk = providers.gradleProperty("sdk.compileSdk").get().toInt()
+        minSdk = providers.gradleProperty("sdk.minSdk").get().toInt()
 
         compilerOptions {
-            jvmTarget.set(JvmTarget.JVM_11)
+            jvmTarget.set(JvmTarget.JVM_17)
         }
 
         androidResources {
@@ -34,9 +44,9 @@ kotlin {
                 implementation(libs.compose.ui)
                 implementation(libs.compose.components.resources)
                 implementation(libs.compose.ui.tooling.preview)
-                implementation(libs.compose.hot.reload.runtime.api)
                 implementation(libs.androidx.lifecycle.viewmodel.compose)
                 implementation(libs.androidx.lifecycle.runtime.compose)
+                implementation(libs.sqldelight.runtime)
                 api(libs.kotlinx.coroutines.core)
             }
         }
@@ -45,6 +55,12 @@ kotlin {
             kotlin.srcDir("src@android")
             dependencies {
                 api(libs.kotlinx.coroutines.android)
+                implementation("androidx.navigation:navigation-compose:2.8.8")
+                implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+                implementation(libs.sqldelight.android.driver)
+                implementation(libs.sqlcipher.android)
+                implementation(libs.tink.android)
+                implementation(libs.onnxruntime.android)
             }
         }
 
@@ -57,13 +73,16 @@ kotlin {
 
         getByName("androidHostTest") {
             kotlin.srcDir("test@android")
+            dependencies {
+                implementation(libs.sqldelight.sqlite.driver)
+            }
         }
     }
 }
 
 compose.resources {
     publicResClass = true
-    packageOfResClass = "com.example.remotemonitor.resources"
+    packageOfResClass = "com.shamim.remotemonitor.resources"
     customDirectory(
         sourceSetName = "commonMain",
         directoryProvider = provider { layout.projectDirectory.dir("composeResources") },

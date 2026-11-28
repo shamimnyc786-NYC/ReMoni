@@ -51,3 +51,33 @@ language-forced Whisper paths show Bengali working with `lang=bn`.
   (report `...\scratch\bengali_diag.txt`) to confirm Bengali now prints via Omni end-to-end.
 - On-device check: speak Bengali with the default (NVIDIA) path — expect Bengali
   transcripts now; if the user has no Omni access, fall back is English from parakeet.
+
+## Round 2 — still inaccurate (2026-11-21)
+
+Root causes (code-verified):
+- Transcription VAD closed on 700ms silence / hard-cut at 15s, splitting natural
+  Bengali mid-sentence pauses (0.7–1.1s) into context-less fragments.
+- Path B normalized to -14 dBFS RMS with up to 16x gain through a tanh limiter,
+  amplifying room noise and squashing speech peaks before ASR.
+- Whisper segment filter dropped any segment with `avgLogProb <= -1.25`
+  unconditionally — far-field Bengali routinely scores that low, deleting words.
+- Chat-audio engines (incl. Bengali Omni) got no adaptive vocabulary hints;
+  Whisper got no recent-context prompt; `PreparedAudioClip.languageMode` read
+  `config.languageMode` instead of the forced Bengali mode.
+
+Fixes:
+- `ViewerClient.hysteresisVad`: explicit `minSilenceDurationMs=1200`,
+  `maxUtteranceMs=30_000` for transcription only (shared defaults unchanged —
+  `VoiceObservationTracker` depends on them; changing defaults broke
+  `VoiceTrackerTest.unmatchedSpeaker_clusterLabelPresent`).
+- `AudioDsp.conditionForSpeechPathB`: target -20 dBFS RMS (0.10), max gain 6x.
+- `MultiProviderTranscriber`: low-logprob drop now requires
+  `noSpeechProb >= 0.50`; Whisper prompt carries recent context; chat-audio
+  system prompt carries adaptive hints; clip uses `effectiveLanguageMode`.
+- Regression tests: `SmartAudioPipelineTest.transcriptionVadKeepsNineHundredMs…`,
+  `pathBDoesNotOverBoostNormalSpeechIntoLimiter`, ViewerUnitTest case 7.
+
+Verification: `./gradlew :shared:testAndroidHostTest :viewerApp:testDebugUnitTest
+:androidApp:testDebugUnitTest :viewerApp:assembleDebug --rerun-tasks` —
+BUILD SUCCESSFUL, 215 tests / 0 failures / 0 errors (aggregated TEST-*.xml).
+Still open: on-device Bengali check and live diagnostic rerun (needs device/keys).

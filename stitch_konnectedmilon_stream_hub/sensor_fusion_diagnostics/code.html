@@ -1,0 +1,176 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sensor Fusion Diagnostics — KonnectedHost</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#8ED5FF',
+        'on-primary': '#00354A',
+        'surface': '#0B1326',
+        'on-surface': '#DAE2FD',
+        'on-surface-variant': '#BDC8D1',
+        'surface-row': '#131B2E',
+        'surface-card': '#171F33',
+        'surface-control': '#222A3D',
+        'outline-variant': '#3E484F',
+        'listening': '#4DE082',
+        'on-listening': '#052E16',
+        'warning': '#FFC42F',
+        'on-warning': '#402D00',
+        'surface-terminal': '#060E20',
+        'error-container': '#93000A',
+        'on-error-container': '#FFDAD6',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"Roboto Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-md': ['28px', { lineHeight: '36px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'headline-sm': ['24px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['20px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '600' }],
+        'mono-xl': ['24px', { lineHeight: '32px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;family=Roboto+Mono:wght@400;500;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-surface text-on-surface antialiased font-body">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-surface flex flex-col" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Top App Bar -->
+    <header class="sticky top-0 z-20 bg-surface/95 backdrop-blur-sm px-page-margin py-gutter-md flex items-center justify-between gap-gutter-sm border-b border-outline-variant/60">
+      <div class="flex items-center gap-gutter-sm">
+        <button type="button" aria-label="Back to Agent Dashboard" onclick="window.location.href=&#39;../host-agent-dashboard/HostAgentDashboard.html&#39;" class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-surface-control border border-outline-variant text-on-surface hover:border-primary transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[22px]" aria-hidden="true">arrow_back</span>
+        </button>
+        <div class="flex flex-col">
+          <h1 class="font-title text-title-lg text-on-surface" data-design-text-token="title-lg">Sensor Fusion</h1>
+          <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">IMU + VAD + Vision</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="flex-1 px-page-margin pt-gutter-lg pb-gutter-xl flex flex-col gap-gutter-lg">
+
+      <!-- Top Hero Card: Fused Presence State (ACTIVE in #4DE082) -->
+      <section aria-label="Fused Presence State">
+        <article class="rounded-lg bg-surface-card border border-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm">
+              <span class="w-10 h-10 rounded-md bg-surface-terminal border border-outline-variant flex items-center justify-center text-listening shrink-0">
+                <span class="material-symbols-outlined text-[22px]" aria-hidden="true">sensors</span>
+              </span>
+              <div class="flex flex-col">
+                <span class="font-label text-label-md text-on-surface-variant" data-design-text-token="label-md">Fused Presence State</span>
+                <span class="font-mono text-mono-xl text-listening tabular-nums" data-design-text-token="mono-xl">ACTIVE</span>
+              </div>
+            </div>
+            <span class="inline-flex items-center gap-gutter-xs h-7 px-gutter-md rounded-full bg-listening text-on-listening font-mono text-mono-sm" data-design-text-token="mono-sm">
+              CONF 98%
+            </span>
+          </div>
+          <p class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">
+            Acoustic VAD and Vision person detector agree on occupied zone; IMU stationary.
+          </p>
+        </article>
+      </section>
+
+      <!-- Three 16px-rounded Telemetry Cards -->
+      <section aria-label="Sensor Telemetry Cards" class="flex flex-col gap-gutter-md">
+
+        <!-- Card 1: Accelerometer/IMU Tilt -->
+        <article class="rounded-lg bg-surface-card border border-outline-variant p-gutter-lg flex items-center justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-md">
+            <span class="w-11 h-11 rounded-md bg-surface-terminal border border-outline-variant flex items-center justify-center text-primary shrink-0">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">screen_rotation</span>
+            </span>
+            <div class="flex flex-col gap-0.5">
+              <span class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">Accelerometer / IMU Tilt</span>
+              <span class="font-mono text-mono-xl text-on-surface tabular-nums" data-design-text-token="mono-xl">0.4°</span>
+            </div>
+          </div>
+          <span class="inline-flex items-center h-7 px-gutter-sm rounded-full bg-surface-row border border-outline-variant font-mono text-mono-sm text-primary" data-design-text-token="mono-sm">LOCKED</span>
+        </article>
+
+        <!-- Card 2: Edge Acoustic VAD dB Meter -->
+        <article class="rounded-lg bg-surface-card border border-outline-variant p-gutter-lg flex items-center justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-md">
+            <span class="w-11 h-11 rounded-md bg-surface-terminal border border-outline-variant flex items-center justify-center text-listening shrink-0">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">graphic_eq</span>
+            </span>
+            <div class="flex flex-col gap-0.5">
+              <span class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">Edge Acoustic VAD dB Meter</span>
+              <span class="font-mono text-mono-xl text-on-surface tabular-nums" data-design-text-token="mono-xl">-28.4 dB</span>
+            </div>
+          </div>
+          <span class="inline-flex items-center h-7 px-gutter-sm rounded-full bg-listening text-on-listening font-mono text-mono-sm" data-design-text-token="mono-sm">VOICE</span>
+        </article>
+
+        <!-- Card 3: Vision Person Count -->
+        <article class="rounded-lg bg-surface-card border border-outline-variant p-gutter-lg flex items-center justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-md">
+            <span class="w-11 h-11 rounded-md bg-surface-terminal border border-outline-variant flex items-center justify-center text-primary shrink-0">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">person_search</span>
+            </span>
+            <div class="flex flex-col gap-0.5">
+              <span class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">Vision Person Count</span>
+              <span class="font-mono text-mono-xl text-on-surface tabular-nums" data-design-text-token="mono-xl">2 Detected</span>
+            </div>
+          </div>
+          <span class="inline-flex items-center h-7 px-gutter-sm rounded-full bg-surface-row border border-outline-variant font-mono text-mono-sm text-primary" data-design-text-token="mono-sm">30 FPS</span>
+        </article>
+
+      </section>
+    </main>
+  </div>
+
+
+</body></html>

@@ -1,0 +1,276 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Transcription Settings — KonnectedMilon</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#D0BCFF',
+        'on-primary': '#381E72',
+        'primary-container': '#4F378B',
+        'on-primary-container': '#EADDFF',
+        'secondary': '#CCC2DC',
+        'on-secondary': '#332D41',
+        'secondary-container': '#4A4458',
+        'on-secondary-container': '#E8DEF8',
+        'tertiary': '#EFB8C8',
+        'on-tertiary': '#492532',
+        'tertiary-container': '#633B48',
+        'on-tertiary-container': '#FFD8E4',
+        'error': '#F2B8B5',
+        'on-error': '#601410',
+        'error-container': '#8C1D18',
+        'on-error-container': '#F9DEDC',
+        'surface': '#141218',
+        'on-surface': '#E6E0E9',
+        'on-surface-variant': '#CAC4D0',
+        'surface-container-low': '#1D1B20',
+        'surface-container': '#211F26',
+        'surface-container-high': '#2B2930',
+        'surface-container-highest': '#36343B',
+        'outline': '#938F99',
+        'outline-variant': '#49454F',
+        'success': '#8DD8A1',
+        'on-success': '#00391C',
+        'success-container': '#00522B',
+        'on-success-container': '#A8F5BC',
+        'warning': '#F5BF48',
+        'on-warning': '#3D2B00',
+        'warning-container': '#5C4200',
+        'on-warning-container': '#FFE08B',
+        'nav-pill-active': '#005046',
+        'on-nav-pill-active': '#66FFE6',
+        'nav-icon-active': '#66FFE6',
+        'dock-surface': '#0D0E11',
+        'caption-primary': '#E3E2E6',
+        'caption-secondary': '#B9CAC5',
+        'telemetry-bg': '#121316',
+        'telemetry-card': '#1F1F23',
+        'telemetry-sheet': '#292A2D',
+        'telemetry-widget': '#1B1B1F',
+        'telemetry-widget-border': '#3F4947',
+        'teal-cta': '#00E5C9',
+        'on-teal-cta': '#003830',
+        'teal-muted': '#344B48',
+        'teal-confidence': '#70FFE5',
+        'failover-bg': '#634000',
+        'failover-text': '#FFDDB5',
+        'failover-progress': '#FFB951',
+        'alert-border': '#FFB4AB',
+        'alert-badge': '#93000A',
+        'status-direct': '#34D399',
+        'on-status-direct': '#022C22',
+        'status-direct-bg': '#064E3B',
+        'status-derp': '#22D3EE',
+        'on-status-derp': '#083344',
+        'status-derp-bg': '#164E63',
+        'status-fallback': '#FBBF24',
+        'on-status-fallback': '#451A03',
+        'status-fallback-bg': '#78350F',
+        'status-reconnecting': '#FDBA74',
+        'on-status-reconnecting': '#431407',
+        'status-reconnecting-bg': '#4A1A06',
+        'status-offline': '#FCA5A5',
+        'on-status-offline': '#450A0A',
+        'status-offline-bg': '#4B1010',
+      },
+      borderRadius: {
+        'xs': '4px',
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '28px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Roboto"', 'sans-serif'],
+        'headline': ['"Roboto"', 'sans-serif'],
+        'title': ['"Roboto"', 'sans-serif'],
+        'body': ['"Roboto"', 'sans-serif'],
+        'label': ['"Roboto"', 'sans-serif'],
+        'mono': ['"Roboto Mono"', 'monospace'],
+        'caption': ['"Noto Sans Bengali"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-sm': ['36px', { lineHeight: '44px', letterSpacing: '0px', fontWeight: '400' }],
+        'display-sm-mobile': ['32px', { lineHeight: '40px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-lg': ['32px', { lineHeight: '40px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-md': ['28px', { lineHeight: '36px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-sm': ['24px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-lg': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0.15px', fontWeight: '500' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0.5px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0.25px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.4px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.5px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '16px', letterSpacing: '0.5px', fontWeight: '500' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'caption-en': ['16px', { lineHeight: '24px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'caption-bn': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '250ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&amp;family=Roboto+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-telemetry-bg text-on-surface antialiased">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-telemetry-bg flex flex-col" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Top App Bar -->
+    <header class="sticky top-0 z-20 bg-telemetry-bg/95 backdrop-blur-sm px-page-margin py-gutter-md flex items-center gap-gutter-sm border-b border-outline-variant/40">
+      <button type="button" aria-label="Back" onclick="window.location.href=&#39;../settings/Settings.html&#39;" class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-telemetry-card text-on-surface hover:bg-surface-container-highest transition-colors duration-state-change">
+        <span class="material-symbols-outlined text-[24px]" aria-hidden="true">arrow_back</span>
+      </button>
+      <div class="flex flex-col">
+        <h1 class="font-title text-title-lg text-on-surface" data-design-text-token="title-lg">Transcription Engine</h1>
+        <span class="font-mono text-mono-sm text-on-surface-variant" data-design-text-token="mono-sm">AI Routing &amp; Bengali ASR</span>
+      </div>
+    </header>
+
+    <main class="flex-1 px-page-margin pt-gutter-lg pb-gutter-xl flex flex-col gap-gutter-xl">
+
+      <!-- Provider Radio Cards (56px-tall) -->
+      <section aria-label="AI Provider Routing" class="flex flex-col gap-gutter-sm">
+        <h2 class="font-label text-label-md text-on-surface-variant uppercase tracking-wider" data-design-text-token="label-md">Primary Routing Provider</h2>
+
+        <div class="rounded-lg bg-telemetry-card border border-outline-variant p-gutter-md flex flex-col gap-gutter-sm" role="radiogroup" aria-label="Transcription Providers">
+          <!-- FreeLLMAPI (Active) -->
+          <button type="button" role="radio" aria-checked="true" class="provider-card min-h-[56px] p-gutter-md rounded-md bg-dock-surface border-2 border-teal-cta flex items-center justify-between gap-gutter-sm text-left transition-colors duration-state-change">
+            <div class="flex flex-col min-w-0">
+              <span class="font-title text-title-sm text-on-surface" data-design-text-token="title-sm">FreeLLMAPI</span>
+              <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">100.85.150.91:31415 · 118ms</span>
+            </div>
+            <span class="inline-flex items-center h-6 px-gutter-sm rounded-full bg-teal-cta text-on-teal-cta font-label text-label-sm shrink-0" data-design-text-token="label-sm">AUTH OK</span>
+          </button>
+
+          <!-- Gemini API -->
+          <button type="button" role="radio" aria-checked="false" class="provider-card min-h-[56px] p-gutter-md rounded-md bg-dock-surface border border-outline-variant flex items-center justify-between gap-gutter-sm text-left hover:border-outline transition-colors duration-state-change">
+            <div class="flex flex-col min-w-0">
+              <span class="font-title text-title-sm text-on-surface" data-design-text-token="title-sm">Gemini API</span>
+              <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">gemini-2.5-flash · 210ms</span>
+            </div>
+            <span class="inline-flex items-center h-6 px-gutter-sm rounded-full bg-teal-cta text-on-teal-cta font-label text-label-sm shrink-0" data-design-text-token="label-sm">KEY READY</span>
+          </button>
+
+          <!-- Local Whisper -->
+          <button type="button" role="radio" aria-checked="false" class="provider-card min-h-[56px] p-gutter-md rounded-md bg-dock-surface border border-outline-variant flex items-center justify-between gap-gutter-sm text-left hover:border-outline transition-colors duration-state-change">
+            <div class="flex flex-col min-w-0">
+              <span class="font-title text-title-sm text-on-surface" data-design-text-token="title-sm">Local Whisper</span>
+              <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">whisper-small-bn · 440ms</span>
+            </div>
+            <span class="inline-flex items-center h-6 px-gutter-sm rounded-full bg-alert-badge text-alert-border font-label text-label-sm shrink-0" data-design-text-token="label-sm">OFFLINE</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 48px Toggle Rows -->
+      <section aria-label="Pipeline Options" class="flex flex-col gap-gutter-sm">
+        <h2 class="font-label text-label-md text-on-surface-variant uppercase tracking-wider" data-design-text-token="label-md">Caption &amp; VAD Pipeline</h2>
+
+        <div class="rounded-lg bg-telemetry-card border border-outline-variant divide-y divide-outline-variant/60">
+          <!-- Toggle 1 -->
+          <div class="min-h-[64px] px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md">
+            <div class="flex flex-col">
+              <span class="font-title text-title-sm text-on-surface" data-design-text-token="title-sm">Bengali-to-English Verbatim Mode</span>
+              <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Preserve dual-script word order</span>
+            </div>
+            <button type="button" role="switch" aria-checked="true" aria-label="Bengali-to-English Verbatim Mode" class="pipeline-switch w-12 h-12 flex items-center justify-center shrink-0">
+              <span class="switch-track w-12 h-7 rounded-full bg-teal-cta p-1 flex items-center justify-end transition-colors duration-state-change">
+                <span class="switch-thumb w-5 h-5 rounded-full bg-on-teal-cta transition-colors duration-state-change"></span>
+              </span>
+            </button>
+          </div>
+
+          <!-- Toggle 2 -->
+          <div class="min-h-[64px] px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md">
+            <div class="flex flex-col">
+              <span class="font-title text-title-sm text-on-surface" data-design-text-token="title-sm">Strict Silence Gating (VAD)</span>
+              <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Drop ambient noise below -42 dBFS</span>
+            </div>
+            <button type="button" role="switch" aria-checked="true" aria-label="Strict Silence Gating (VAD)" class="pipeline-switch w-12 h-12 flex items-center justify-center shrink-0">
+              <span class="switch-track w-12 h-7 rounded-full bg-teal-cta p-1 flex items-center justify-end transition-colors duration-state-change">
+                <span class="switch-thumb w-5 h-5 rounded-full bg-on-teal-cta transition-colors duration-state-change"></span>
+              </span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      var providerCards = document.querySelectorAll('.provider-card');
+      providerCards.forEach(function (card) {
+        card.addEventListener('click', function () {
+          providerCards.forEach(function (c) {
+            c.setAttribute('aria-checked', 'false');
+            c.classList.remove('border-2', 'border-teal-cta');
+            c.classList.add('border', 'border-outline-variant');
+          });
+          card.setAttribute('aria-checked', 'true');
+          card.classList.remove('border', 'border-outline-variant');
+          card.classList.add('border-2', 'border-teal-cta');
+        });
+      });
+
+      document.querySelectorAll('.pipeline-switch').forEach(function (sw) {
+        sw.addEventListener('click', function () {
+          var isOn = sw.getAttribute('aria-checked') === 'true';
+          var next = !isOn;
+          sw.setAttribute('aria-checked', String(next));
+          var track = sw.querySelector('.switch-track');
+          var thumb = sw.querySelector('.switch-thumb');
+          if (track && thumb) {
+            track.classList.toggle('bg-teal-cta', next);
+            track.classList.toggle('justify-end', next);
+            track.classList.toggle('bg-surface-container-highest', !next);
+            track.classList.toggle('justify-start', !next);
+            thumb.classList.toggle('bg-on-teal-cta', next);
+            thumb.classList.toggle('bg-on-surface-variant', !next);
+          }
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>

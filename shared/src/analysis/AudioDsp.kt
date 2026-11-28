@@ -1,4 +1,4 @@
-package com.example.remotemonitor.analysis
+package com.shamim.remotemonitor.analysis
 
 import kotlin.math.PI
 import kotlin.math.abs
@@ -73,11 +73,16 @@ object AudioDsp {
     }
 
     /**
-     * Computes RMS dBFS after applying the 2-stage 115 Hz high-pass hum/rumble filter.
-     * Lets VAD and ASR routing see the true speech-band energy even when strong 50/60 Hz
-     * electrical hum or AC rumble dominates raw full-band RMS.
+     * Computes RMS dBFS in the true speech band (`115 Hz – 4.0 kHz`): applies the 2-stage
+     * 115 Hz high-pass hum/rumble filter followed by a 4th-order 4.0 kHz Butterworth low-pass
+     * filter so neither 50/60 Hz electrical hum nor 4.2–8 kHz outdoor cricket chirping can
+     * inflate speech-band RMS or mask distant voices from another room.
      */
-    fun computeSpeechBandRmsDb(samples: ShortArray, count: Int = samples.size): Float {
+    fun computeSpeechBandRmsDb(
+        samples: ShortArray,
+        count: Int = samples.size,
+        sampleRate: Int = 16_000,
+    ): Float {
         if (samples.isEmpty()) return SILENCE_DB
         val n = count.coerceIn(0, samples.size)
         if (n == 0) return SILENCE_DB
@@ -87,6 +92,8 @@ object AudioDsp {
             return SILENCE_DB
         }
         var lp2 = 0f
+        val lpf1 = BiquadLowPass(sampleRate = sampleRate, cutoffHz = 4_000.0)
+        val lpf2 = BiquadLowPass(sampleRate = sampleRate, cutoffHz = 4_000.0)
         var sumSq = 0.0
         for (i in 0 until n) {
             val x = samples[i] / 32768f
@@ -98,7 +105,9 @@ object AudioDsp {
             if (!lp2.isFinite()) lp2 = 0f
             val hp2 = hp1 - lp2
             if (!hp2.isFinite()) continue
-            val d = hp2.toDouble()
+            val speechBand = lpf2.processSample(lpf1.processSample(hp2))
+            if (!speechBand.isFinite()) continue
+            val d = speechBand.toDouble()
             if (!d.isFinite()) continue
             sumSq += d * d
             if (!sumSq.isFinite()) {
@@ -201,9 +210,24 @@ object AudioDsp {
 
         var refPeak = 1e-6f
         if (absCount > 0) {
-            absSamples.sort(0, absCount)
-            val idx = minOf(absCount - 1, (absCount * 0.985f).toInt())
-            refPeak = maxOf(1e-6f, absSamples[idx])
+            val bins = 1000
+            val hist = IntArray(bins + 1)
+            for (i in 0 until absCount) {
+                val v = absSamples[i].coerceIn(0f, 1f)
+                val bin = (v * bins).toInt().coerceIn(0, bins)
+                hist[bin]++
+            }
+            val targetRank = (absCount * 0.985f).toInt().coerceIn(0, absCount - 1)
+            var cumulative = 0
+            var foundBin = bins
+            for (b in 0..bins) {
+                cumulative += hist[b]
+                if (cumulative >= targetRank) {
+                    foundBin = b
+                    break
+                }
+            }
+            refPeak = maxOf(1e-6f, foundBin.toFloat() / bins)
         }
         val maxGain = when {
             levelDb < -56f -> 24.0f
@@ -238,9 +262,11 @@ object AudioDsp {
     /**
      * **Path B (Speech-Boosted for VAD & ASR):**
      * Applies an 80 Hz 2nd-order Butterworth high-pass filter (removes AC/fan rumble while
-     * preserving quiet Bengali/English fundamental frequencies) followed by gentle RMS
-     * normalization and a soft-knee gain ceiling strictly capped at **-3 dBFS** (`0.707f`)
-     * so loud transients never clip while quiet Bengali words remain intelligible.
+     * preserving quiet Bengali/English fundamental frequencies) and a 4th-order (cascaded
+     * 2nd-order) 4.2 kHz Butterworth low-pass filter (strongly attenuates 4.5–8 kHz outdoor
+     * cricket/insect chirping while keeping 80–3800 Hz speech formants flat), followed by
+     * gentle RMS normalization and a soft-knee gain ceiling strictly capped at **-3 dBFS**
+     * (`0.707f`) so loud transients never clip while quiet Bengali words remain intelligible.
      *
      * Note: Keep **Path A** (raw untouched PCM) separate for FFT ambient drift analysis,
      * TV-vs-live classification, and speaker fingerprinting.
@@ -253,10 +279,13 @@ object AudioDsp {
         if (n == 0) return ShortArray(0)
 
         val hpf = BiquadHighPass80Hz(sampleRate)
+        val lpfStage1 = BiquadLowPass(sampleRate, cutoffHz = 4_200.0)
+        val lpfStage2 = BiquadLowPass(sampleRate, cutoffHz = 4_200.0)
         val filtered = FloatArray(n)
         var sumSq = 0.0
         for (i in 0 until n) {
-            val y = hpf.processSample(samples[i] / 32768f)
+            val hp = hpf.processSample(samples[i] / 32768f)
+            val y = lpfStage2.processSample(lpfStage1.processSample(hp))
             filtered[i] = y
             sumSq += y.toDouble() * y.toDouble()
         }
@@ -266,10 +295,14 @@ object AudioDsp {
             .coerceIn(SILENCE_DB.toDouble(), 0.0)
             .toFloat()
 
-        // Gentle RMS normalization toward -14 dBFS (0.20 linear) with bounded max boost
-        val targetRms = 0.20f
+        // Gentle RMS normalization toward -20 dBFS (0.10 linear) with bounded max boost.
+        // The previous -14 dBFS / 16x target amplified room noise as much as speech and
+        // drove normal peaks into the tanh limiter, distorting phonemes before ASR.
+        // For quiet Bengali speech we lower the target slightly and raise max gain so
+        // faint phonemes are boosted without exceeding the -3 dBFS soft-knee ceiling.
+        val targetRms = 0.07f
         val gain = if (rmsDb >= QUIET_SPEECH_GATE_DB && rms > 1e-5f) {
-            (targetRms / rms).coerceIn(1.0f, 16.0f)
+            (targetRms / rms).coerceIn(1.0f, 7.0f)
         } else {
             1.0f
         }
@@ -359,6 +392,51 @@ object AudioDsp {
             z2 = b2 * xd - a2 * y
             return if (y.isFinite()) y.toFloat() else 0f
         }
+    }
+
+    /**
+     * Stateful 2nd-order Butterworth low-pass biquad filter tuned by default to 4.2 kHz.
+     * Attenuates 4.5–8 kHz outdoor cricket/insect chirping on Path B while keeping
+     * 80–3800 Hz speech formants flat.
+     */
+    class BiquadLowPass(
+        sampleRate: Int = 16_000,
+        cutoffHz: Double = 4_200.0,
+    ) {
+        private val b0: Double
+        private val b1: Double
+        private val b2: Double
+        private val a1: Double
+        private val a2: Double
+        private var z1: Double = 0.0
+        private var z2: Double = 0.0
+
+        init {
+            val sr = sampleRate.coerceAtLeast(1_000).toDouble()
+            val w0 = 2.0 * PI * cutoffHz.coerceIn(200.0, sr * 0.45) / sr
+            val cosW0 = cos(w0)
+            val alpha = sin(w0) / sqrt(2.0) // Butterworth Q = 1 / sqrt(2)
+            val a0 = 1.0 + alpha
+            b0 = ((1.0 - cosW0) * 0.5) / a0
+            b1 = (1.0 - cosW0) / a0
+            b2 = ((1.0 - cosW0) * 0.5) / a0
+            a1 = (-2.0 * cosW0) / a0
+            a2 = (1.0 - alpha) / a0
+        }
+
+        fun reset() {
+            z1 = 0.0
+            z2 = 0.0
+        }
+
+        fun process(x: Double): Double {
+            val y = b0 * x + z1
+            z1 = b1 * x - a1 * y + z2
+            z2 = b2 * x - a2 * y
+            return if (y.isFinite()) y else 0.0
+        }
+
+        fun processSample(x: Float): Float = process(x.toDouble()).toFloat()
     }
 }
 

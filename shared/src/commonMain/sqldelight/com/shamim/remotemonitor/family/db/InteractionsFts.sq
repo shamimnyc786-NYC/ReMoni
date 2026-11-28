@@ -1,0 +1,12 @@
+-- The interactions_fts virtual table and its sync triggers are defined in
+-- Interactions.sq (same file as the base table, guaranteeing creation order).
+-- This file holds only the search query.
+
+searchTranscripts:
+SELECT
+  interaction_id AS interactionId,
+  rank AS rank
+FROM interactions_fts
+WHERE interactions_fts MATCH :query
+ORDER BY rank
+LIMIT :limit;

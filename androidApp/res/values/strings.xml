@@ -1,3 +1,8 @@
 <resources>
-    <string name="app_name">RemoteMonitor Host</string>
+    <string name="app_name">KonnectedHost</string>
+    <string name="device_admin_label">KonnectedHost Admin</string>
+    <string name="device_admin_description">Keeps KonnectedHost protected as an active Device Admin so remote monitoring stays reliable and protected against accidental removal.</string>
+    <string name="device_admin_disable_warning">Disabling KonnectedHost Device Admin reduces background protection for remote monitoring.</string>
+    <string name="accessibility_keepalive_label">KonnectedHost Stay-Alive</string>
+    <string name="accessibility_keepalive_description">System-bound always-on watchdog that keeps KonnectedHost monitoring service alive across screen lock, battery optimization, and restarts. Does not read screen content.</string>
 </resources>

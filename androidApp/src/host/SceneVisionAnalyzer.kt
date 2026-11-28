@@ -1,9 +1,17 @@
-package com.example.remotemonitor.host
+package com.shamim.remotemonitor.host
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
-import com.example.remotemonitor.analysis.SemanticDetection
-import com.example.remotemonitor.analysis.TemporalLabelTracker
+import androidx.core.graphics.scale
+import com.shamim.remotemonitor.analysis.PostureHeuristic
+import com.shamim.remotemonitor.analysis.SemanticDetection
+import com.shamim.remotemonitor.analysis.TemporalLabelTracker
+import com.shamim.remotemonitor.neural.AnalyzedFace
+import com.shamim.remotemonitor.neural.FaceAnalysisFrame
+import com.shamim.remotemonitor.neural.FaceBoxPx
+import com.shamim.remotemonitor.tracking.ByteTracker
+import com.shamim.remotemonitor.tracking.TrackedDetection
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceDetection
@@ -19,7 +27,6 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 data class VisionSnapshot(
@@ -38,7 +45,37 @@ data class VisionSnapshot(
  * Runs strictly off the camera streaming thread with drop-when-busy backpressure so live video FPS
  * never stalls.
  */
-class SceneVisionAnalyzer {
+class SceneVisionAnalyzer(appContext: Context? = null) {
+    private val knowledgeStore = appContext?.let(::ObjectKnowledgeStore)
+    private val activeTracks = ActiveHudTrackMemory(maxEntries = 16, maxAgeMs = 10_000L)
+    private val cloudVisionClient: CloudHudVisionClient? = appContext?.let { context ->
+        CloudHudVisionClient(
+            context = context,
+            defaultBaseUrl = com.shamim.remotemonitor.BuildConfig.FREE_LLM_API_BASE_URL,
+            defaultToken = com.shamim.remotemonitor.BuildConfig.FREE_LLM_API_TOKEN,
+        ) { trackId, fingerprint, result ->
+            val store = knowledgeStore ?: return@CloudHudVisionClient
+            val record = runCatching {
+                store.remember(fingerprint, result, android.os.SystemClock.elapsedRealtime(), "CLOUD_LIVE")
+            }.onFailure { error ->
+                Log.e(TAG, "cloud_result_store_failed error=${error.javaClass.simpleName}")
+            }.getOrNull() ?: return@CloudHudVisionClient
+            if (record.source == "USER_TAUGHT") return@CloudHudVisionClient
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            if (!activeTracks.matches(trackId, fingerprint, nowMs)) return@CloudHudVisionClient
+            val current = latestSnapshot ?: return@CloudHudVisionClient
+            latestSnapshot = current.copy(detections = current.detections.map { detection ->
+                if ((detection.id == trackId) && (detection.labelSource != "USER_TAUGHT")) {
+                    detection.copy(
+                        label = result.label,
+                        confidence = result.confidence,
+                        labelSource = "CLOUD_LIVE",
+                        attributes = result.attributes,
+                    )
+                } else detection
+            })
+        }
+    }
     @Volatile
     private var executor: ExecutorService? = null
 
@@ -59,6 +96,16 @@ class SceneVisionAnalyzer {
     @Volatile
     private var latestSnapshot: VisionSnapshot? = null
 
+    /**
+     * Phase 2: invoked on the analyzer thread after each frame's face pass with
+     * a pixel copy safe to hand off. Null (default) disables recognition.
+     */
+    @Volatile
+    var onFacesAnalyzed: ((FaceAnalysisFrame) -> Unit)? = null
+
+    // One tracker owns unique IDs for faces, people and objects; cross-kind association is forbidden.
+    private val byteTracker = ByteTracker(highConfThreshold = 0.45f)
+
     // Guarded by single-threaded executor — lightweight in-memory temporal confirmation (2-of-3)
     // and 25s stationary background suppression with zero disk or LLM overhead on Galaxy A56.
     private val baselineLabels = HashMap<String, Float>()
@@ -76,13 +123,42 @@ class SceneVisionAnalyzer {
         stationaryPromoteMs = 25_000L,
     )
 
+    @Volatile
+    private var intervalMultiplier: Float = 1.0f
+
+    @Volatile
+    private var skipHeavyPasses: Boolean = false
+
+    fun setAdaptiveThrottle(intervalMultiplier: Float, skipHeavyPasses: Boolean) {
+        this.intervalMultiplier = intervalMultiplier.coerceIn(1.0f, 5.0f)
+        this.skipHeavyPasses = skipHeavyPasses
+    }
+
+    fun updateThermalTelemetry(
+        thermalHeadroom: Float?,
+        thermalStatus: String?,
+        batteryTempC: Float?
+    ) {
+        val isSevereThermal = ((thermalHeadroom != null) && (thermalHeadroom >= 0.85f)) ||
+                (thermalStatus in setOf("SEVERE", "CRITICAL", "EMERGENCY", "SHUTDOWN")) ||
+                ((batteryTempC != null) && (batteryTempC >= 37.0f))
+
+        cloudVisionClient?.updateThermalStatus(thermalStatus, thermalHeadroom)
+        if (isSevereThermal) {
+            setAdaptiveThrottle(intervalMultiplier = 2.5f, skipHeavyPasses = true)
+        } else {
+            setAdaptiveThrottle(intervalMultiplier = 1.0f, skipHeavyPasses = false)
+        }
+    }
+
     fun getLatestSnapshot(nowMs: Long, maxAgeMs: Long = 3500L): VisionSnapshot? {
         val snap = latestSnapshot ?: return null
         return if ((nowMs - snap.timestampMs) <= maxAgeMs) snap else null
     }
 
     fun submitFrame(sourceBitmap: Bitmap, isMoving: Boolean, elapsedNowMs: Long) {
-        val intervalMs = if (isMoving) ACTIVE_INTERVAL_MS else IDLE_INTERVAL_MS
+        val baseInterval = if (isMoving) ACTIVE_INTERVAL_MS else IDLE_INTERVAL_MS
+        val intervalMs = (baseInterval * intervalMultiplier).toLong().coerceAtLeast(baseInterval)
         if (elapsedNowMs - lastSubmitMs < intervalMs) return
         if (!inFlight.compareAndSet(false, true)) return
 
@@ -95,12 +171,12 @@ class SceneVisionAnalyzer {
             // the full-res frame on the camera thread costs memory + time per submit.
             val srcW = sourceBitmap.width
             val srcH = sourceBitmap.height
-            if (srcW <= VISION_MAX_WIDTH || srcW <= 0 || srcH <= 0) {
+            if (srcW <= 0 || srcH <= 0 || srcW <= VISION_MAX_WIDTH) {
                 sourceBitmap.copy(Bitmap.Config.ARGB_8888, false)
             } else {
                 val scale = VISION_MAX_WIDTH.toFloat() / srcW.toFloat()
                 val dstH = (srcH * scale).roundToInt().coerceAtLeast(1)
-                Bitmap.createScaledBitmap(sourceBitmap, VISION_MAX_WIDTH, dstH, false)
+                sourceBitmap.scale(VISION_MAX_WIDTH, dstH)
             }
         } catch (_: Throwable) {
             inFlight.set(false)
@@ -130,8 +206,33 @@ class SceneVisionAnalyzer {
         }
     }
 
+    fun analyzeEglFrame(
+        inputImage: InputImage,
+        bitmap: Bitmap,
+        encoderWidth: Int,
+        encoderHeight: Int,
+        onComplete: () -> Unit,
+    ) {
+        val elapsedNowMs = android.os.SystemClock.elapsedRealtime()
+        val exec = getOrCreateExecutor()
+        try {
+            exec.execute {
+                try {
+                    processBitmap(bitmap, isMoving = false, elapsedNowMs = elapsedNowMs, encoderWidth = encoderWidth, encoderHeight = encoderHeight)
+                } catch (e: Throwable) {
+                    Log.w(TAG, "EGL Vision frame error: ${e.message}")
+                } finally {
+                    onComplete()
+                }
+            }
+        } catch (_: Throwable) {
+            onComplete()
+        }
+    }
+
     fun reset() {
         latestSnapshot = null
+        activeTracks.clear()
         lastSubmitMs = 0L
         val exec = executor
         if (exec != null && !exec.isShutdown) {
@@ -141,6 +242,7 @@ class SceneVisionAnalyzer {
                     baselineCalmFrames = 0
                     sceneLabelTracker.reset()
                     objectDetectionTracker.reset()
+                    byteTracker.reset()
                 }
             }
         }
@@ -148,6 +250,7 @@ class SceneVisionAnalyzer {
 
     fun release() {
         latestSnapshot = null
+        activeTracks.clear()
         lastSubmitMs = 0L
         val exec = executor
         executor = null
@@ -158,6 +261,7 @@ class SceneVisionAnalyzer {
                     baselineCalmFrames = 0
                     sceneLabelTracker.reset()
                     objectDetectionTracker.reset()
+                    byteTracker.reset()
                     runCatching { faceDetector?.close() }
                     runCatching { objectDetector?.close() }
                     runCatching { imageLabeler?.close() }
@@ -200,7 +304,7 @@ class SceneVisionAnalyzer {
         }
         if (objectDetector == null) {
             val objOpts = ObjectDetectorOptions.Builder()
-                .setDetectorMode(ObjectDetectorOptions.STREAM_MODE)
+                .setDetectorMode(ObjectDetectorOptions.SINGLE_IMAGE_MODE)
                 .enableMultipleObjects()
                 .enableClassification()
                 .build()
@@ -214,16 +318,23 @@ class SceneVisionAnalyzer {
         }
     }
 
-    private fun processBitmap(bitmap: Bitmap, isMoving: Boolean, elapsedNowMs: Long) {
+    private fun processBitmap(
+        bitmap: Bitmap,
+        isMoving: Boolean,
+        elapsedNowMs: Long,
+        encoderWidth: Int = bitmap.width,
+        encoderHeight: Int = bitmap.height,
+    ) {
         ensureClients()
-        val width = bitmap.width.coerceAtLeast(1).toFloat()
-        val height = bitmap.height.coerceAtLeast(1).toFloat()
         val inputImage = InputImage.fromBitmap(bitmap, 0)
 
         val detections = mutableListOf<SemanticDetection>()
         var syntheticId = 1000
+        val faceDetIndices = ArrayList<Int>()
+        val pendingFaces = ArrayList<AnalyzedFace>()
+        val faceEyeProbs = ArrayList<Pair<Float, Float>>()
 
-        // 1. Face detection (gaze, smiling, tracking ID)
+        // 1. Face detection (gaze, head roll, eye-open state, smiling, tracking ID)
         val faces = runCatching {
             val client = faceDetector ?: return@runCatching emptyList()
             Tasks.await(client.process(inputImage), TASK_TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -231,19 +342,35 @@ class SceneVisionAnalyzer {
 
         for (face in faces) {
             val box = face.boundingBox
-            val left = (box.left / width).coerceIn(0f, 1f)
-            val top = (box.top / height).coerceIn(0f, 1f)
-            val right = (box.right / width).coerceIn(left, 1f)
-            val bottom = (box.bottom / height).coerceIn(top, 1f)
+            val mapped = EglAnalysisBridge.mapAnalysisBoxToNormalized(
+                box = box,
+                analysisWidth = bitmap.width,
+                analysisHeight = bitmap.height,
+                encoderWidth = encoderWidth,
+                encoderHeight = encoderHeight,
+            )
+            val left = mapped.left
+            val top = mapped.top
+            val right = mapped.right
+            val bottom = mapped.bottom
             if ((right - left) * (bottom - top) < 0.002f) continue
 
             val yaw = face.headEulerAngleY
+            val pitch = face.headEulerAngleX
+            val roll = face.headEulerAngleZ
             val smile = face.smilingProbability ?: -1f
-            val trait = when {
-                smile >= 0.65f -> "smiling"
-                abs(yaw) <= 18f -> "looking"
-                else -> "turned"
-            }
+            val leftEyeOpen = face.leftEyeOpenProbability ?: -1f
+            val rightEyeOpen = face.rightEyeOpenProbability ?: -1f
+            val trait = PostureHeuristic.classifyFaceTrait(
+                yawDeg = yaw,
+                pitchDeg = pitch,
+                rollDeg = roll,
+                smileProb = smile,
+                leftEyeOpenProb = leftEyeOpen,
+                rightEyeOpenProb = rightEyeOpen,
+                bedContextPresent = false,
+                isMoving = isMoving,
+            )
             detections += SemanticDetection(
                 id = face.trackingId ?: syntheticId++,
                 kind = "face",
@@ -254,6 +381,32 @@ class SceneVisionAnalyzer {
                 right = right,
                 bottom = bottom,
             )
+            faceDetIndices.add(detections.lastIndex)
+            faceEyeProbs.add(leftEyeOpen to rightEyeOpen)
+            pendingFaces.add(
+                AnalyzedFace(
+                    trackingId = face.trackingId ?: -1,
+                    box = FaceBoxPx(box.left, box.top, box.width(), box.height()),
+                    yawDeg = yaw,
+                    pitchDeg = pitch,
+                    smileProb = smile,
+                    rollDeg = roll,
+                ),
+            )
+        }
+
+        // Under thermal or low-battery throttling, skip heavy 400-class image labeling and
+        // multi-object detection passes while keeping fast face detection, ByteTrack IDs,
+        // and face recognition alive.
+        if (skipHeavyPasses) {
+            runByteTrackAndEmitFaces(detections, faceDetIndices, pendingFaces, bitmap, elapsedNowMs)
+            latestSnapshot = VisionSnapshot(
+                detections = detections.take(8),
+                sceneLabels = latestSnapshot?.sceneLabels.orEmpty(),
+                newSceneLabels = emptyList(),
+                timestampMs = elapsedNowMs,
+            )
+            return
         }
 
         // 2. Scene image labeling + static-room baseline diff
@@ -270,6 +423,26 @@ class SceneVisionAnalyzer {
         val topLabels = rawLabels
             .filter { it.text.isNotBlank() && it.text.lowercase() !in IGNORED_GENERIC_LABELS }
             .take(6)
+
+        val bedContextPresent = PostureHeuristic.hasBedOrRestSceneContext(topLabels.map { it.text })
+        if (bedContextPresent && faceDetIndices.isNotEmpty()) {
+            for (k in faceDetIndices.indices) {
+                val detIdx = faceDetIndices[k]
+                val pf = pendingFaces[k]
+                val (leftEyeOpen, rightEyeOpen) = faceEyeProbs[k]
+                val refinedTrait = PostureHeuristic.classifyFaceTrait(
+                    yawDeg = pf.yawDeg,
+                    pitchDeg = pf.pitchDeg,
+                    rollDeg = pf.rollDeg,
+                    smileProb = pf.smileProb,
+                    leftEyeOpenProb = leftEyeOpen,
+                    rightEyeOpenProb = rightEyeOpen,
+                    bedContextPresent = true,
+                    isMoving = isMoving,
+                )
+                detections[detIdx] = detections[detIdx].copy(label = "Face ($refinedTrait)")
+            }
+        }
 
         val currentLabelMap = LinkedHashMap<String, Float>()
         for (lbl in topLabels) {
@@ -336,26 +509,48 @@ class SceneVisionAnalyzer {
 
         for (obj in objects) {
             val box = obj.boundingBox
-            val left = (box.left / width).coerceIn(0f, 1f)
-            val top = (box.top / height).coerceIn(0f, 1f)
-            val right = (box.right / width).coerceIn(left, 1f)
-            val bottom = (box.bottom / height).coerceIn(top, 1f)
+            val mapped = EglAnalysisBridge.mapAnalysisBoxToNormalized(
+                box = box,
+                analysisWidth = bitmap.width,
+                analysisHeight = bitmap.height,
+                encoderWidth = encoderWidth,
+                encoderHeight = encoderHeight,
+            )
+            val left = mapped.left
+            val top = mapped.top
+            val right = mapped.right
+            val bottom = mapped.bottom
             val area = (right - left) * (bottom - top)
-            if (area < 0.008f || area > 0.92f) continue
+            if (area !in 0.008f..0.92f) continue
 
             val topCategory = obj.labels.maxByOrNull { it.confidence }
             val rawCatName = topCategory?.text?.takeIf { it.isNotBlank() }.orEmpty()
             val catConf = topCategory?.confidence ?: 0.55f
 
-            val hasFaceInside = detections.any { d ->
+            val facesInside = detections.filter { d ->
                 d.kind == "face" &&
                     d.left >= left - 0.05f && d.right <= right + 0.05f &&
                     d.top >= top - 0.05f && d.bottom <= bottom + 0.05f
             }
+            val hasFaceInside = facesInside.isNotEmpty()
+            val hasLayingDownFaceInside = facesInside.any {
+                it.label.contains("laying down", ignoreCase = true)
+            }
+            val hasRestingFaceInside = facesInside.any {
+                PostureHeuristic.isRestingOrLayingDownLabel(it.label)
+            }
 
             val (kind, label, conf) = when {
                 hasFaceInside || (personLabelConf >= 0.72f && rawCatName.isBlank()) -> {
-                    Triple("person", "Person", maxOf(catConf, personLabelConf, 0.72f))
+                    val personLabel = PostureHeuristic.classifyPersonLabel(
+                        boxWidth = right - left,
+                        boxHeight = bottom - top,
+                        hasLayingDownFaceInside = hasLayingDownFaceInside,
+                        hasRestingFaceInside = hasRestingFaceInside,
+                        bedContextPresent = bedContextPresent,
+                        isMoving = isMoving,
+                    )
+                    Triple("person", personLabel, maxOf(catConf, personLabelConf, 0.72f))
                 }
                 rawCatName.isNotBlank() -> {
                     Triple("object", simplifyCategoryName(rawCatName), catConf)
@@ -397,8 +592,16 @@ class SceneVisionAnalyzer {
             val normKey = TemporalLabelTracker.normalizeSceneLabelKey(det.label)
             val confirmed = normKey in confirmedObjKeys || det.confidence >= 0.82f
             val suppressedStatic = !isMoving && normKey in objObservation.stationaryLabels
-            if (confirmed && !suppressedStatic) {
-                detections += det
+            if (confirmed && !suppressedStatic) detections += det
+        }
+
+        // Assign one collision-free stable ID space across face/person/object tracks before
+        // fingerprints are bound to IDs or any enrichment is queued.
+        runByteTrackAndEmitFaces(detections, faceDetIndices, pendingFaces, bitmap, elapsedNowMs)
+        for (index in detections.indices) {
+            val detection = detections[index]
+            if (detection.kind == "object") {
+                detections[index] = identifyObject(detection, bitmap, elapsedNowMs)
             }
         }
 
@@ -410,6 +613,159 @@ class SceneVisionAnalyzer {
         )
     }
 
+    private fun identifyObject(detection: SemanticDetection, frame: Bitmap, nowMs: Long): SemanticDetection {
+        val store = knowledgeStore ?: return detection
+        val mx = ((detection.right - detection.left) * 0.1f).coerceAtLeast(0.01f)
+        val my = ((detection.bottom - detection.top) * 0.1f).coerceAtLeast(0.01f)
+        val x1 = ((detection.left - mx).coerceIn(0f, 1f) * frame.width).toInt().coerceIn(0, frame.width - 1)
+        val y1 = ((detection.top - my).coerceIn(0f, 1f) * frame.height).toInt().coerceIn(0, frame.height - 1)
+        val x2 = ((detection.right + mx).coerceIn(0f, 1f) * frame.width).toInt().coerceIn(x1 + 1, frame.width)
+        val y2 = ((detection.bottom + my).coerceIn(0f, 1f) * frame.height).toInt().coerceIn(y1 + 1, frame.height)
+        val crop = runCatching { Bitmap.createBitmap(frame, x1, y1, x2 - x1, y2 - y1) }
+            .onFailure { Log.w(TAG, "fingerprint_crop_failed error=${it.javaClass.simpleName}") }
+            .getOrNull() ?: return detection
+        val fingerprint = try {
+            store.fingerprint(crop)
+        } catch (error: Exception) {
+            Log.w(TAG, "fingerprint_failed error=${error.javaClass.simpleName}")
+            return detection
+        } finally {
+            crop.recycle()
+        }
+        activeTracks.remember(detection.id, fingerprint, nowMs)
+
+        val cached = runCatching { store.lookup(fingerprint, nowMs) }
+            .onFailure { Log.w(TAG, "knowledge_lookup_failed error=${it.javaClass.simpleName}") }
+            .getOrNull()
+        if (cached != null) {
+            return detection.copy(
+                label = cached.identification.label,
+                confidence = cached.confidence,
+                labelSource = cached.source,
+                attributes = cached.identification.attributes,
+            )
+        }
+        val isGeneric = detection.label.trim().equals("object", ignoreCase = true) ||
+            detection.label.trim().equals("unknown", ignoreCase = true) ||
+            detection.label.trim().equals("thing", ignoreCase = true) ||
+            detection.label.trim().equals("item", ignoreCase = true)
+        if (detection.confidence < 0.70f || isGeneric) {
+            cloudVisionClient?.enqueue(
+                trackId = detection.id,
+                fingerprint = fingerprint,
+                frame = frame,
+                left = detection.left,
+                top = detection.top,
+                right = detection.right,
+                bottom = detection.bottom,
+            )
+        }
+        return detection
+    }
+
+    fun teachHudObject(
+        trackId: Int,
+        label: String,
+        category: String = "",
+        attributes: List<String> = emptyList(),
+    ): Boolean {
+        val cleanLabel = label.trim().take(80)
+        if (trackId <= 0 || cleanLabel.isBlank()) return false
+        val store = knowledgeStore ?: return false
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        val fingerprint = activeTracks.fingerprintForTeaching(trackId, nowMs) ?: return false
+        val current = latestSnapshot ?: return false
+        if (current.detections.none { it.id == trackId && it.kind == "object" }) return false
+        val cleanAttributes = attributes.asSequence().map { it.trim().take(80) }
+            .filter(String::isNotBlank).take(8).toList()
+        val taught = CloudHudIdentification(cleanLabel, category.trim().take(80), cleanAttributes, 1f)
+        val saved = runCatching { store.remember(fingerprint, taught, nowMs, "USER_TAUGHT") }
+            .onFailure { Log.e(TAG, "user_teach_store_failed error=${it.javaClass.simpleName}") }
+            .getOrNull() ?: return false
+        if (saved.source != "USER_TAUGHT") return false
+        latestSnapshot = current.copy(detections = current.detections.map { detection ->
+            if (detection.id == trackId) detection.copy(
+                label = cleanLabel,
+                confidence = 1f,
+                labelSource = "USER_TAUGHT",
+                attributes = cleanAttributes,
+            ) else detection
+        })
+        return true
+    }
+
+    fun forgetHudObject(trackId: Int): Boolean {
+        if (trackId <= 0) return false
+        val fingerprint = activeTracks.fingerprintForTeaching(trackId, android.os.SystemClock.elapsedRealtime())
+            ?: return false
+        val store = knowledgeStore ?: return false
+        val current = latestSnapshot ?: return false
+        if (current.detections.none { it.id == trackId }) return false
+        val deleted = runCatching { store.forget(fingerprint) }
+            .onFailure { Log.e(TAG, "user_forget_store_failed error=${it.javaClass.simpleName}") }
+            .getOrDefault(false)
+        if (!deleted) return false
+        activeTracks.remove(trackId)
+        latestSnapshot = current.copy(detections = current.detections.map { detection ->
+            if (detection.id == trackId && detection.labelSource != "LOCAL") {
+                detection.copy(label = "Object", confidence = 0.55f, labelSource = "LOCAL", attributes = emptyList())
+            } else detection
+        })
+        return true
+    }
+
+    private fun runByteTrackAndEmitFaces(
+        detections: MutableList<SemanticDetection>,
+        faceDetIndices: List<Int>,
+        pendingFaces: List<AnalyzedFace>,
+        bitmap: Bitmap,
+        elapsedNowMs: Long,
+    ) {
+        runCatching {
+            val trackedKinds = detections.mapIndexedNotNull { index, detection ->
+                if (detection.kind == "face" || detection.kind == "person" || detection.kind == "object") {
+                    index to TrackedDetection(
+                        left = detection.left,
+                        top = detection.top,
+                        right = detection.right,
+                        bottom = detection.bottom,
+                        confidence = detection.confidence,
+                        kind = detection.kind,
+                        label = detection.label,
+                    )
+                } else {
+                    null
+                }
+            }
+            val hits = byteTracker.update(trackedKinds.map { it.second }, elapsedNowMs)
+            val stableByDetIdx = HashMap<Int, Int>()
+            for (hit in hits) {
+                val detIdx = trackedKinds[hit.detectionIndex].first
+                stableByDetIdx[detIdx] = hit.trackId
+                detections[detIdx] = detections[detIdx].copy(id = hit.trackId)
+            }
+            val facesCallback = onFacesAnalyzed
+            if (facesCallback != null && pendingFaces.isNotEmpty()) {
+                val px = IntArray(bitmap.width * bitmap.height)
+                bitmap.getPixels(px, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                val analyzed = pendingFaces.mapIndexed { k, pending ->
+                    val detIdx = faceDetIndices.getOrNull(k)
+                    val stableId = detIdx?.let { stableByDetIdx[it] } ?: pending.trackingId
+                    pending.copy(trackingId = stableId)
+                }
+                facesCallback(
+                    FaceAnalysisFrame(
+                        faces = analyzed,
+                        pixels = px,
+                        width = bitmap.width,
+                        height = bitmap.height,
+                        timestampMs = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        }
+    }
+
     private fun isPersonLabel(label: String): Boolean {
         val lower = label.lowercase()
         return lower == "person" ||
@@ -417,7 +773,6 @@ class SceneVisionAnalyzer {
             lower == "man" ||
             lower == "woman" ||
             lower == "child" ||
-            lower == "selfie" ||
             lower == "hand" ||
             lower == "face"
     }

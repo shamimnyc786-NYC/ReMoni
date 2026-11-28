@@ -768,14 +768,14 @@ Import one or more external Maven project directories as modules into the curren
 **Returns**: text summary of imported, skipped, and failed module paths.
 
 ### ide_open_workspace (disabled by default, Maven plugin only)
-Open several Maven repositories together in one IntelliJ window with cross-repository code intelligence: scan a root directory for Maven projects, or provide an explicit list. Creates a temporary aggregator POM with relative module paths. Call it once with every repository you need; for a single repository use `ide_open_project` instead.
+Open several repositories together in one IntelliJ window with cross-repository code intelligence: scan a root directory for Maven projects, or provide an explicit list of directories (Maven and non-Maven). Maven directories are imported as modules; non-Maven directories (TypeScript, plain) are registered as content roots with default excludes. At least one Maven project is required. Creates a temporary aggregator POM. Call it once with every repository you need; for a single repository use `ide_open_project` instead.
 
 A single Maven project (one `modules` entry, or a `path` scan that finds one) is refused with a ready-to-use `ide_open_project` call. If an open project already contains every requested Maven project as a module, that project is reused and no new window or workspace directory is created; this check comes first, so a single repository that is already open is reused rather than refused.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `path` | string | no* | Root directory whose immediate subdirectories are Maven projects (each with a `pom.xml`); all of them are combined. Mutually exclusive with `modules`. |
-| `modules` | string[] | no* | Absolute paths of the Maven project directories to combine, at least two. Mutually exclusive with `path`. Uses SHA-based caching so the same module combination reuses the cached workspace. |
+| `modules` | string[] | no* | Absolute paths of directories to combine, at least two. Maven dirs (with `pom.xml`) are imported as modules; non-Maven dirs are registered as content roots. At least one Maven project required. Mutually exclusive with `path`. Uses SHA-based caching. |
 | `timeoutSeconds` | integer | no | Timeout in seconds for opening and indexing (default 600) |
 | `project_path` | string | no | Project root path |
 
@@ -815,7 +815,7 @@ Add a directory as an IntelliJ module with a content root, enabling code intelli
 **Returns**: text confirmation with module name, content root path, module file path, count of excluded directories, and an async-indexing note.
 
 ### ide_open_project (disabled by default)
-Open a project by absolute path and wait until indexing completes. Idempotent: returns immediately if the project is already open. May require a human to answer the IDE's "Trust project?" dialog for first-time projects. Use it for a single repository (`autoLink: true` for Maven/Gradle); combine several Maven repositories with one `ide_open_workspace` call instead. A repository that is already a module of an open workspace needs no opening: pass its directory as `project_path`.
+Open a project by absolute path and wait until indexing completes. Idempotent: returns immediately if the project is already open. For directories without a recognized build system (TypeScript, plain directories), automatically registers a content root so files are indexed; common non-source directories (node_modules, dist, .next) are excluded automatically. May require a human to answer the IDE's "Trust project?" dialog for first-time projects. Use it for a single repository (`autoLink: true` for Maven/Gradle); combine several Maven repositories with one `ide_open_workspace` call instead. A repository that is already a module of an open workspace needs no opening: pass its directory as `project_path`.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|

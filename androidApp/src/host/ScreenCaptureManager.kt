@@ -1,4 +1,4 @@
-package com.example.remotemonitor.host
+package com.shamim.remotemonitor.host
 
 import android.content.Context
 import android.content.Intent
@@ -14,7 +14,7 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.graphics.createBitmap
-import com.example.remotemonitor.protocol.StreamQuality
+import com.shamim.remotemonitor.protocol.StreamQuality
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import kotlin.math.roundToInt

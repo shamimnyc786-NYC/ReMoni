@@ -3,7 +3,9 @@
   <component name="DoNotAskProjectManager">
     <option name="idToDisplayName">
       <map>
+        <entry key="Execution" value="External process execution failed" />
         <entry key="git.update.no.tracked.branch.error" value="Cannot update" />
+        <entry key="vcs.roots.invalid" value="Invalid VCS root mapping" />
       </map>
     </option>
   </component>

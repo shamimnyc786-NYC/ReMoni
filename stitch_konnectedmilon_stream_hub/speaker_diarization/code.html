@@ -1,0 +1,304 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Speaker Diarization — KonnectedMilon</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#D0BCFF',
+        'on-primary': '#381E72',
+        'primary-container': '#4F378B',
+        'on-primary-container': '#EADDFF',
+        'secondary': '#CCC2DC',
+        'on-secondary': '#332D41',
+        'secondary-container': '#4A4458',
+        'on-secondary-container': '#E8DEF8',
+        'tertiary': '#EFB8C8',
+        'on-tertiary': '#492532',
+        'tertiary-container': '#633B48',
+        'on-tertiary-container': '#FFD8E4',
+        'error': '#F2B8B5',
+        'on-error': '#601410',
+        'error-container': '#8C1D18',
+        'on-error-container': '#F9DEDC',
+        'surface': '#141218',
+        'on-surface': '#E6E0E9',
+        'on-surface-variant': '#CAC4D0',
+        'surface-container-low': '#1D1B20',
+        'surface-container': '#211F26',
+        'surface-container-high': '#2B2930',
+        'surface-container-highest': '#36343B',
+        'outline': '#938F99',
+        'outline-variant': '#49454F',
+        'success': '#8DD8A1',
+        'on-success': '#00391C',
+        'success-container': '#00522B',
+        'on-success-container': '#A8F5BC',
+        'warning': '#F5BF48',
+        'on-warning': '#3D2B00',
+        'warning-container': '#5C4200',
+        'on-warning-container': '#FFE08B',
+        'nav-pill-active': '#005046',
+        'on-nav-pill-active': '#66FFE6',
+        'nav-icon-active': '#66FFE6',
+        'dock-surface': '#0D0E11',
+        'caption-primary': '#E3E2E6',
+        'caption-secondary': '#B9CAC5',
+        'telemetry-bg': '#121316',
+        'telemetry-card': '#1F1F23',
+        'telemetry-sheet': '#292A2D',
+        'telemetry-widget': '#1B1B1F',
+        'telemetry-widget-border': '#3F4947',
+        'teal-cta': '#00E5C9',
+        'on-teal-cta': '#003830',
+        'teal-muted': '#344B48',
+        'teal-confidence': '#70FFE5',
+        'failover-bg': '#634000',
+        'failover-text': '#FFDDB5',
+        'failover-progress': '#FFB951',
+        'alert-border': '#FFB4AB',
+        'alert-badge': '#93000A',
+        'status-direct': '#34D399',
+        'on-status-direct': '#022C22',
+        'status-direct-bg': '#064E3B',
+        'status-derp': '#22D3EE',
+        'on-status-derp': '#083344',
+        'status-derp-bg': '#164E63',
+        'status-fallback': '#FBBF24',
+        'on-status-fallback': '#451A03',
+        'status-fallback-bg': '#78350F',
+        'status-reconnecting': '#FDBA74',
+        'on-status-reconnecting': '#431407',
+        'status-reconnecting-bg': '#4A1A06',
+        'status-offline': '#FCA5A5',
+        'on-status-offline': '#450A0A',
+        'status-offline-bg': '#4B1010',
+      },
+      borderRadius: {
+        'xs': '4px',
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '28px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Roboto"', 'sans-serif'],
+        'headline': ['"Roboto"', 'sans-serif'],
+        'title': ['"Roboto"', 'sans-serif'],
+        'body': ['"Roboto"', 'sans-serif'],
+        'label': ['"Roboto"', 'sans-serif'],
+        'mono': ['"Roboto Mono"', 'monospace'],
+        'caption': ['"Noto Sans Bengali"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-sm': ['36px', { lineHeight: '44px', letterSpacing: '0px', fontWeight: '400' }],
+        'display-sm-mobile': ['32px', { lineHeight: '40px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-lg': ['32px', { lineHeight: '40px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-md': ['28px', { lineHeight: '36px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-sm': ['24px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-lg': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0.15px', fontWeight: '500' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0.5px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0.25px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.4px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.5px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '16px', letterSpacing: '0.5px', fontWeight: '500' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'caption-en': ['16px', { lineHeight: '24px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'caption-bn': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '250ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&amp;family=Roboto+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-telemetry-bg text-on-surface antialiased">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-dock-surface flex flex-col justify-end relative" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Dimmed Live Caption Backdrop -->
+    <div class="p-gutter-lg flex flex-col gap-gutter-md opacity-75 pointer-events-none select-none">
+      <div class="flex items-center justify-between">
+        <span class="inline-flex items-center h-7 px-gutter-md rounded-full bg-nav-pill-active text-on-nav-pill-active font-label text-label-sm" data-design-text-token="label-sm">Speaker #02</span>
+        <span class="font-mono text-mono-sm text-caption-secondary tabular-nums" data-design-text-token="mono-sm">18:04:29</span>
+      </div>
+      <p class="font-body text-body-lg text-caption-primary" data-design-text-token="body-lg">
+        Motion sensor in Zone 2 looks clear now; no vehicles on the driveway.
+      </p>
+    </div>
+
+    <!-- Modal Bottom Sheet (#292A2D surface, 24px top rounded corners) -->
+    <section aria-label="Speaker Diarization Re-Tagging" class="w-full rounded-t-3xl bg-telemetry-sheet border-t border-outline-variant p-gutter-xl flex flex-col gap-gutter-lg shadow-2xl">
+      <div class="w-10 h-1 rounded-full bg-outline/50 mx-auto" aria-hidden="true"></div>
+
+      <header class="flex items-center justify-between gap-gutter-sm">
+        <div class="flex flex-col">
+          <h1 class="font-title text-title-lg text-on-surface" data-design-text-token="title-lg">Re-Tag Speaker</h1>
+          <span class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">Segment 18:04:29 · 4.2s clip</span>
+        </div>
+        <button type="button" aria-label="Close" onclick="window.location.href=&#39;../live-captions/LiveCaptions.html&#39;" class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-telemetry-card text-on-surface hover:bg-surface-container-highest transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[22px]" aria-hidden="true">close</span>
+        </button>
+      </header>
+
+      <!-- 48px-tall Waveform Preview Clip + Monospace #70FFE5 Confidence Score -->
+      <div class="rounded-md bg-dock-surface border border-outline-variant/60 p-gutter-md flex flex-col gap-gutter-sm">
+        <div class="flex items-center justify-between">
+          <span class="font-label text-label-md text-on-surface-variant" data-design-text-token="label-md">Diarization Confidence</span>
+          <span id="confidence-readout" class="font-mono text-mono-md text-teal-confidence tabular-nums" data-design-text-token="mono-md">94.8% MATCH</span>
+        </div>
+        <div class="h-12 w-full flex items-center gap-1 px-gutter-sm rounded-sm bg-telemetry-bg">
+          <button id="play-clip-btn" type="button" aria-label="Play audio clip" aria-pressed="false" class="w-9 h-9 rounded-full bg-teal-cta text-on-teal-cta flex items-center justify-center shrink-0 hover:opacity-90 transition-opacity duration-state-change">
+            <span id="play-clip-icon" class="material-symbols-outlined text-[20px]" aria-hidden="true">play_arrow</span>
+          </button>
+          <div class="flex-1 flex items-center justify-between gap-1 h-8 px-gutter-xs" aria-hidden="true">
+            <span class="w-1 h-3 rounded-full bg-teal-cta/60"></span>
+            <span class="w-1 h-5 rounded-full bg-teal-cta"></span>
+            <span class="w-1 h-7 rounded-full bg-teal-cta"></span>
+            <span class="w-1 h-4 rounded-full bg-teal-cta/80"></span>
+            <span class="w-1 h-8 rounded-full bg-teal-cta"></span>
+            <span class="w-1 h-6 rounded-full bg-teal-cta"></span>
+            <span class="w-1 h-3 rounded-full bg-teal-cta/60"></span>
+            <span class="w-1 h-5 rounded-full bg-teal-cta"></span>
+            <span class="w-1 h-7 rounded-full bg-teal-cta"></span>
+            <span class="w-1 h-4 rounded-full bg-teal-cta/80"></span>
+            <span class="w-1 h-6 rounded-full bg-teal-cta"></span>
+            <span class="w-1 h-3 rounded-full bg-teal-cta/60"></span>
+            <span class="w-1 h-5 rounded-full bg-teal-cta"></span>
+            <span class="w-1 h-7 rounded-full bg-teal-cta"></span>
+            <span class="w-1 h-4 rounded-full bg-outline"></span>
+            <span class="w-1 h-3 rounded-full bg-outline"></span>
+          </div>
+          <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums shrink-0" data-design-text-token="mono-sm">0:04</span>
+        </div>
+      </div>
+
+      <!-- Vertical List of 52px-tall Selectable Speaker Profile Rows -->
+      <div class="flex flex-col gap-gutter-sm" role="radiogroup" aria-label="Speaker Profiles">
+        <button type="button" role="radio" aria-checked="true" data-confidence="94.8% MATCH" class="speaker-row min-h-[52px] px-gutter-md rounded-md bg-telemetry-card border-2 border-teal-cta flex items-center justify-between gap-gutter-md text-left transition-colors duration-state-change">
+          <div class="flex items-center gap-gutter-md">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrBzRUFjQkF5nEg0UtEYwl5noYBLNMqkXScm2uzj-RS9B2l99lCx05H67l5tJazW624aiec2Th9De0qswfnId12I3E9DFe3rphQpmznAejMbsoJV6zs2_13Aj34jn-_Ts84PykKKIttqHokymfW0NjE4GWDN1plFUfrkRjSgvqdKAuO7VSNS27siReBO4wXpOUf-P1wmZriEvTkXOBeD6YtgDQma_brfr-TOb3lfT3KUW8iDjXGx" alt="Rahim avatar" class="w-9 h-9 rounded-full object-cover border border-outline-variant">
+            <div class="flex flex-col">
+              <span class="font-title text-title-sm text-on-surface" data-design-text-token="title-sm">Rahim (Host Admin)</span>
+              <span class="font-mono text-mono-sm text-teal-confidence tabular-nums" data-design-text-token="mono-sm">94.8% voiceprint</span>
+            </div>
+          </div>
+          <span class="radio-icon material-symbols-outlined text-[22px] text-teal-cta" aria-hidden="true">radio_button_checked</span>
+        </button>
+
+        <button type="button" role="radio" aria-checked="false" data-confidence="18.2% MATCH" class="speaker-row min-h-[52px] px-gutter-md rounded-md bg-telemetry-card border border-outline-variant flex items-center justify-between gap-gutter-md text-left hover:border-outline transition-colors duration-state-change">
+          <div class="flex items-center gap-gutter-md">
+            <span class="w-9 h-9 rounded-full bg-nav-pill-active text-on-nav-pill-active font-label text-label-md flex items-center justify-center shrink-0" data-design-text-token="label-md">NA</span>
+            <div class="flex flex-col">
+              <span class="font-title text-title-sm text-on-surface" data-design-text-token="title-sm">Nadia (Household)</span>
+              <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">18.2% voiceprint</span>
+            </div>
+          </div>
+          <span class="radio-icon material-symbols-outlined text-[22px] text-on-surface-variant" aria-hidden="true">radio_button_unchecked</span>
+        </button>
+
+        <button type="button" role="radio" aria-checked="false" data-confidence="NEW PROFILE" class="speaker-row min-h-[52px] px-gutter-md rounded-md bg-telemetry-card border border-outline-variant flex items-center justify-between gap-gutter-md text-left hover:border-outline transition-colors duration-state-change">
+          <div class="flex items-center gap-gutter-md">
+            <span class="w-9 h-9 rounded-full bg-surface-container-highest text-on-surface-variant font-label text-label-md flex items-center justify-center shrink-0" data-design-text-token="label-md">G1</span>
+            <div class="flex flex-col">
+              <span class="font-title text-title-sm text-on-surface" data-design-text-token="title-sm">Unknown Visitor</span>
+              <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">Unenrolled profile</span>
+            </div>
+          </div>
+          <span class="radio-icon material-symbols-outlined text-[22px] text-on-surface-variant" aria-hidden="true">radio_button_unchecked</span>
+        </button>
+      </div>
+
+      <!-- Full-width 48px Primary #00E5C9 Button -->
+      <button type="button" onclick="window.location.href=&#39;../live-captions/LiveCaptions.html&#39;" class="w-full min-h-[48px] px-gutter-xl rounded-full bg-teal-cta text-on-teal-cta font-label text-label-lg inline-flex items-center justify-center gap-gutter-sm hover:opacity-90 transition-opacity duration-state-change">
+        <span class="material-symbols-outlined text-[20px]" aria-hidden="true">check</span>
+        <span data-design-text-token="label-lg">Reassign Speaker</span>
+      </button>
+    </section>
+
+  </div>
+
+  <script>
+    (function () {
+      var rows = document.querySelectorAll('.speaker-row');
+      var conf = document.getElementById('confidence-readout');
+      rows.forEach(function (row) {
+        row.addEventListener('click', function () {
+          rows.forEach(function (r) {
+            r.setAttribute('aria-checked', 'false');
+            r.classList.remove('border-2', 'border-teal-cta');
+            r.classList.add('border', 'border-outline-variant');
+            var icon = r.querySelector('.radio-icon');
+            if (icon) {
+              icon.textContent = 'radio_button_unchecked';
+              icon.classList.remove('text-teal-cta');
+              icon.classList.add('text-on-surface-variant');
+            }
+          });
+          row.setAttribute('aria-checked', 'true');
+          row.classList.remove('border', 'border-outline-variant');
+          row.classList.add('border-2', 'border-teal-cta');
+          var activeIcon = row.querySelector('.radio-icon');
+          if (activeIcon) {
+            activeIcon.textContent = 'radio_button_checked';
+            activeIcon.classList.add('text-teal-cta');
+            activeIcon.classList.remove('text-on-surface-variant');
+          }
+          if (conf) {
+            conf.textContent = row.getAttribute('data-confidence') || '94.8% MATCH';
+          }
+        });
+      });
+
+      var playBtn = document.getElementById('play-clip-btn');
+      var playIcon = document.getElementById('play-clip-icon');
+      if (playBtn && playIcon) {
+        playBtn.addEventListener('click', function () {
+          var isPlaying = playBtn.getAttribute('aria-pressed') === 'true';
+          var next = !isPlaying;
+          playBtn.setAttribute('aria-pressed', String(next));
+          playIcon.textContent = next ? 'pause' : 'play_arrow';
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-11-25T10:00:51Z",
+  "repo": "C:/Users/Shamim/AndroidStudioProjects/RemoteMonitor",
+  "tasks": [
+    {
+      "task-id": "distilled-hints-wiring",
+      "title": "Wire distilled household-corpus hints into post-ASR filtering and LLM prompt calibration (Task 1)",
+      "owner": "hermes",
+      "status": "done",
+      "created_at": "2026-11-22T13:06:00-05:00",
+      "updated_at": "2026-11-22T14:00:00-05:00",
+      "completed_at": "2026-11-22T14:00:00-05:00",
+      "files": [
+        "shared/src/analysis/DistilledHintsEngine.kt",
+        "shared/src/analysis/TranscriptEnsemble.kt",
+        "shared/src/analysis/AudioSourceAndSpeakerClassifier.kt",
+        "shared/test/DistilledHintsEngineTest.kt",
+        "viewerApp/src/main/kotlin/com/shamim/remotemonitor/viewer/MultiProviderTranscriber.kt"
+      ],
+      "evidence_ref": "completion-signals/distilled-hints-wiring.json",
+      "blockers": [],
+      "notes": "Task 1 from the session implementation plan. New DistilledHintsEngine loads adaptive_hints_export.json + few_shot_calibration_pack.md, builds XML-fenced <calibration_context>/<asr_hypothesis_data>, enforces the exact refinement schema, and runs the phantom-hallucination post-ASR filter. Wired into MultiProviderTranscriber (Whisper keywords + adaptiveHints + negativeSamples/durationSec to cleaner) and TranscriptCleaner.clean. All 242 shared host tests pass; both modules compile offline; node --check on motion-logger JS passes."
+    },
+    {
+      "task-id": "adversarial-audit-layer-1-3",
+      "title": "Adversarial end-to-end verification audit — Layers 1-3",
+      "owner": "hermes",
+      "status": "done",
+      "created_at": "2026-11-22T14:05:00-05:00",
+      "updated_at": "2026-11-22T14:05:00-05:00",
+      "completed_at": "2026-11-22T14:05:00-05:00",
+      "files": [],
+      "evidence_ref": "completion-signals/adversarial-audit-layer-1-3.json",
+      "blockers": [],
+      "notes": "Read-only audit. Confirmed secret files gitignored, no FOREGROUND_SERVICE_DATA_SYNC in source, applicationIds intact, no stubs/TODOs in modified files. Build/tests green (242/242 shared tests, assembleDebug EXIT=0). Python py_compile clean on 18 files; PowerShell AST parse clean on 4 modified .ps1. Ports 8769/8770-8772 listening; 31415 returns HTTP 401 (auth enforced) but bound to 0.0.0.0; 8769 root returns 200 without token (by design - SPA static files); 8554/8765/8766 not listening (stream service not running). S22 Ultra 100.82.179.15 not present (different Samsung 100.85.157.74 online)."
+    },
+    {
+      "task-id": "handoff-protocol-implementation",
+      "title": "Implement machine-readable agent handoff protocol (manifest, signals, validator)",
+      "owner": "hermes",
+      "status": "done",
+      "created_at": "2026-11-22T14:10:00-05:00",
+      "updated_at": "2026-11-22T14:10:00-05:00",
+      "completed_at": "2026-11-22T14:10:00-05:00",
+      "files": [
+        "docs/handoff/protocol.md",
+        "docs/handoff/manifest.json",
+        "docs/handoff/agents.json",
+        "docs/handoff/completion-signals/README.md",
+        "docs/handoff/templates/task-template.json",
+        "tools/handoff/validate-handoff.ps1"
+      ],
+      "evidence_ref": "completion-signals/handoff-protocol-implementation.json",
+      "blockers": [],
+      "notes": "This task. Establishes the handoff communication system so other agents can pick up work with verifiable completion evidence."
+    },
+    {
+      "task-id": "online-learning-hud-vlm",
+      "title": "Integrate asynchronous online VLM identity enrichment into the host HUD",
+      "owner": "hermes",
+      "status": "in_progress",
+      "created_at": "2026-11-25T10:00:51Z",
+      "updated_at": "2026-11-25T10:00:51Z",
+      "completed_at": null,
+      "files": [
+        "androidApp/build.gradle.kts",
+        "androidApp/src/AndroidManifest.xml",
+        "androidApp/res/xml/network_security_config.xml",
+        "androidApp/src/host/CloudHudVisionClient.kt",
+        "androidApp/src/host/CloudHudVisionCore.kt",
+        "androidApp/src/host/ObjectKnowledgeStore.kt",
+        "androidApp/src/host/SceneVisionAnalyzer.kt",
+        "androidApp/test/host/CloudHudVisionCoreTest.kt",
+        "androidApp/test/host/CloudHudVisionClientTest.kt"
+      ],
+      "evidence_ref": null,
+      "blockers": [],
+      "notes": "Resume partial uncommitted HUD vision implementation. Focused androidApp host tests currently pass. Scope excludes unrelated existing streaming, keep-alive, and device-admin worktree changes. Preserve immediate local detections; cloud work must remain off the EGL/H.264 path, use credentials from ignored local.properties/BuildConfig, and fall back to local labels offline."
+    }
+  ]
+}

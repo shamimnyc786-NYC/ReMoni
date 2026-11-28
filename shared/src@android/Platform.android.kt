@@ -1,4 +1,4 @@
-package com.example.remotemonitor
+package com.shamim.remotemonitor
 
 import android.os.Build
 

@@ -1,7 +1,7 @@
-package com.example.remotemonitor.analysis
+package com.shamim.remotemonitor.analysis
 
-import com.example.remotemonitor.protocol.MotionSceneSummary
-import com.example.remotemonitor.protocol.TrackedRegion
+import com.shamim.remotemonitor.protocol.MotionSceneSummary
+import com.shamim.remotemonitor.protocol.TrackedRegion
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread

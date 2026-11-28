@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en">
+<head>
+    <meta charset="utf-8"/>
+    <meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+          name="viewport"/>
+    <meta content="mobile_tab" name="shell-type"/>
+    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200"
+          rel="stylesheet"/>
+    <link href="https://fonts.googleapis.com" rel="preconnect"/>
+    <link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700&amp;display=swap"
+          rel="stylesheet"/>
+    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap"
+          rel="stylesheet"/>
+    <style>
+        @layer base{html,body{width:100vw;margin:0;padding:0;background-color:#121316;color:#e3e2e6;}body{overscroll-behavior:none;font-family:'Plus Jakarta Sans',sans-serif;}.pb-safe{padding-bottom:env(safe-area-inset-bottom,0px);}.pt-safe{padding-top:env(safe-area-inset-top,0px);}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}
+    </style>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script id="tailwind-config">
+        tailwind.config = { darkMode: "class", theme: { extend: { "colors": { "surface-variant": "#343538", "surface-tint": "#00dfc4", "on-error": "#690005", "surface-container-high": "#292a2d", "secondary-fixed-dim": "#ffb954", "on-tertiary-container": "#ac1020", "on-tertiary-fixed-variant": "#930015", "on-background": "#e3e2e6", "surface-container-low": "#1b1b1f", "secondary-fixed": "#ffddb4", "outline": "#84948f", "surface-bright": "#38393c", "secondary": "#ffb954", "on-secondary-fixed": "#291800", "tertiary-fixed-dim": "#ffb3ae", "surface-dim": "#121316", "primary-fixed-dim": "#00dfc4", "background": "#121316", "inverse-primary": "#006b5d", "surface-container": "#1f1f23", "on-primary-container": "#006155", "on-primary-fixed-variant": "#005046", "inverse-on-surface": "#2f3034", "tertiary": "#ffe1df", "on-secondary-container": "#3c2500", "inverse-surface": "#e3e2e6", "error": "#ffb4ab", "surface-container-highest": "#343538", "on-primary": "#00372f", "secondary-container": "#c3841b", "on-error-container": "#ffdad6", "on-tertiary": "#68000c", "on-surface-variant": "#b9cac5", "primary": "#70ffe5", "on-tertiary-fixed": "#410004", "tertiary-container": "#ffbbb6", "primary-fixed": "#41fcdf", "tertiary-fixed": "#ffdad7", "outline-variant": "#3b4a46", "on-secondary": "#452b00", "surface": "#121316", "error-container": "#93000a", "on-secondary-fixed-variant": "#633f00", "on-primary-fixed": "#00201b", "primary-container": "#00e5c9", "on-surface": "#e3e2e6", "surface-container-lowest": "#0d0e11" }, "borderRadius": { "DEFAULT": "0.25rem", "lg": "0.5rem", "xl": "0.75rem", "full": "9999px" }, "spacing": { "margin": "1rem", "margin-desktop": "2rem", "margin-tablet": "1.5rem", "space-lg": "1.5rem", "gutter": "1rem", "space-md": "1rem", "gutter-desktop": "1.5rem", "space-xl": "2rem", "space-sm": "0.5rem", "gutter-tablet": "1.5rem", "space-xs": "0.25rem" }, "fontFamily": { "body-lg": ["Plus Jakarta Sans"], "headline-md": ["Plus Jakarta Sans"], "title-lg": ["Plus Jakarta Sans"], "label-sm": ["Plus Jakarta Sans"], "headline-lg": ["Plus Jakarta Sans"], "title-md": ["Plus Jakarta Sans"], "label-lg": ["Plus Jakarta Sans"], "label-md": ["Plus Jakarta Sans"], "display-lg": ["Plus Jakarta Sans"], "body-sm": ["Plus Jakarta Sans"], "headline-lg-mobile": ["Plus Jakarta Sans"], "body-md": ["Plus Jakarta Sans"] }, "fontSize": { "body-lg": ["16px", { "lineHeight": "24px", "letterSpacing": "0.5px", "fontWeight": "400" }], "headline-md": ["24px", { "lineHeight": "32px", "letterSpacing": "0px", "fontWeight": "600" }], "title-lg": ["20px", { "lineHeight": "26px", "letterSpacing": "0px", "fontWeight": "600" }], "label-sm": ["11px", { "lineHeight": "14px", "letterSpacing": "0.5px", "fontWeight": "600" }], "headline-lg": ["32px", { "lineHeight": "40px", "letterSpacing": "0px", "fontWeight": "600" }], "title-md": ["16px", { "lineHeight": "24px", "letterSpacing": "0.15px", "fontWeight": "600" }], "label-lg": ["14px", { "lineHeight": "20px", "letterSpacing": "0.1px", "fontWeight": "600" }], "label-md": ["12px", { "lineHeight": "16px", "letterSpacing": "0.5px", "fontWeight": "600" }], "display-lg": ["57px", { "lineHeight": "64px", "letterSpacing": "-0.25px", "fontWeight": "700" }], "body-sm": ["12px", { "lineHeight": "16px", "letterSpacing": "0.4px", "fontWeight": "400" }], "headline-lg-mobile": ["26px", { "lineHeight": "32px", "letterSpacing": "0px", "fontWeight": "600" }], "body-md": ["14px", { "lineHeight": "20px", "letterSpacing": "0.25px", "fontWeight": "400" }] } } } };
+    </script>
+    <style>
+        body {
+          min-height: max(884px, 100dvh);
+        }
+    </style>
+</head>
+<body class="bg-surface text-on-surface flex flex-col min-h-screen">
+<header class="fixed top-0 w-full z-50 bg-surface/80 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.40)]">
+    <div class="w-full h-6 px-margin pt-safe flex items-center justify-between text-on-surface-variant">
+        <span class="font-label-sm text-label-sm font-semibold">09:41</span>
+        <div class="flex items-center gap-space-xs"><span
+                class="material-symbols-outlined text-[14px]">wifi</span><span
+                class="material-symbols-outlined text-[14px]">5g</span><span
+                class="material-symbols-outlined text-[14px]">battery_full</span></div>
+    </div>
+    <div class="h-16 px-margin flex items-center justify-between">
+        <div class="flex items-center gap-space-sm">
+            <div class="w-2.5 h-2.5 rounded-full bg-primary animate-pulse"></div>
+            <h1 class="font-title-lg text-title-lg text-on-surface tracking-tight truncate">Live
+                Telemetry</h1></div>
+        <div class="flex items-center gap-space-sm">
+            <button aria-label="Diagnostics"
+                    class="w-11 h-11 flex items-center justify-center rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors">
+                <span class="material-symbols-outlined text-[20px]">sensors</span></button>
+            <div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span
+                    class="material-symbols-outlined text-on-primary text-[18px]">person</span>
+            </div>
+        </div>
+    </div>
+</header>
+<main class="flex flex-col relative w-full pt-16 pb-24 bg-surface min-h-screen">
+    <div class="flex flex-col w-full px-margin space-y-space-md">
+        <!-- Ambient Top Glow Decoration -->
+        <div class="relative w-full overflow-hidden pointer-events-none -mb-space-md">
+            <div class="w-72 h-32 bg-primary/10 rounded-full blur-3xl mx-auto transform -translate-y-12"></div>
+        </div>
+        <!-- Hero Service State Controller -->
+        <div class="relative w-full rounded-xl bg-surface-container-high p-space-md overflow-hidden shadow-xl transition-all duration-300"
+             id="master-service-card">
+            <!-- Subtle gradient background highlight -->
+            <div class="absolute inset-0 bg-gradient-to-br from-primary/10 via-transparent to-surface-container pointer-events-none"></div>
+            <div class="relative z-10 flex flex-col space-y-space-md">
+                <!-- Status Badge & Telemetry Pulse -->
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-space-xs bg-surface-container-lowest/80 px-3 py-1.5 rounded-full">
+                        <span class="w-2.5 h-2.5 rounded-full bg-primary animate-ping"></span>
+                        <span class="w-2.5 h-2.5 rounded-full bg-primary -ml-[14px]"></span>
+                        <span class="font-label-sm text-label-sm text-primary uppercase tracking-wider font-semibold">Streaming Service Active</span>
+                    </div>
+                    <div class="flex items-center gap-1.5 text-on-surface-variant font-label-sm text-label-sm bg-surface-container px-2.5 py-1 rounded-full">
+                        <span class="material-symbols-outlined text-[14px] text-primary">lock_clock</span>
+                        <span>WAKE_LOCK</span>
+                    </div>
+                </div>
+                <!-- Main Host Metrics Snapshot -->
+                <div class="flex items-end justify-between pt-1">
+                    <div>
+                        <span class="font-label-sm text-label-sm text-on-surface-variant block uppercase tracking-wider">Host Node Identity</span>
+                        <h2 class="font-title-lg text-title-lg text-on-surface font-bold tracking-tight">
+                            K-NODE-ALPHA-01</h2>
+                        <p class="font-body-sm text-body-sm text-on-surface-variant mt-0.5">
+                            Foreground broadcast daemon active</p>
+                    </div>
+                    <div class="text-right">
+                        <span class="font-label-sm text-label-sm text-on-surface-variant block uppercase tracking-wider">Session Uptime</span>
+                        <span class="font-headline-md text-headline-md text-primary font-bold font-mono tracking-tight"
+                              id="uptime-counter">04:18:29</span>
+                    </div>
+                </div>
+                <!-- Service Info Card Banner -->
+                <div class="flex items-center gap-space-sm bg-surface-container-lowest/60 p-space-sm rounded-lg">
+                    <div class="w-8 h-8 rounded-full bg-primary/15 flex items-center justify-center shrink-0">
+                        <span class="material-symbols-outlined text-primary text-[18px]">verified_user</span>
+                    </div>
+                    <p class="font-body-sm text-body-sm text-on-surface-variant leading-tight">
+                        System notification anchored in notification shade. Audio/video background
+                        execution locks engaged.
+                    </p>
+                </div>
+                <!-- Action Area: Prominent Toggle Button -->
+                <div class="pt-1">
+                    <button class="w-full h-12 rounded-full bg-primary hover:bg-primary-fixed text-on-primary font-label-lg text-label-lg font-bold flex items-center justify-center gap-space-xs transition-transform active:scale-[0.98] shadow-lg"
+                            id="toggle-broadcast-btn">
+                        <span class="material-symbols-outlined text-[20px]">pause_circle</span>
+                        <span id="btn-label-text">Stop Broadcast Service</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+        <!-- Quick Host Action Pills -->
+        <div class="flex items-center gap-space-xs overflow-x-auto py-1 no-scrollbar">
+            <button class="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-surface-container text-on-surface hover:bg-surface-container-high transition-colors shrink-0"
+                    id="test-feed-btn">
+                <span class="material-symbols-outlined text-primary text-[18px]">videocam</span>
+                <span class="font-label-md text-label-md">Test Video Feed</span>
+            </button>
+            <button class="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-surface-container text-on-surface hover:bg-surface-container-high transition-colors shrink-0"
+                    id="view-logs-btn">
+                <span class="material-symbols-outlined text-secondary text-[18px]">terminal</span>
+                <span class="font-label-md text-label-md">View Logs</span>
+            </button>
+            <button class="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-surface-container text-on-surface hover:bg-surface-container-high transition-colors shrink-0"
+                    id="restart-encoder-btn">
+                <span class="material-symbols-outlined text-primary text-[18px]">sync</span>
+                <span class="font-label-md text-label-md">Restart Encoder</span>
+            </button>
+            <button class="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-surface-container text-on-surface hover:bg-surface-container-high transition-colors shrink-0">
+                <span class="material-symbols-outlined text-on-surface-variant text-[18px]">tune</span>
+                <span class="font-label-md text-label-md">Bitrate Profile</span>
+            </button>
+        </div>
+        <!-- Primary Pipeline Visualizer / Card Grid -->
+        <div class="flex flex-col space-y-space-md">
+            <!-- Camera Stream State Card -->
+            <div class="w-full rounded-xl bg-surface-container p-space-md shadow-md space-y-space-sm">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-space-xs">
+                        <div class="w-7 h-7 rounded-lg bg-surface-container-highest flex items-center justify-center">
+                            <span class="material-symbols-outlined text-primary text-[18px]">photo_camera</span>
+                        </div>
+                        <div>
+                            <h3 class="font-title-md text-title-md text-on-surface leading-tight">
+                                Camera Stream State</h3>
+                            <span class="font-label-sm text-label-sm text-on-surface-variant">Sensor Pipeline 0</span>
+                        </div>
+                    </div>
+                    <span class="px-2.5 py-0.5 rounded-full bg-primary/15 text-primary font-label-sm text-label-sm font-semibold">1080p @ 60 FPS</span>
+                </div>
+                <!-- Preview Scrim / Pipeline Stats -->
+                <div class="relative w-full h-32 rounded-lg overflow-hidden bg-surface-container-lowest flex flex-col justify-end p-space-sm group">
+                    <div class="absolute inset-0 bg-cover bg-center opacity-30 group-hover:opacity-40 transition-opacity"
+                         data-alt="High-contrast dark engineering laboratory with electronic circuit boards, optic lenses, and glowing cyan diagnostic LEDs viewed from a fixed ultra-wide sensor angle in sharp modern industrial style."
+                         style="background-image: url('https://lh3.googleusercontent.com/aida-public/AB6AXuBcUmolid5aPoQAL7twxAvbV7O9zmlqDbpd_o_iZZFpgFW_XWuB-hPOjMlnDhpOgitkSSKaf4f0rRJ6DLoTjAOdGCcJaXTkNvNnFr7Fq-1f2filCkMxnPeSkStHUeWizOz1p_eaMBdbV_OX3OTaIyxPMVIzdiYRWYmyILByDRJIhJsQqisBRHUgsJ5BSQH5xbwMd-bEDrf0b4D9-ADdBSDGpMYdZK8KcxJvrdnqJ1Tt')"></div>
+                    <div class="absolute inset-0 bg-gradient-to-t from-surface-container-lowest via-surface-container-lowest/60 to-transparent"></div>
+                    <div class="relative z-10 flex items-center justify-between text-on-surface">
+                        <div class="flex items-center gap-1.5">
+                            <span class="w-2 h-2 rounded-full bg-primary"></span>
+                            <span class="font-label-sm text-label-sm font-semibold tracking-wide">Back Camera 0 (Wide 4K Sensor)</span>
+                        </div>
+                        <span class="font-label-sm text-label-sm text-on-surface-variant bg-surface-container-high/90 px-2 py-0.5 rounded">HEVC / H.265</span>
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-space-xs pt-1">
+                    <div class="bg-surface-container-low p-2.5 rounded-lg flex flex-col">
+                        <span class="font-label-sm text-label-sm text-on-surface-variant">Hardware Encoder</span>
+                        <span class="font-body-md text-body-md text-on-surface font-semibold truncate mt-0.5">MediaCodec Qualcomm</span>
+                    </div>
+                    <div class="bg-surface-container-low p-2.5 rounded-lg flex flex-col">
+                        <span class="font-label-sm text-label-sm text-on-surface-variant">Active Viewers</span>
+                        <div class="flex items-center gap-1.5 mt-0.5">
+                            <span class="material-symbols-outlined text-[16px] text-primary">devices</span>
+                            <span class="font-body-md text-body-md text-on-surface font-semibold truncate">1 Connected (Viewer-01)</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <!-- Network & Mesh IP Card -->
+            <div class="w-full rounded-xl bg-surface-container p-space-md shadow-md space-y-space-sm">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-space-xs">
+                        <div class="w-7 h-7 rounded-lg bg-surface-container-highest flex items-center justify-center">
+                            <span class="material-symbols-outlined text-primary text-[18px]">hub</span>
+                        </div>
+                        <div>
+                            <h3 class="font-title-md text-title-md text-on-surface leading-tight">
+                                Network &amp; Mesh IP</h3>
+                            <span class="font-label-sm text-label-sm text-on-surface-variant">Low Latency Transport</span>
+                        </div>
+                    </div>
+                    <button class="h-7 px-2.5 rounded-full bg-surface-container-highest text-primary hover:bg-primary hover:text-on-primary transition-all flex items-center gap-1"
+                            id="copy-stream-uri">
+                        <span class="material-symbols-outlined text-[14px]">content_copy</span>
+                        <span class="font-label-sm text-label-sm font-semibold">Copy URI</span>
+                    </button>
+                </div>
+                <div class="flex flex-col space-y-space-xs">
+                    <!-- Local Interface -->
+                    <div class="flex items-center justify-between p-2.5 rounded-lg bg-surface-container-low">
+                        <div class="flex items-center gap-2">
+                            <span class="material-symbols-outlined text-on-surface-variant text-[18px]">wifi</span>
+                            <span class="font-body-sm text-body-sm text-on-surface-variant">Local Host</span>
+                        </div>
+                        <span class="font-body-sm text-body-sm font-mono font-semibold text-on-surface">192.168.1.145:8080</span>
+                    </div>
+                    <!-- Mesh / Tailscale Overlay -->
+                    <div class="flex items-center justify-between p-2.5 rounded-lg bg-surface-container-low">
+                        <div class="flex items-center gap-2">
+                            <span class="material-symbols-outlined text-secondary text-[18px]">vpn_lock</span>
+                            <span class="font-body-sm text-body-sm text-on-surface-variant">Mesh (WireGuard)</span>
+                        </div>
+                        <span class="font-body-sm text-body-sm font-mono font-semibold text-secondary">10.0.4.82</span>
+                    </div>
+                    <!-- RTSP / WebRTC Port Details -->
+                    <div class="flex items-center justify-between p-2.5 rounded-lg bg-surface-container-low">
+                        <div class="flex items-center gap-2">
+                            <span class="material-symbols-outlined text-primary text-[18px]">alt_route</span>
+                            <span class="font-body-sm text-body-sm text-on-surface-variant">RTSP / WebRTC Port</span>
+                        </div>
+                        <div class="flex items-center gap-1.5">
+                            <span class="w-1.5 h-1.5 rounded-full bg-primary"></span>
+                            <span class="font-body-sm text-body-sm font-mono font-semibold text-primary">8554 (LIVE)</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <!-- Dual Metric Cards: Watchdog & Thermal Guard -->
+            <div class="grid grid-cols-1 gap-space-md">
+                <!-- Watchdog & Crash Health -->
+                <div class="w-full rounded-xl bg-surface-container p-space-md shadow-md space-y-space-xs">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-space-xs">
+                            <div class="w-7 h-7 rounded-lg bg-surface-container-highest flex items-center justify-center">
+                                <span class="material-symbols-outlined text-primary text-[18px]">health_and_safety</span>
+                            </div>
+                            <div>
+                                <h3 class="font-title-md text-title-md text-on-surface leading-tight">
+                                    Watchdog Daemon</h3>
+                                <span class="font-label-sm text-label-sm text-on-surface-variant">Crash Isolation Layer</span>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-1.5 bg-primary/10 px-2 py-0.5 rounded-full">
+                            <span class="w-2 h-2 rounded-full bg-primary animate-pulse"></span>
+                            <span class="font-label-sm text-label-sm text-primary font-semibold">Active</span>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-3 gap-space-xs pt-2">
+                        <div class="p-2 rounded-lg bg-surface-container-low text-center">
+                            <span class="font-label-sm text-label-sm text-on-surface-variant block">Crash Loops</span>
+                            <span class="font-title-md text-title-md text-on-surface font-bold">0</span>
+                        </div>
+                        <div class="p-2 rounded-lg bg-surface-container-low text-center">
+                            <span class="font-label-sm text-label-sm text-on-surface-variant block">Auto-Restart</span>
+                            <span class="font-title-md text-title-md text-primary font-bold">ON</span>
+                        </div>
+                        <div class="p-2 rounded-lg bg-surface-container-low text-center">
+                            <span class="font-label-sm text-label-sm text-on-surface-variant block">Heartbeat</span>
+                            <span class="font-title-md text-title-md text-on-surface font-mono font-bold"
+                                  id="heartbeat-value">1s ago</span>
+                        </div>
+                    </div>
+                </div>
+                <!-- Battery & Thermal Guard -->
+                <div class="w-full rounded-xl bg-surface-container p-space-md shadow-md space-y-space-sm">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-space-xs">
+                            <div class="w-7 h-7 rounded-lg bg-surface-container-highest flex items-center justify-center">
+                                <span class="material-symbols-outlined text-secondary text-[18px]">thermostat</span>
+                            </div>
+                            <div>
+                                <h3 class="font-title-md text-title-md text-on-surface leading-tight">
+                                    Battery &amp; Thermal Guard</h3>
+                                <span class="font-label-sm text-label-sm text-on-surface-variant">Hardware Safety Protocols</span>
+                            </div>
+                        </div>
+                        <span class="px-2 py-0.5 rounded-full bg-secondary/15 text-secondary font-label-sm text-label-sm font-semibold">Nominal 33°C</span>
+                    </div>
+                    <!-- Battery Gauge Progression -->
+                    <div class="space-y-1.5 pt-1">
+                        <div class="flex justify-between font-body-sm text-body-sm">
+<span class="text-on-surface-variant flex items-center gap-1">
+<span class="material-symbols-outlined text-primary text-[16px]">battery_charging_80</span>
+              Battery Level (Bypass AC)
+            </span>
+                            <span class="font-semibold text-on-surface font-mono">88%</span>
+                        </div>
+                        <div class="w-full h-2 rounded-full bg-surface-container-lowest overflow-hidden">
+                            <div class="h-full bg-primary rounded-full" style="width: 88%"></div>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-space-xs pt-1">
+                        <div class="flex items-center gap-2 p-2 rounded-lg bg-surface-container-low">
+                            <span class="material-symbols-outlined text-secondary text-[18px]">wb_sunny</span>
+                            <div>
+                                <span class="font-label-sm text-label-sm text-on-surface-variant block">Ambient Light</span>
+                                <span class="font-body-md text-body-md text-on-surface font-semibold">420 lux</span>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-2 p-2 rounded-lg bg-surface-container-low">
+                            <span class="material-symbols-outlined text-primary text-[18px]">speed</span>
+                            <div>
+                                <span class="font-label-sm text-label-sm text-on-surface-variant block">Thermal Status</span>
+                                <span class="font-body-md text-body-md text-primary font-semibold">Unthrottled</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <!-- Toast Notification Feedback -->
+        <div class="opacity-0 pointer-events-none transition-opacity duration-300 fixed bottom-24 left-1/2 -translate-x-1/2 z-50 bg-surface-container-highest px-4 py-2 rounded-full shadow-2xl flex items-center gap-2 text-on-surface"
+             id="status-toast">
+            <span class="material-symbols-outlined text-primary text-[18px]">check_circle</span>
+            <span class="font-label-md text-label-md" id="toast-text">Action successful</span>
+        </div>
+    </div>
+    <script>
+        (() => {
+          // Dynamic uptime ticker
+          let seconds = 15509; // 04:18:29 in seconds
+          const counterEl = document.getElementById('uptime-counter');
+          const heartbeatEl = document.getElementById('heartbeat-value');
+          const toast = document.getElementById('status-toast');
+          const toastText = document.getElementById('toast-text');
+
+          const formatTime = (totalSec) => {
+            const h = String(Math.floor(totalSec / 3600)).padStart(2, '0');
+            const m = String(Math.floor((totalSec % 3600) / 60)).padStart(2, '0');
+            const s = String(totalSec % 60).padStart(2, '0');
+            return `${h}:${m}:${s}`;
+          };
+
+          setInterval(() => {
+            seconds++;
+            if (counterEl) counterEl.textContent = formatTime(seconds);
+          }, 1000);
+
+          // Heartbeat simulator
+          let hbSec = 1;
+          setInterval(() => {
+            hbSec = (hbSec % 3) + 1;
+            if (heartbeatEl) heartbeatEl.textContent = `${hbSec}s ago`;
+          }, 1500);
+
+          const showToast = (message) => {
+            if (!toast || !toastText) return;
+            toastText.textContent = message;
+            toast.classList.remove('opacity-0', 'pointer-events-none');
+            setTimeout(() => {
+              toast.classList.add('opacity-0', 'pointer-events-none');
+            }, 2400);
+          };
+
+          // Toggle broadcast service simulation
+          let isBroadcasting = true;
+          const toggleBtn = document.getElementById('toggle-broadcast-btn');
+          const labelText = document.getElementById('btn-label-text');
+          if (toggleBtn && labelText) {
+            toggleBtn.addEventListener('click', () => {
+              isBroadcasting = !isBroadcasting;
+              if (isBroadcasting) {
+                toggleBtn.className = 'w-full h-12 rounded-full bg-primary hover:bg-primary-fixed text-on-primary font-label-lg text-label-lg font-bold flex items-center justify-center gap-space-xs transition-transform active:scale-[0.98] shadow-lg';
+                labelText.textContent = 'Stop Broadcast Service';
+                showToast('Foreground broadcast streaming resumed');
+              } else {
+                toggleBtn.className = 'w-full h-12 rounded-full bg-secondary hover:bg-secondary-fixed text-on-secondary font-label-lg text-label-lg font-bold flex items-center justify-center gap-space-xs transition-transform active:scale-[0.98] shadow-lg';
+                labelText.textContent = 'Resume Broadcast Service';
+                showToast('Streaming paused - Standby mode active');
+              }
+            });
+          }
+
+          // URI Copy Button
+          const copyUriBtn = document.getElementById('copy-stream-uri');
+          if (copyUriBtn) {
+            copyUriBtn.addEventListener('click', () => {
+              navigator.clipboard?.writeText('rtsp://10.0.4.82:8554/live/stream0').catch(() => {});
+              showToast('RTSP stream URI copied to clipboard');
+            });
+          }
+
+          // Quick Action Handlers
+          document.getElementById('test-feed-btn')?.addEventListener('click', () => {
+            showToast('Rendering test pattern on sensor buffer...');
+          });
+          document.getElementById('view-logs-btn')?.addEventListener('click', () => {
+            showToast('Logcat session exported to log vault');
+          });
+          document.getElementById('restart-encoder-btn')?.addEventListener('click', () => {
+            showToast('H.265 MediaCodec hardware pipeline reset OK');
+          });
+        })();
+    </script>
+</main>
+<nav class="fixed bottom-0 w-full z-50 pb-safe bg-surface-container-high/90 backdrop-blur-xl shadow-[0_-2px_12px_rgba(0,0,0,0.50)]"
+     data-active-classes="[&amp;_.indicator]:bg-primary/15 [&amp;_.indicator]:text-primary [&amp;_.indicator]:scale-100 text-primary font-bold">
+    <div class="flex justify-around items-center h-20 px-space-xs"><a
+            class="flex flex-col items-center justify-center w-16 h-full text-on-surface-variant hover:text-on-surface transition-all group"
+            data-path="host-dashboard" href="#">
+        <div class="indicator w-16 h-8 rounded-full flex items-center justify-center transition-all duration-200">
+            <span class="material-symbols-outlined text-[22px]">router</span></div>
+        <span class="font-label-sm text-label-sm mt-1 transition-colors">Host</span></a><a
+            aria-current="page"
+            class="flex flex-col items-center justify-center w-16 h-full transition-all group [&amp;_.indicator]:bg-primary/15 [&amp;_.indicator]:text-primary [&amp;_.indicator]:scale-100 text-primary font-bold"
+            data-path="live-telemetry" href="#">
+        <div class="indicator w-16 h-8 rounded-full flex items-center justify-center transition-all duration-200">
+            <span class="material-symbols-outlined text-[22px]">monitor_heart</span></div>
+        <span class="font-label-sm text-label-sm mt-1 transition-colors">Telemetry</span></a><a
+            class="flex flex-col items-center justify-center w-16 h-full text-on-surface-variant hover:text-on-surface transition-all group"
+            data-path="zones-explorer" href="#">
+        <div class="indicator w-16 h-8 rounded-full flex items-center justify-center transition-all duration-200">
+            <span class="material-symbols-outlined text-[22px]">grid_view</span></div>
+        <span class="font-label-sm text-label-sm mt-1 transition-colors">Zones</span></a><a
+            class="flex flex-col items-center justify-center w-16 h-full text-on-surface-variant hover:text-on-surface transition-all group"
+            data-path="device-manager" href="#">
+        <div class="indicator w-16 h-8 rounded-full flex items-center justify-center transition-all duration-200">
+            <span class="material-symbols-outlined text-[22px]">developer_board</span></div>
+        <span class="font-label-sm text-label-sm mt-1 transition-colors">Devices</span></a><a
+            class="flex flex-col items-center justify-center w-16 h-full text-on-surface-variant hover:text-on-surface transition-all group"
+            data-path="system-settings" href="#">
+        <div class="indicator w-16 h-8 rounded-full flex items-center justify-center transition-all duration-200">
+            <span class="material-symbols-outlined text-[22px]">tune</span></div>
+        <span class="font-label-sm text-label-sm mt-1 transition-colors">Settings</span></a></div>
+</nav>
+</body>
+</html>

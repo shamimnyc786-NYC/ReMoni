@@ -1,13 +1,13 @@
-package com.example.remotemonitor
+package com.shamim.remotemonitor
 
-import com.example.remotemonitor.analysis.AudioDsp
-import com.example.remotemonitor.analysis.AudioSpeechGate
-import com.example.remotemonitor.analysis.ProviderTranscriptResult
-import com.example.remotemonitor.analysis.TranscriberProviderId
-import com.example.remotemonitor.analysis.TranscriptCleaner
-import com.example.remotemonitor.analysis.TranscriptConsensus
-import com.example.remotemonitor.analysis.TranscriptLanguageMode
-import com.example.remotemonitor.analysis.TranscriptionCombineMode
+import com.shamim.remotemonitor.analysis.AudioDsp
+import com.shamim.remotemonitor.analysis.AudioSpeechGate
+import com.shamim.remotemonitor.analysis.ProviderTranscriptResult
+import com.shamim.remotemonitor.analysis.TranscriberProviderId
+import com.shamim.remotemonitor.analysis.TranscriptCleaner
+import com.shamim.remotemonitor.analysis.TranscriptConsensus
+import com.shamim.remotemonitor.analysis.TranscriptLanguageMode
+import com.shamim.remotemonitor.analysis.TranscriptionCombineMode
 import java.io.BufferedOutputStream
 import java.io.BufferedReader
 import java.io.DataOutputStream
@@ -414,11 +414,11 @@ class LiveTranscriberApiTest {
         apiKey: String,
         wavBytes: ByteArray,
         rmsDb: Float,
-        languageMode: TranscriptLanguageMode = TranscriptLanguageMode.ENGLISH_ONLY,
+        languageMode: TranscriptLanguageMode = TranscriptLanguageMode.BENGALI_ONLY,
     ): ProviderTranscriptResult {
         val t0 = System.currentTimeMillis()
         val fields = linkedMapOf<String, String>()
-        if (languageMode == TranscriptLanguageMode.ENGLISH_ONLY) fields["language"] = "en"
+        if (languageMode == TranscriptLanguageMode.BENGALI_ONLY) fields["language"] = "en"
         fields["response_format"] = "json"
         return try {
             val (code, body) = httpPostMultipartWav(
@@ -554,15 +554,15 @@ class LiveTranscriberApiTest {
         val s1Gate = AudioSpeechGate.analyzeAndTrim(s1Pcm, SAMPLE_RATE, trimSilence = true)
         val s1CleanWav = AudioDsp.encodeMonoWav16k(s1Gate.samples, SAMPLE_RATE, applyAmbientEnhancement = false)
         val s1EnhWav = AudioDsp.encodeMonoWav16k(s1Gate.samples, SAMPLE_RATE, applyAmbientEnhancement = true)
-        val s1AudioPrompt = TranscriptConsensus.buildAudioPrompt(s1Gate.trimmedSeconds, s1Gate.originalRmsDb, TranscriptLanguageMode.ENGLISH_ONLY, emptyList())
-        val s1WhisperPrompt = TranscriptConsensus.buildWhisperContextPrompt(TranscriptLanguageMode.ENGLISH_ONLY, emptyList())
+        val s1AudioPrompt = TranscriptConsensus.buildAudioPrompt(s1Gate.trimmedSeconds, s1Gate.originalRmsDb, TranscriptLanguageMode.BENGALI_ONLY, emptyList())
+        val s1WhisperPrompt = TranscriptConsensus.buildWhisperContextPrompt(TranscriptLanguageMode.BENGALI_ONLY, emptyList())
 
         val s1Free = callFreeLlmWhisper(freeUrl, freeKey, s1CleanWav, s1Gate.originalRmsDb, s1WhisperPrompt, "en")
         val s1Para = callNvidiaParakeet(nvKey, s1CleanWav, s1Gate.originalRmsDb)
         val s1Omni = callNvidiaNemotronOmni(nvKey, s1EnhWav, s1Gate.originalRmsDb, s1AudioPrompt)
         val s1Candidates = listOf(s1Free, s1Para, s1Omni)
         val s1Vote = TranscriptConsensus.resolveByVoting(s1Candidates, TranscriptionCombineMode.ENSEMBLE_VOTE, maxOf(s1Free.latencyMs, s1Para.latencyMs, s1Omni.latencyMs))
-        val s1FusionPrompt = TranscriptConsensus.buildGoldFusionPrompt(s1Candidates.filter { it.ok }, TranscriptLanguageMode.ENGLISH_ONLY, s1Gate.originalRmsDb, emptyList())
+        val s1FusionPrompt = TranscriptConsensus.buildGoldFusionPrompt(s1Candidates.filter { it.ok }, TranscriptLanguageMode.BENGALI_ONLY, s1Gate.originalRmsDb, emptyList())
         val (s1NvJudgeOk, s1NvJudgeText, s1NvJudgeMs) = callNvidiaLightningJudge(nvKey, s1FusionPrompt, s1Gate.originalRmsDb)
         val (s1FreeJudgeOk, s1FreeJudgeText, s1FreeJudgeMs) = callFreeLlmAutoJudge(freeUrl, freeKey, s1FusionPrompt, s1Gate.originalRmsDb)
 
@@ -586,12 +586,12 @@ class LiveTranscriberApiTest {
         val s2Gate = AudioSpeechGate.analyzeAndTrim(s2Pcm, SAMPLE_RATE, trimSilence = true)
         val s2CleanWav = AudioDsp.encodeMonoWav16k(s2Gate.samples, SAMPLE_RATE, applyAmbientEnhancement = false)
         val s2EnhWav = AudioDsp.encodeMonoWav16k(s2Gate.samples, SAMPLE_RATE, applyAmbientEnhancement = true)
-        val s2AudioPrompt = TranscriptConsensus.buildAudioPrompt(s2Gate.trimmedSeconds, s2Gate.originalRmsDb, TranscriptLanguageMode.ENGLISH_ONLY, emptyList())
+        val s2AudioPrompt = TranscriptConsensus.buildAudioPrompt(s2Gate.trimmedSeconds, s2Gate.originalRmsDb, TranscriptLanguageMode.BENGALI_ONLY, emptyList())
 
         val s2Free = callFreeLlmWhisper(freeUrl, freeKey, s2CleanWav, s2Gate.originalRmsDb, "", "en")
         val s2Para = callNvidiaParakeet(nvKey, s2CleanWav, s2Gate.originalRmsDb)
         val s2Omni = callNvidiaNemotronOmni(nvKey, s2EnhWav, s2Gate.originalRmsDb, s2AudioPrompt)
-        val s2FusionPrompt = TranscriptConsensus.buildGoldFusionPrompt(listOf(s2Free, s2Para, s2Omni).filter { it.ok }, TranscriptLanguageMode.ENGLISH_ONLY, s2Gate.originalRmsDb, emptyList())
+        val s2FusionPrompt = TranscriptConsensus.buildGoldFusionPrompt(listOf(s2Free, s2Para, s2Omni).filter { it.ok }, TranscriptLanguageMode.BENGALI_ONLY, s2Gate.originalRmsDb, emptyList())
         val (s2JudgeOk, s2JudgeText, s2JudgeMs) = callNvidiaLightningJudge(nvKey, s2FusionPrompt, s2Gate.originalRmsDb)
 
         println("\n[SCENARIO 2: Numbers & Telemetry] (rms=${s2Gate.originalRmsDb} dBFS)")
@@ -648,7 +648,7 @@ class LiveTranscriberApiTest {
         val s5Gate = AudioSpeechGate.analyzeAndTrim(s5Fan, SAMPLE_RATE, trimSilence = true)
         val s5CleanWav = AudioDsp.encodeMonoWav16k(s5Fan, SAMPLE_RATE, applyAmbientEnhancement = false)
         val s5EnhWav = AudioDsp.encodeMonoWav16k(s5Fan, SAMPLE_RATE, applyAmbientEnhancement = true)
-        val s5BilingualPrompt = TranscriptConsensus.buildWhisperContextPrompt(TranscriptLanguageMode.BENGALI_ENGLISH, emptyList())
+        val s5BilingualPrompt = TranscriptConsensus.buildWhisperContextPrompt(TranscriptLanguageMode.BENGALI_ONLY, emptyList())
 
         val s5FreeWithPrompt = callFreeLlmWhisper(freeUrl, freeKey, s5CleanWav, s5Gate.originalRmsDb, s5BilingualPrompt, null)
         val s5FreeNoPrompt = callFreeLlmWhisper(freeUrl, freeKey, s5CleanWav, s5Gate.originalRmsDb, "", null)
@@ -668,12 +668,12 @@ class LiveTranscriberApiTest {
         val s6Pcm = synthesizeSpeechPcm16(s6Turn2Ref)
         val s6Gate = AudioSpeechGate.analyzeAndTrim(s6Pcm, SAMPLE_RATE, trimSilence = true)
         val s6CleanWav = AudioDsp.encodeMonoWav16k(s6Gate.samples, SAMPLE_RATE, applyAmbientEnhancement = false)
-        val s6WhisperCtx = TranscriptConsensus.buildWhisperContextPrompt(TranscriptLanguageMode.ENGLISH_ONLY, listOf(s6Turn1))
+        val s6WhisperCtx = TranscriptConsensus.buildWhisperContextPrompt(TranscriptLanguageMode.BENGALI_ONLY, listOf(s6Turn1))
         val s6Free = callFreeLlmWhisper(freeUrl, freeKey, s6CleanWav, s6Gate.originalRmsDb, s6WhisperCtx, "en")
         val s6Para = callNvidiaParakeet(nvKey, s6CleanWav, s6Gate.originalRmsDb)
         val s6FusionPrompt = TranscriptConsensus.buildGoldFusionPrompt(
             listOf(s6Free, s6Para).filter { it.ok },
-            TranscriptLanguageMode.ENGLISH_ONLY,
+            TranscriptLanguageMode.BENGALI_ONLY,
             s6Gate.originalRmsDb,
             listOf(s6Turn1),
         )
@@ -731,7 +731,7 @@ class LiveTranscriberApiTest {
         val s8Gate = AudioSpeechGate.analyzeAndTrim(s8Buried, SAMPLE_RATE, trimSilence = false)
         val s8CleanWav = AudioDsp.encodeMonoWav16k(s8Gate.samples, SAMPLE_RATE, applyAmbientEnhancement = false)
         val s8EnhWav = AudioDsp.encodeMonoWav16k(s8Gate.samples, SAMPLE_RATE, applyAmbientEnhancement = true)
-        val s8AudioPrompt = TranscriptConsensus.buildAudioPrompt(s8Gate.trimmedSeconds, s8Gate.originalRmsDb, TranscriptLanguageMode.ENGLISH_ONLY, emptyList())
+        val s8AudioPrompt = TranscriptConsensus.buildAudioPrompt(s8Gate.trimmedSeconds, s8Gate.originalRmsDb, TranscriptLanguageMode.BENGALI_ONLY, emptyList())
 
         val s8FreeClean = callFreeLlmWhisper(freeUrl, freeKey, s8CleanWav, s8Gate.originalRmsDb, "", "en")
         val s8FreeEnh = callFreeLlmWhisper(freeUrl, freeKey, s8EnhWav, s8Gate.originalRmsDb, "", "en")
@@ -769,7 +769,7 @@ class LiveTranscriberApiTest {
         val s9FastWav = AudioDsp.encodeMonoWav16k(s9FastPcm, SAMPLE_RATE, applyAmbientEnhancement = false)
         val s9FastFree = callFreeLlmWhisper(freeUrl, freeKey, s9FastWav, AudioDsp.computeRmsDb(s9FastPcm), "", "en")
         val s9FastPara = callNvidiaParakeet(nvKey, s9FastWav, AudioDsp.computeRmsDb(s9FastPcm))
-        val s9FastFusion = TranscriptConsensus.buildGoldFusionPrompt(listOf(s9FastFree, s9FastPara).filter { it.ok }, TranscriptLanguageMode.ENGLISH_ONLY, -20f, emptyList())
+        val s9FastFusion = TranscriptConsensus.buildGoldFusionPrompt(listOf(s9FastFree, s9FastPara).filter { it.ok }, TranscriptLanguageMode.BENGALI_ONLY, -20f, emptyList())
         val (s9FastJOk, s9FastJText, s9FastJMs) = callNvidiaLightningJudge(nvKey, s9FastFusion, -20f)
 
         println("\n[SCENARIO 9: Fast Speech (rate=+4, ${"%.1f".format(s9FastPcm.size.toFloat() / SAMPLE_RATE)}s)]")
@@ -788,7 +788,7 @@ class LiveTranscriberApiTest {
         val s10Gate = AudioSpeechGate.analyzeAndTrim(s10Pcm, SAMPLE_RATE, trimSilence = true)
         val s10CleanWav = AudioDsp.encodeMonoWav16k(s10Gate.samples, SAMPLE_RATE, applyAmbientEnhancement = false)
         val s10EnhWav = AudioDsp.encodeMonoWav16k(s10Gate.samples, SAMPLE_RATE, applyAmbientEnhancement = true)
-        val s10AudioPrompt = TranscriptConsensus.buildAudioPrompt(s10Gate.trimmedSeconds, s10Gate.originalRmsDb, TranscriptLanguageMode.ENGLISH_ONLY, emptyList())
+        val s10AudioPrompt = TranscriptConsensus.buildAudioPrompt(s10Gate.trimmedSeconds, s10Gate.originalRmsDb, TranscriptLanguageMode.BENGALI_ONLY, emptyList())
 
         // SCENARIO 11: True Parallel Wall-Clock Gold Fusion Benchmark (3 engines in parallel + Lightning Judge)
         val pool = Executors.newFixedThreadPool(3)
@@ -805,7 +805,7 @@ class LiveTranscriberApiTest {
 
             val allRes = listOf(rFree, rPara, rOmni)
             val matchPct = TranscriptConsensus.computeAgreementPercent(allRes.filter { it.ok && !it.isNoSpeech })
-            val fusionPrompt = TranscriptConsensus.buildGoldFusionPrompt(allRes.filter { it.ok }, TranscriptLanguageMode.ENGLISH_ONLY, s10Gate.originalRmsDb, emptyList())
+            val fusionPrompt = TranscriptConsensus.buildGoldFusionPrompt(allRes.filter { it.ok }, TranscriptLanguageMode.BENGALI_ONLY, s10Gate.originalRmsDb, emptyList())
             val (jOk, jText, jMs) = callNvidiaLightningJudge(nvKey, fusionPrompt, s10Gate.originalRmsDb)
             val totalWallMs = System.currentTimeMillis() - wallStart
 
@@ -991,8 +991,8 @@ class LiveTranscriberApiTest {
             val rmsDb = AudioDsp.computeRmsDb(bnPcmRoom)
             val durSec = bnPcmRoom.size.toFloat() / SAMPLE_RATE
             val b64Enh = Base64.getEncoder().encodeToString(bnEnhWav)
-            val bnAudioPrompt = TranscriptConsensus.buildAudioPrompt(durSec, rmsDb, TranscriptLanguageMode.BENGALI_ENGLISH, emptyList())
-            val curWhisperPrompt = TranscriptConsensus.buildWhisperContextPrompt(TranscriptLanguageMode.BENGALI_ENGLISH, emptyList())
+            val bnAudioPrompt = TranscriptConsensus.buildAudioPrompt(durSec, rmsDb, TranscriptLanguageMode.BENGALI_ONLY, emptyList())
+            val curWhisperPrompt = TranscriptConsensus.buildWhisperContextPrompt(TranscriptLanguageMode.BENGALI_ONLY, emptyList())
 
             fun testChatAudio(base: String, key: String, model: String, useAudioUrl: Boolean = false, extraHeaders: Map<String, String> = emptyMap()): String {
                 val t0 = System.currentTimeMillis()
@@ -1039,7 +1039,7 @@ class LiveTranscriberApiTest {
                         "HTTP $c (${System.currentTimeMillis() - t0}ms) -> ${extractJsonStringField(b, "text") ?: b.take(160)}"
                     },
                     "(F) NVIDIA Parakeet (lang=auto on Bengali)" to Callable {
-                        val r = callNvidiaParakeet(nvKey, bnCleanWav, rmsDb, TranscriptLanguageMode.BENGALI_ENGLISH)
+                        val r = callNvidiaParakeet(nvKey, bnCleanWav, rmsDb, TranscriptLanguageMode.BENGALI_ONLY)
                         "ok=${r.ok} (${r.latencyMs}ms) -> ${r.text} ${r.error}"
                     },
                     "(G) NVIDIA Nemotron Omni 30B (input_audio)" to Callable {
@@ -1086,7 +1086,7 @@ class LiveTranscriberApiTest {
                 )
                 val fusionPrompt = TranscriptConsensus.buildGoldFusionPrompt(
                     candidates = listOf(bnCandidate),
-                    languageMode = TranscriptLanguageMode.BENGALI_ENGLISH,
+                    languageMode = TranscriptLanguageMode.BENGALI_ONLY,
                     levelDb = rmsDb,
                     recentContext = emptyList(),
                 )

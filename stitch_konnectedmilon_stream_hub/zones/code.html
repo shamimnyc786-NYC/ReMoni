@@ -1,0 +1,300 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Zones — Live Camera Controls — KonnectedMilon</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#D0BCFF',
+        'on-primary': '#381E72',
+        'primary-container': '#4F378B',
+        'on-primary-container': '#EADDFF',
+        'secondary': '#CCC2DC',
+        'on-secondary': '#332D41',
+        'secondary-container': '#4A4458',
+        'on-secondary-container': '#E8DEF8',
+        'tertiary': '#EFB8C8',
+        'on-tertiary': '#492532',
+        'tertiary-container': '#633B48',
+        'on-tertiary-container': '#FFD8E4',
+        'error': '#F2B8B5',
+        'on-error': '#601410',
+        'error-container': '#8C1D18',
+        'on-error-container': '#F9DEDC',
+        'surface': '#141218',
+        'on-surface': '#E6E0E9',
+        'on-surface-variant': '#CAC4D0',
+        'surface-container-low': '#1D1B20',
+        'surface-container': '#211F26',
+        'surface-container-high': '#2B2930',
+        'surface-container-highest': '#36343B',
+        'outline': '#938F99',
+        'outline-variant': '#49454F',
+        'success': '#8DD8A1',
+        'on-success': '#00391C',
+        'success-container': '#00522B',
+        'on-success-container': '#A8F5BC',
+        'warning': '#F5BF48',
+        'on-warning': '#3D2B00',
+        'warning-container': '#5C4200',
+        'on-warning-container': '#FFE08B',
+        'nav-pill-active': '#005046',
+        'on-nav-pill-active': '#66FFE6',
+        'nav-icon-active': '#66FFE6',
+        'dock-surface': '#0D0E11',
+        'caption-primary': '#E3E2E6',
+        'caption-secondary': '#B9CAC5',
+        'telemetry-bg': '#121316',
+        'telemetry-card': '#1F1F23',
+        'telemetry-sheet': '#292A2D',
+        'telemetry-widget': '#1B1B1F',
+        'telemetry-widget-border': '#3F4947',
+        'teal-cta': '#00E5C9',
+        'on-teal-cta': '#003830',
+        'teal-muted': '#344B48',
+        'teal-confidence': '#70FFE5',
+        'failover-bg': '#634000',
+        'failover-text': '#FFDDB5',
+        'failover-progress': '#FFB951',
+        'alert-border': '#FFB4AB',
+        'alert-badge': '#93000A',
+        'status-direct': '#34D399',
+        'on-status-direct': '#022C22',
+        'status-direct-bg': '#064E3B',
+        'status-derp': '#22D3EE',
+        'on-status-derp': '#083344',
+        'status-derp-bg': '#164E63',
+        'status-fallback': '#FBBF24',
+        'on-status-fallback': '#451A03',
+        'status-fallback-bg': '#78350F',
+        'status-reconnecting': '#FDBA74',
+        'on-status-reconnecting': '#431407',
+        'status-reconnecting-bg': '#4A1A06',
+        'status-offline': '#FCA5A5',
+        'on-status-offline': '#450A0A',
+        'status-offline-bg': '#4B1010',
+      },
+      borderRadius: {
+        'xs': '4px',
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '28px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Roboto"', 'sans-serif'],
+        'headline': ['"Roboto"', 'sans-serif'],
+        'title': ['"Roboto"', 'sans-serif'],
+        'body': ['"Roboto"', 'sans-serif'],
+        'label': ['"Roboto"', 'sans-serif'],
+        'mono': ['"Roboto Mono"', 'monospace'],
+        'caption': ['"Noto Sans Bengali"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-sm': ['36px', { lineHeight: '44px', letterSpacing: '0px', fontWeight: '400' }],
+        'display-sm-mobile': ['32px', { lineHeight: '40px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-lg': ['32px', { lineHeight: '40px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-md': ['28px', { lineHeight: '36px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-sm': ['24px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-lg': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0.15px', fontWeight: '500' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0.5px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0.25px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.4px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.5px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '16px', letterSpacing: '0.5px', fontWeight: '500' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'caption-en': ['16px', { lineHeight: '24px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'caption-bn': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '250ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&amp;family=Roboto+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-dock-surface text-on-surface antialiased">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-dock-surface flex flex-col relative overflow-hidden" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Minimal Top Overlay Bar (Pass 3: 48px Back button, Live status pill, monospace bitrate readout) -->
+    <header class="sticky top-0 z-20 px-page-margin py-gutter-md flex items-center justify-between gap-gutter-sm bg-dock-surface/85 backdrop-blur-md">
+      <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Back" onclick="window.location.href=&#39;../host/Host.html&#39;" class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-surface-container-high text-on-surface hover:bg-surface-container-highest transition-colors duration-state-change">
+        <span class="material-symbols-outlined text-[24px]" aria-hidden="true">arrow_back</span>
+      </button>
+
+      <span class="inline-flex items-center gap-gutter-xs h-8 px-gutter-md rounded-full bg-success-container text-on-success-container font-label text-label-md">
+        <span class="w-2 h-2 rounded-full bg-success" aria-hidden="true"></span>
+        <span data-design-text-token="label-md">LIVE</span>
+      </span>
+
+      <span class="inline-flex items-center h-8 px-gutter-md rounded-full bg-surface-container-high/90 text-caption-primary font-mono text-mono-sm tabular-nums" data-design-text-token="mono-sm">2.4 Mbps</span>
+    </header>
+
+    <!-- Live Video Viewport + Focus Step Details -->
+    <main class="flex-1 flex flex-col justify-between pb-36">
+      <div class="relative w-full aspect-[4/3] bg-dock-surface">
+        <img id="zone-feed-img" src="https://lh3.googleusercontent.com/aida/ALJJyrBZPsyOkmEkBh6wo4gLDn2aLSAqH3FT1HjqiEzgD31968HIWhliz_S1jqDXyx8mJy4Qiyy7sRdCCmKntw7HrZzARIBdgoJLyIKAGhoCjnYRZTQQL48y5bMcnYJyEbU7uDojfdMFQWgtBAiUmU0mqlx1s1uvZoB8yL7afSUG9kZtIyAHRo63BciWyEpoSqYWTzEewqflzGRxD2tAMgdo5kq7-Y1kF2sK8FKFx2S1mywKWXTT4zIuvQkC01Xs" alt="Backyard Perimeter Feed Zone 3 of 4" class="w-full h-full object-cover">
+        <div class="absolute inset-0 bg-gradient-to-t from-dock-surface via-transparent to-dock-surface/30"></div>
+        <div class="absolute bottom-4 left-4 right-4 flex items-center justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-sm">
+            <span id="zone-badge" class="inline-flex items-center h-8 px-gutter-sm rounded-sm bg-nav-pill-active text-on-nav-pill-active font-label text-label-sm" data-design-text-token="label-sm">Zone 3 of 4</span>
+            <span class="font-mono text-mono-sm text-caption-secondary tabular-nums" data-design-text-token="mono-sm">100.66.253.120:8765</span>
+          </div>
+          <a href="../live-captions/LiveCaptions.html" class="inline-flex items-center gap-gutter-xs h-8 px-gutter-md rounded-full bg-dock-surface/90 border border-nav-pill-active text-nav-icon-active font-label text-label-sm hover:bg-nav-pill-active transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">subtitles</span>
+            <span data-design-text-token="label-sm">Captions</span>
+          </a>
+        </div>
+      </div>
+
+      <section class="px-page-margin pt-gutter-lg flex flex-col gap-gutter-md">
+        <div class="flex flex-col gap-gutter-xs">
+          <h1 id="zone-title" class="font-headline text-headline-sm text-caption-primary" data-design-text-token="headline-sm">Backyard Perimeter Feed</h1>
+          <p class="font-body text-body-md text-caption-secondary text-pretty" data-design-text-token="body-md">
+            Operate camera switch, mic talk, snapshots, and motion alerts using the bottom dock for Tailscale IP 100.66.253.120:8765.
+          </p>
+        </div>
+
+        <!-- 4 Focus Step Chips -->
+        <div class="flex flex-wrap items-center gap-gutter-sm">
+          <span class="inline-flex items-center h-8 px-gutter-md rounded-sm bg-surface-container-high border border-outline-variant text-on-surface font-label text-label-md" data-design-text-token="label-md">Camera Switch</span>
+          <span class="inline-flex items-center h-8 px-gutter-md rounded-sm bg-surface-container-high border border-outline-variant text-on-surface font-label text-label-md" data-design-text-token="label-md">Mic Talk</span>
+          <span class="inline-flex items-center h-8 px-gutter-md rounded-sm bg-surface-container-high border border-outline-variant text-on-surface font-label text-label-md" data-design-text-token="label-md">Snapshot</span>
+          <span class="inline-flex items-center h-8 px-gutter-md rounded-sm bg-surface-container-high border border-outline-variant text-on-surface font-label text-label-md" data-design-text-token="label-md">Motion Alert</span>
+        </div>
+      </section>
+    </main>
+
+    <!-- Frosted Dark #0D0E11 Bottom Control Dock (Pass 3: 52px x 52px circular buttons + clear labels underneath) -->
+    <footer aria-label="Live Camera Control Dock" class="fixed bottom-0 left-0 right-0 z-30 max-w-[390px] mx-auto bg-dock-surface/95 backdrop-blur-md border-t border-outline-variant/50 rounded-t-lg px-page-margin py-gutter-lg">
+      <div class="grid grid-cols-4 gap-gutter-sm items-start">
+        <button id="dock-camera-switch" type="button" class="flex flex-col items-center gap-gutter-xs text-caption-primary group">
+          <span class="w-[52px] h-[52px] rounded-full bg-surface-container-high border border-outline-variant flex items-center justify-center group-hover:bg-primary group-hover:text-on-primary transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[24px]" aria-hidden="true">cameraswitch</span>
+          </span>
+          <span class="font-label text-label-md text-center" data-design-text-token="label-md">Camera Switch</span>
+        </button>
+
+        <button id="dock-mic-talk" type="button" aria-pressed="true" class="flex flex-col items-center gap-gutter-xs text-caption-primary group">
+          <span id="dock-mic-circle" class="w-[52px] h-[52px] rounded-full bg-nav-pill-active border border-nav-icon-active/40 text-nav-icon-active flex items-center justify-center group-hover:opacity-90 transition-opacity duration-state-change">
+            <span class="material-symbols-outlined text-[24px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">mic</span>
+          </span>
+          <span class="font-label text-label-md text-center" data-design-text-token="label-md">Mic Talk</span>
+        </button>
+
+        <button id="dock-snapshot" type="button" class="flex flex-col items-center gap-gutter-xs text-caption-primary group">
+          <span class="w-[52px] h-[52px] rounded-full bg-surface-container-high border border-outline-variant flex items-center justify-center group-hover:bg-primary group-hover:text-on-primary transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[24px]" aria-hidden="true">photo_camera</span>
+          </span>
+          <span id="dock-snapshot-label" class="font-label text-label-md text-center" data-design-text-token="label-md">Snapshot</span>
+        </button>
+
+        <button id="dock-motion-alert" type="button" aria-pressed="false" class="flex flex-col items-center gap-gutter-xs text-caption-primary group">
+          <span id="dock-alert-circle" class="w-[52px] h-[52px] rounded-full bg-surface-container-high border border-outline-variant flex items-center justify-center group-hover:bg-error-container group-hover:text-on-error-container transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[24px]" aria-hidden="true">notifications_active</span>
+          </span>
+          <span class="font-label text-label-md text-center" data-design-text-token="label-md">Motion Alert</span>
+        </button>
+      </div>
+    </footer>
+
+  </div>
+  <script data-stitch-original-script="b3279a35b12552bd===../../images/cam_backyard_dome.jpg|||b2029d82ec638b14===../../images/cam_garage_turret.jpg|||2357dc1c0d25e8c7===../../images/cam_living_room.jpg|||6d11b477d3c8f340===../../images/cam_front_porch.jpg">
+    (function () {
+      var zones = [
+        { badge: 'Zone 3 of 4', title: 'Backyard Perimeter Feed', img: 'https://lh3.googleusercontent.com/aida/ALJJyrBZPsyOkmEkBh6wo4gLDn2aLSAqH3FT1HjqiEzgD31968HIWhliz_S1jqDXyx8mJy4Qiyy7sRdCCmKntw7HrZzARIBdgoJLyIKAGhoCjnYRZTQQL48y5bMcnYJyEbU7uDojfdMFQWgtBAiUmU0mqlx1s1uvZoB8yL7afSUG9kZtIyAHRo63BciWyEpoSqYWTzEewqflzGRxD2tAMgdo5kq7-Y1kF2sK8FKFx2S1mywKWXTT4zIuvQkC01Xs' },
+        { badge: 'Zone 4 of 4', title: 'Garage Turret Feed', img: 'https://lh3.googleusercontent.com/aida/ALJJyrD0QbvpsTrHXnEiowqT4id8t9dIp2EGHKOiOzaSDomPlYMQe1k13iw-8jm911jstk_cuVMV6Ay_jZ_Hw1jWtqgOnXuRL3skDvl5ck4ZY1OUMVMBTuTV8ItHIbvJulRJpQy_JYRP-3mEoTCFQakT6F33PEl-ysilgJE84pDTvO29xUCwZyHx0atQQIoITrgXgTiU8IU0r3NsR__qY1FmQ_sNCNqydhk-9szsRzy7cD3s2qQtMSGlb1Ohmq1M' },
+        { badge: 'Zone 1 of 4', title: 'Living Room PTZ Feed', img: 'https://lh3.googleusercontent.com/aida/ALJJyrDsvKn9t3hU35KgAuO3D0ZSzx_vP4lkEgGDuaW9JlKzZBwf1YMbGkDvTTzHMqOfzAhWt4PPlKGAL6lHTpaSfsAeUsQ0UQrfw1pbX5Q_CYp2n-yueiv3qqjM1elQK7ewFfv0yH2fC5sNQmfoaMgyeFGenJURBDN3-AMRM11iMHA4qYwYkG5iOOInuXPuS7nRgC3HDvfDZy-sHqhW5HiPVDMLRnM0IA4ENebJ8uAK2yliIs_hJrjlTmPF0Q' },
+        { badge: 'Zone 2 of 4', title: 'Front Porch Bullet Feed', img: 'https://lh3.googleusercontent.com/aida/ALJJyrDv_6b3wEFxzHiN-bNkvuwKxdAXP9Djxkv0dxR-4d9ZtM1un1Ac9qsM4K9cSUOpDf9BQdob6VZ2SRcK_LPnPS7GBy4k2RtdrJuEi1hK2OQb1SmhFCR9SrbbTdJxLrzu_m2lIuouUqIzrpc9cLaG2MksvTHnWoH0AIl8Q4U6ETeXYecqPwnaAkUpbuwcI9ti2bT_sHMtMqzQreLQzEf6HFjf1g2spVIm6d2kN_03QZQCUcdYtsA1AVEijA' }
+      ];
+      var idx = 0;
+      var switchBtn = document.getElementById('dock-camera-switch');
+      var zoneImg = document.getElementById('zone-feed-img');
+      var zoneBadge = document.getElementById('zone-badge');
+      var zoneTitle = document.getElementById('zone-title');
+      if (switchBtn && zoneImg && zoneBadge && zoneTitle) {
+        switchBtn.addEventListener('click', function () {
+          idx = (idx + 1) % zones.length;
+          zoneImg.src = zones[idx].img;
+          zoneBadge.textContent = zones[idx].badge;
+          zoneTitle.textContent = zones[idx].title;
+        });
+      }
+
+      var micBtn = document.getElementById('dock-mic-talk');
+      var micCircle = document.getElementById('dock-mic-circle');
+      if (micBtn && micCircle) {
+        micBtn.addEventListener('click', function () {
+          var active = micBtn.getAttribute('aria-pressed') === 'true';
+          micBtn.setAttribute('aria-pressed', active ? 'false' : 'true');
+          micCircle.classList.toggle('bg-nav-pill-active', !active);
+          micCircle.classList.toggle('text-nav-icon-active', !active);
+          micCircle.classList.toggle('bg-surface-container-high', active);
+          micCircle.classList.toggle('text-caption-primary', active);
+        });
+      }
+
+      var snapBtn = document.getElementById('dock-snapshot');
+      var snapLabel = document.getElementById('dock-snapshot-label');
+      if (snapBtn && snapLabel) {
+        snapBtn.addEventListener('click', function () {
+          snapLabel.textContent = 'Saved';
+          setTimeout(function () {
+            snapLabel.textContent = 'Snapshot';
+          }, 1200);
+        });
+      }
+
+      var alertBtn = document.getElementById('dock-motion-alert');
+      var alertCircle = document.getElementById('dock-alert-circle');
+      if (alertBtn && alertCircle) {
+        alertBtn.addEventListener('click', function () {
+          var active = alertBtn.getAttribute('aria-pressed') === 'true';
+          alertBtn.setAttribute('aria-pressed', active ? 'false' : 'true');
+          alertCircle.classList.toggle('bg-error-container', !active);
+          alertCircle.classList.toggle('text-on-error-container', !active);
+          alertCircle.classList.toggle('bg-surface-container-high', active);
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

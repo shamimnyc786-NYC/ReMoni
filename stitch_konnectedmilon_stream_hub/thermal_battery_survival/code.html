@@ -1,0 +1,161 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Thermal &amp; Battery Survival — KonnectedHost</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#8ED5FF',
+        'on-primary': '#00354A',
+        'surface': '#0B1326',
+        'on-surface': '#DAE2FD',
+        'on-surface-variant': '#BDC8D1',
+        'surface-row': '#131B2E',
+        'surface-card': '#171F33',
+        'surface-control': '#222A3D',
+        'outline-variant': '#3E484F',
+        'listening': '#4DE082',
+        'on-listening': '#052E16',
+        'warning': '#FFC42F',
+        'on-warning': '#402D00',
+        'surface-terminal': '#060E20',
+        'error-container': '#93000A',
+        'on-error-container': '#FFDAD6',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"Roboto Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-md': ['28px', { lineHeight: '36px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'headline-sm': ['24px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['20px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '600' }],
+        'mono-xl': ['24px', { lineHeight: '32px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;family=Roboto+Mono:wght@400;500;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-surface text-on-surface antialiased font-body">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-surface-terminal flex flex-col justify-end" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Bottom Sheet on #171F33 surface with 24px top corners -->
+    <section aria-label="Thermal Throttling and Battery Survival Mode" class="w-full rounded-t-xl bg-surface-card border-t border-outline-variant p-gutter-xl flex flex-col gap-gutter-lg shadow-2xl">
+      <div class="w-10 h-1 rounded-full bg-outline-variant mx-auto" aria-hidden="true"></div>
+
+      <!-- Prominent #FFC42F Warning Header with #402D00 text -->
+      <header class="rounded-md bg-warning text-on-warning p-gutter-lg flex items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[26px] shrink-0" aria-hidden="true">thermostat</span>
+          <div class="flex flex-col">
+            <h1 class="font-title text-title-md text-on-warning" data-design-text-token="title-md">Thermal &amp; Battery Guard</h1>
+            <span class="font-mono text-mono-md text-on-warning tabular-nums" data-design-text-token="mono-md">44.8°C · 18% BAT</span>
+          </div>
+        </div>
+        <button type="button" aria-label="Close" onclick="window.location.href=&#39;../host-agent-dashboard/HostAgentDashboard.html&#39;" class="w-10 h-10 rounded-full bg-on-warning/15 text-on-warning flex items-center justify-center shrink-0">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
+        </button>
+      </header>
+
+      <!-- Three 56px-tall Toggle Rows with 48px Switches -->
+      <div class="flex flex-col gap-gutter-sm">
+        <div class="min-h-[56px] px-gutter-md py-gutter-sm rounded-md bg-surface-row border border-outline-variant flex items-center justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="w-9 h-9 rounded-md bg-surface-terminal border border-outline-variant flex items-center justify-center text-primary shrink-0">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">speed</span>
+            </span>
+            <span class="font-title text-title-sm text-on-surface" data-design-text-token="title-sm">Auto Step-Down to 720p/15fps</span>
+          </div>
+          <button type="button" role="switch" aria-checked="true" aria-label="Auto Step-Down to 720p/15fps" class="w-12 h-12 flex items-center justify-center shrink-0">
+            <span class="w-12 h-7 rounded-full bg-primary p-1 flex items-center justify-end">
+              <span class="w-5 h-5 rounded-full bg-on-primary"></span>
+            </span>
+          </button>
+        </div>
+
+        <div class="min-h-[56px] px-gutter-md py-gutter-sm rounded-md bg-surface-row border border-outline-variant flex items-center justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="w-9 h-9 rounded-md bg-surface-terminal border border-outline-variant flex items-center justify-center text-primary shrink-0">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">brightness_2</span>
+            </span>
+            <span class="font-title text-title-sm text-on-surface" data-design-text-token="title-sm">Blackout Screen Dimmer</span>
+          </div>
+          <button type="button" role="switch" aria-checked="true" aria-label="Blackout Screen Dimmer" class="w-12 h-12 flex items-center justify-center shrink-0">
+            <span class="w-12 h-7 rounded-full bg-primary p-1 flex items-center justify-end">
+              <span class="w-5 h-5 rounded-full bg-on-primary"></span>
+            </span>
+          </button>
+        </div>
+
+        <div class="min-h-[56px] px-gutter-md py-gutter-sm rounded-md bg-surface-row border border-outline-variant flex items-center justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="w-9 h-9 rounded-md bg-surface-terminal border border-outline-variant flex items-center justify-center text-primary shrink-0">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">pause_circle</span>
+            </span>
+            <span class="font-title text-title-sm text-on-surface" data-design-text-token="title-sm">Pause Non-Essential Telemetry</span>
+          </div>
+          <button type="button" role="switch" aria-checked="false" aria-label="Pause Non-Essential Telemetry" class="w-12 h-12 flex items-center justify-center shrink-0">
+            <span class="w-12 h-7 rounded-full bg-surface-control border border-outline-variant p-1 flex items-center justify-start">
+              <span class="w-5 h-5 rounded-full bg-on-surface-variant"></span>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Full-width 48px #8ED5FF Apply Survival Profile Button -->
+      <button type="button" onclick="window.location.href=&#39;../host-agent-dashboard/HostAgentDashboard.html&#39;" class="w-full min-h-[48px] px-gutter-xl rounded-full bg-primary text-on-primary font-label text-label-lg inline-flex items-center justify-center gap-gutter-sm hover:opacity-90 transition-opacity duration-state-change">
+        <span class="material-symbols-outlined text-[20px]" aria-hidden="true">shield</span>
+        <span data-design-text-token="label-lg">Apply Survival Profile</span>
+      </button>
+    </section>
+
+  </div>
+
+
+</body></html>

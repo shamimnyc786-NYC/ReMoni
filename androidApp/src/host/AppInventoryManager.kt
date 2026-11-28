@@ -1,19 +1,22 @@
-package com.example.remotemonitor.host
+package com.shamim.remotemonitor.host
 
+import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
-import com.example.remotemonitor.protocol.AppInfo
+import androidx.core.net.toUri
+import com.shamim.remotemonitor.protocol.AppInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
 class AppInventoryManager(private val context: Context) {
 
+    // Manifest intentionally declares launcher <queries> instead of QUERY_ALL_PACKAGES.
+    @SuppressLint("QueryPermissionsNeeded")
     suspend fun getInstalledApps(): List<AppInfo> = withContext(Dispatchers.IO) {
         val pm = context.packageManager
         val packages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -23,7 +26,7 @@ class AppInventoryManager(private val context: Context) {
             pm.getInstalledApplications(PackageManager.GET_META_DATA)
         }
 
-        packages.mapNotNull { appInfo ->
+        packages.asSequence().mapNotNull { appInfo ->
             try {
                 val packageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     pm.getPackageInfo(appInfo.packageName, PackageManager.PackageInfoFlags.of(0))
@@ -35,19 +38,18 @@ class AppInventoryManager(private val context: Context) {
                     name = pm.getApplicationLabel(appInfo).toString(),
                     packageName = appInfo.packageName,
                     versionName = packageInfo.versionName ?: "",
-                    isSystemApp = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                    isSystemApp = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0,
                 )
             } catch (_: Exception) {
                 null
             }
-        }.sortedBy { it.name.lowercase(Locale.ROOT) }
+        }.sortedBy { it.name.lowercase(Locale.ROOT) }.toList()
     }
 
     fun uninstallApp(packageName: String): Boolean {
-        if (packageName.isBlank()) return false
-        return try {
+        return packageName.isNotBlank() && try {
             val intent = Intent(Intent.ACTION_DELETE).apply {
-                data = Uri.parse("package:$packageName")
+                data = "package:$packageName".toUri()
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             // Verify the implicit uninstall intent resolves before launching it.
@@ -62,8 +64,7 @@ class AppInventoryManager(private val context: Context) {
     }
 
     fun launchApp(packageName: String): Boolean {
-        if (packageName.isBlank()) return false
-        return try {
+        return packageName.isNotBlank() && try {
             val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)

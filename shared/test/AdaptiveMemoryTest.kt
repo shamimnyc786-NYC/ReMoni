@@ -1,7 +1,7 @@
-package com.example.remotemonitor.analysis
+package com.shamim.remotemonitor.analysis
 
-import com.example.remotemonitor.protocol.MotionSceneSummary
-import com.example.remotemonitor.protocol.TrackedRegion
+import com.shamim.remotemonitor.protocol.MotionSceneSummary
+import com.shamim.remotemonitor.protocol.TrackedRegion
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
@@ -386,7 +386,7 @@ class AdaptiveMemoryTest {
         assertTrue(hints.contains("Breaking news on channel 7"))
 
         val geminiSys = TranscriptConsensus.buildAudioSystemPrompt(
-            languageMode = TranscriptLanguageMode.BENGALI_ENGLISH,
+            languageMode = TranscriptLanguageMode.BENGALI_ONLY,
             adaptiveHints = hints,
         )
         assertTrue(geminiSys.contains("শামীম"))
@@ -395,7 +395,7 @@ class AdaptiveMemoryTest {
             candidates = listOf(
                 ProviderTranscriptResult(TranscriberProviderId.GOOGLE_GEMINI, true, "শামীম আসছি"),
             ),
-            languageMode = TranscriptLanguageMode.BENGALI_ENGLISH,
+            languageMode = TranscriptLanguageMode.BENGALI_ONLY,
             levelDb = -28f,
             recentContext = emptyList(),
             adaptiveHints = hints,
@@ -403,7 +403,7 @@ class AdaptiveMemoryTest {
         assertTrue(fusionPrompt.contains("শামীম"))
 
         val whisperPrompt = TranscriptConsensus.buildWhisperContextPrompt(
-            languageMode = TranscriptLanguageMode.BENGALI_ENGLISH,
+            languageMode = TranscriptLanguageMode.BENGALI_ONLY,
             recentContext = emptyList(),
         )
         assertFalse(whisperPrompt.contains("শামীম"))

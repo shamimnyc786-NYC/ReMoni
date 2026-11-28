@@ -1,6 +1,6 @@
-package com.example.remotemonitor.analysis
+package com.shamim.remotemonitor.analysis
 
-import com.example.remotemonitor.protocol.CameraBrightnessMode
+import com.shamim.remotemonitor.protocol.CameraBrightnessMode
 import kotlin.math.pow
 import kotlin.math.roundToInt
 

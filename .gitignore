@@ -15,6 +15,8 @@ local.properties
 
 # Project exclude paths
 /.gradle/
+.cxx/
+**/.cxx/
 
 # Machine-specific IDE output and generated leftovers.
 # Also listed in the global excludes file so future projects skip them.
@@ -34,3 +36,27 @@ shared/src/Greeting.kt
 # Local adb/debug output (adb logs, APK debug captures)
 /.tmp-adb/
 /.tmp-adb/debug/
+# --- RemoteMonitor Gold Standard Security & Artifacts ---
+.env
+motion-logger/.env
+motion-logger/freellmapi-keys.json
+freellmapi-keys.json
+motion-logger/transcribe-settings.json
+transcribe-settings.json
+motion-logger/.remoni_token
+.remoni_token
+motion-logger/.venv/
+motion-logger/failed_healed/
+.gold_standard_backups/
+reports/
+
+# Runtime recording artifacts (large, generated, not for version control)
+motion-logger/recordings/
+logs/
+.artifacts/
+*.bak
+motion-logger/integrate.pdf
+*.mkv
+motion-logger/**/recordings/
+
+tools/.smtp_cred.xml

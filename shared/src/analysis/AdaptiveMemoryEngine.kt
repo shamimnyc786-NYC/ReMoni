@@ -1,6 +1,6 @@
-package com.example.remotemonitor.analysis
+package com.shamim.remotemonitor.analysis
 
-import com.example.remotemonitor.protocol.MotionSceneSummary
+import com.shamim.remotemonitor.protocol.MotionSceneSummary
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -19,7 +19,7 @@ data class RoomMemoryProfile(
     val isAcousticBaselineReady: Boolean
         get() = DriftFrequencyBand.entries.all { band ->
             val v = acousticBaselineDb[band]
-            v != null && v.isFinite()
+            (v != null) && v.isFinite()
         }
 }
 
@@ -216,7 +216,6 @@ class TemporalLabelTracker(
             "boy",
             "girl",
             "baby",
-            "selfie",
             "hand",
             "people",
         )
@@ -269,6 +268,7 @@ class AdaptiveMemoryEngine {
 
     // Global memory shared across all rooms
     private val vocabulary = LinkedHashMap<String, VocabularyEntry>()
+    private val learnedWordSightings = LinkedHashMap<String, Int>()
     private val falseSpeechSamples = ArrayList<String>()
     private var corroboratedEventsCount: Int = 0
     private var falseSpeechFeedbackCount: Int = 0
@@ -549,6 +549,34 @@ class AdaptiveMemoryEngine {
     @Synchronized
     fun getVocabularyEntries(): List<VocabularyEntry> = vocabulary.values.toList()
 
+    /**
+     * Grows the vocabulary from spoken data: Bengali words that recur across transcripts
+     * (seen at least twice) are auto-enrolled so future Whisper/judge prompts spell them
+     * exactly. Returns the newly learned terms.
+     */
+    @Synchronized
+    fun learnVocabularyFromTranscript(text: String, nowMs: Long = System.currentTimeMillis()): List<String> {
+        val learned = ArrayList<String>()
+        for (word in TranscriptCleaner.extractBengaliVocabulary(text)) {
+            val key = word.lowercase()
+            val count = (learnedWordSightings.remove(key) ?: 0) + 1
+            learnedWordSightings[key] = count
+            if (count >= 2 && key !in vocabulary) {
+                if (addVocabularyEntry(term = word, nowMs = nowMs)) learned.add(word)
+            }
+            while (learnedWordSightings.size > MAX_LEARNED_WORD_SIGHTINGS) {
+                val eldestKey = learnedWordSightings.keys.firstOrNull() ?: break
+                learnedWordSightings.remove(eldestKey)
+            }
+        }
+        return learned
+    }
+
+    /** Bengali vocabulary terms feed Whisper's static prompt next cycle. */
+    @Synchronized
+    fun buildWhisperVocabularyTerms(limit: Int = 12): List<String> =
+        vocabulary.values.map { it.term }.filter { it.isNotBlank() }.distinct().take(limit)
+
     @Synchronized
     fun recordFalseSpeechFeedback(transcriptText: String) {
         falseSpeechFeedbackCount++
@@ -595,7 +623,7 @@ class AdaptiveMemoryEngine {
                 append("Recent confirmed TV/background false triggers to avoid mistaking for live speech: ")
                 append(falseSpeechSamples.takeLast(5).joinToString(" | ").take(240))
             }
-        }
+        }.replace('<', '[').replace('>', ']')
     }
 
     /**
@@ -617,6 +645,8 @@ class AdaptiveMemoryEngine {
         latestMotionSummary: MotionSceneSummary?,
         lastMotionTimestampMs: Long,
         windowMs: Long = CORROBORATION_WINDOW_MS,
+        speechProximity: SpeechProximity? = null,
+        visiblePersonRestingOrLayingDown: Boolean = false,
     ): CorroborationResult {
         val clampedBase = if (baseConfidence.isFinite()) baseConfidence.coerceIn(0f, 0.99f) else 0f
         val unchanged = CorroborationResult(
@@ -631,9 +661,24 @@ class AdaptiveMemoryEngine {
 
         val hasVisualHuman = hasVisualHumanPresence(latestMotionSummary)
         val hasVisualMotion = latestMotionSummary.activeTrackCount > 0 || latestMotionSummary.peakScore >= 1.5f
+        val subjectResting = visiblePersonRestingOrLayingDown ||
+                PostureHeuristic.isSummarySubjectRestingOrLayingDown(latestMotionSummary)
 
         return when (sourceType) {
             AudioSourceType.LIVE_PERSON if hasVisualHuman -> {
+                // Distant speech from another room (or non-near-field voices while the visible
+                // on-camera subject is laying down/resting quietly) must NOT be attributed to
+                // the resting person on camera as audio-visual corroboration.
+                if (speechProximity == SpeechProximity.ANOTHER_ROOM ||
+                    (subjectResting && speechProximity != null && speechProximity != SpeechProximity.NEAR_FIELD)
+                ) {
+                    return CorroborationResult(
+                        adjustedConfidence = clampedBase,
+                        corroborated = false,
+                        downgradedToAmbientMedia = false,
+                        tag = "Audio (Another Room)",
+                    )
+                }
                 corroboratedEventsCount++
                 val boosted = (clampedBase + 0.12f).coerceIn(0f, 0.99f)
                 CorroborationResult(
@@ -855,6 +900,7 @@ class AdaptiveMemoryEngine {
         const val MAX_VOCABULARY_ENTRIES = 60
         const val MAX_STATIC_OBJECTS_PER_ROOM = 40
         const val MAX_FALSE_SPEECH_SAMPLES = 30
+        const val MAX_LEARNED_WORD_SIGHTINGS = 256
         const val CORROBORATION_WINDOW_MS = 5_000L
         private const val MAX_TERM_LEN = 48
 
@@ -880,6 +926,8 @@ class AdaptiveMemoryEngine {
 
         private fun sanitizeDisplayText(raw: String, maxLen: Int): String =
             raw.trim()
+                .replace('<', '[')
+                .replace('>', ']')
                 .replace(CONTROL_WHITESPACE_REGEX, " ")
                 .replace(WHITESPACE_RUN_REGEX, " ")
                 .take(maxLen)

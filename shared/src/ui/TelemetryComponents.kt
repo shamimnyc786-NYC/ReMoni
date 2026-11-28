@@ -1,4 +1,4 @@
-package com.example.remotemonitor.ui
+package com.shamim.remotemonitor.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -27,8 +27,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.remotemonitor.protocol.ActivityLogEntry
-import com.example.remotemonitor.protocol.WireMessage
+import com.shamim.remotemonitor.protocol.ActivityLogEntry
+import com.shamim.remotemonitor.protocol.WireMessage
 import kotlin.math.roundToInt
 
 @Composable
