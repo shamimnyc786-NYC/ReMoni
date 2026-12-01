@@ -39,7 +39,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 class CameraEglPipeline(
     val analysisWidth: Int = 480,
     val analysisHeight: Int = 360,
-    private val analysisIntervalMs: Long = 250L, // 4 FPS target
+    @Volatile
+    private var analysisIntervalMs: Long = 250L, // 4 FPS target
     private val onAnalysisImage: (image: Image, releaseGate: () -> Unit) -> Unit,
 ) : SurfaceTexture.OnFrameAvailableListener {
 
@@ -129,6 +130,10 @@ class CameraEglPipeline(
         }
     }
 
+    fun setAnalysisIntervalMs(intervalMs: Long) {
+        analysisIntervalMs = intervalMs.coerceIn(100L, 10_000L)
+    }
+
     /**
      * Hot-swaps the MediaCodec encoder input Surface (e.g., on resolution or HEVC/AVC switch)
      * without closing or recreating CameraCaptureSession.
@@ -142,7 +147,7 @@ class CameraEglPipeline(
                 encoderEglSurface = EGL14.EGL_NO_SURFACE
                 encoderWidth = 0
                 encoderHeight = 0
-                if (surface != null && surface.isValid) {
+                if ((surface != null) && surface.isValid) {
                     encoderEglSurface = createWindowSurface(surface)
                     encoderWidth = width
                     encoderHeight = height
@@ -164,7 +169,7 @@ class CameraEglPipeline(
                 previewEglSurface = EGL14.EGL_NO_SURFACE
                 previewWidth = 0
                 previewHeight = 0
-                if (surface != null && surface.isValid) {
+                if ((surface != null) && surface.isValid) {
                     previewEglSurface = createWindowSurface(surface)
                     previewWidth = width
                     previewHeight = height
@@ -197,7 +202,7 @@ class CameraEglPipeline(
             val presentationTimeNs = normalizeTimestampNs(st.timestamp)
 
             // 1. Hardware Video Encoder target (paced to the thermal/adaptive FPS cap)
-            if (encoderEglSurface != EGL14.EGL_NO_SURFACE && encoderWidth > 0 && encoderHeight > 0 &&
+            if ((encoderEglSurface != EGL14.EGL_NO_SURFACE) && (encoderWidth > 0) && (encoderHeight > 0) &&
                 encoderPacer.shouldEmit(presentationTimeNs)
             ) {
                 runCatching {
@@ -340,7 +345,7 @@ class CameraEglPipeline(
     }
 
     private fun initGlShaderAndTexture() {
-        programId = buildProgram(VERTEX_SHADER, FRAGMENT_SHADER_OES)
+        programId = buildProgram()
         aPosLoc = GLES20.glGetAttribLocation(programId, "aPosition")
         aTexLoc = GLES20.glGetAttribLocation(programId, "aTexCoord")
         uMvpLoc = GLES20.glGetUniformLocation(programId, "uMvpMatrix")
@@ -364,33 +369,36 @@ class CameraEglPipeline(
 
     private fun initAnalysisTarget() {
         val reader = ImageReader.newInstance(analysisWidth, analysisHeight, PixelFormat.RGBA_8888, 2)
-        reader.setOnImageAvailableListener({ r ->
-            val img = r.acquireLatestImage()
-            if (img == null) {
-                analysisBusy.set(false)
-                return@setOnImageAvailableListener
-            }
-            try {
-                analysisExecutor.execute {
-                    val closed = AtomicBoolean(false)
-                    val releaseGate = {
-                        if (closed.compareAndSet(false, true)) {
-                            runCatching { img.close() }
-                            analysisBusy.set(false)
+        reader.setOnImageAvailableListener(
+            { r ->
+                val img = r.acquireLatestImage()
+                if (img == null) {
+                    analysisBusy.set(false)
+                    return@setOnImageAvailableListener
+                }
+                try {
+                    analysisExecutor.execute {
+                        val closed = AtomicBoolean(false)
+                        val releaseGate = {
+                            if (closed.compareAndSet(false, true)) {
+                                runCatching { img.close() }
+                                analysisBusy.set(false)
+                            }
+                        }
+                        try {
+                            onAnalysisImage(img, releaseGate)
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "SceneVisionAnalyzer callback error: ${t.message}")
+                            releaseGate()
                         }
                     }
-                    try {
-                        onAnalysisImage(img, releaseGate)
-                    } catch (t: Throwable) {
-                        Log.w(TAG, "SceneVisionAnalyzer callback error: ${t.message}")
-                        releaseGate()
-                    }
+                } catch (_: Throwable) {
+                    runCatching { img.close() }
+                    analysisBusy.set(false)
                 }
-            } catch (_: Throwable) {
-                runCatching { img.close() }
-                analysisBusy.set(false)
-            }
-        }, eglHandler)
+            },
+            eglHandler,
+        )
 
         analysisImageReader = reader
         analysisEglSurface = createWindowSurface(reader.surface)
@@ -418,8 +426,8 @@ class CameraEglPipeline(
         GLES20.glDisableVertexAttribArray(aPosLoc)
         GLES20.glDisableVertexAttribArray(aTexLoc)
 
-        if (presentationTimeNs != null) {
-            EGLExt.eglPresentationTimeANDROID(eglDisplay, target, presentationTimeNs)
+        presentationTimeNs?.let {
+            EGLExt.eglPresentationTimeANDROID(eglDisplay, target, it)
         }
         EGL14.eglSwapBuffers(eglDisplay, target)
     }
@@ -429,10 +437,10 @@ class CameraEglPipeline(
         val rotated = (extraRotationDeg % 180) != 0
         val srcW = if (rotated) sourceHeight.toFloat() else sourceWidth.toFloat()
         val srcH = if (rotated) sourceWidth.toFloat() else sourceHeight.toFloat()
-        val srcAspect = srcW / srcH
-        val dstAspect = targetW.toFloat() / targetH.toFloat()
+        val srcAspect = if (srcH > 0f) srcW / srcH else 1f
+        val dstAspect = if (targetH > 0) targetW.toFloat() / targetH.toFloat() else 1f
 
-        // Center-crop scaling to eliminate stretching across aspect ratios
+        // Center-crop scaling to eliminate stretching across aspect ratios and black-bar distortion
         val scaleX = if (srcAspect > dstAspect) srcAspect / dstAspect else 1f
         val scaleY = if (srcAspect < dstAspect) dstAspect / srcAspect else 1f
         val flipX = if (mirrorHorizontal) -1f else 1f
@@ -514,9 +522,9 @@ class CameraEglPipeline(
         failure?.let { throw it }
     }
 
-    private fun buildProgram(vertexSrc: String, fragmentSrc: String): Int {
-        val vShader = compileShader(GLES20.GL_VERTEX_SHADER, vertexSrc)
-        val fShader = compileShader(GLES20.GL_FRAGMENT_SHADER, fragmentSrc)
+    private fun buildProgram(): Int {
+        val vShader = compileShader(GLES20.GL_VERTEX_SHADER, VERTEX_SHADER)
+        val fShader = compileShader(GLES20.GL_FRAGMENT_SHADER, FRAGMENT_SHADER_OES)
         val prog = GLES20.glCreateProgram()
         GLES20.glAttachShader(prog, vShader)
         GLES20.glAttachShader(prog, fShader)

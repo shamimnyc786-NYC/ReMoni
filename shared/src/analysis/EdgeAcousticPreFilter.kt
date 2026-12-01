@@ -237,7 +237,7 @@ class PrePostAudioRingBuffer(
  */
 class EdgeAcousticPreFilter(
     private val sampleRate: Int = MonitorProtocol.AUDIO_SAMPLE_RATE,
-    private val cooldownMs: Long = 6_000L,
+    private val cooldownMs: Long = 12_000L,
 ) {
     // Rolling adaptive noise floor in dBFS so quiet rooms and noisy rooms both calibrate cleanly.
     private var noiseFloorDb: Float = -55f

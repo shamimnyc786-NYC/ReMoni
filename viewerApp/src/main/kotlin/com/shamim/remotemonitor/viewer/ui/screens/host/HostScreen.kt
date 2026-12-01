@@ -86,6 +86,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.time.Duration.Companion.milliseconds
 
 private data class CameraStreamZoneRow(
     val id: String,
@@ -124,7 +125,7 @@ fun HostRoute(
     val state by client.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val uiScope = rememberCoroutineScope()
-    var confirmForceLan by remember { mutableStateOf(false) }
+    var confirmForceLan by remember { mutableStateOf(value = false) }
 
     HostScreen(
         state = state,
@@ -132,13 +133,13 @@ fun HostRoute(
         snackbarHostState = snackbarHostState,
         onSelectNavTab = onSelectNavTab,
         onOpenLiveView = {
-            if (state.telemetry?.cameraStreaming != true && state.connectionStatus == ConnectionStatus.CONNECTED) {
+            if ((state.telemetry?.cameraStreaming != true) && (state.connectionStatus == ConnectionStatus.CONNECTED)) {
                 client.sendCommand(CommandAction.START_CAMERA, "")
             }
             onOpenLiveView()
         },
         onOpenLandscapeSplitView = {
-            if (state.telemetry?.cameraStreaming != true && state.connectionStatus == ConnectionStatus.CONNECTED) {
+            if ((state.telemetry?.cameraStreaming != true) && (state.connectionStatus == ConnectionStatus.CONNECTED)) {
                 client.sendCommand(CommandAction.START_CAMERA, "")
             }
             onOpenLandscapeSplitView()
@@ -159,7 +160,7 @@ fun HostRoute(
             }
         },
         onSelectCameraKey = { key ->
-            if (state.connectionStatus == ConnectionStatus.CONNECTED && key.isNotBlank()) {
+            if ((state.connectionStatus == ConnectionStatus.CONNECTED) && key.isNotBlank()) {
                 client.sendCommand(CommandAction.SET_CAMERA_LENS, key)
             }
         },
@@ -207,7 +208,6 @@ fun HostScreen(
     modifier: Modifier = Modifier,
     cameraFrameFlow: StateFlow<ImageBitmap?>? = null,
 ) {
-    val ext = KonnectedThemeTokens.colors
     val telemetry = state.telemetry
     val isConnected = state.connectionStatus == ConnectionStatus.CONNECTED
     val isLive = telemetry?.cameraStreaming == true
@@ -217,7 +217,7 @@ fun HostScreen(
     }
     val hostIpOnly = hostAddr.substringBefore(":")
     val estimatedMbps = remember(state.cameraFps, state.cameraFrameKb, isLive) {
-        if (isLive && state.cameraFps > 0.5f && state.cameraFrameKb > 0) {
+        if (isLive && (state.cameraFps > 0.5f) && (state.cameraFrameKb > 0)) {
             val mbps = (state.cameraFrameKb * 8f * state.cameraFps) / 1000f
             String.format(Locale.US, "%.1f Mbps", mbps)
         } else if (isLive) {
@@ -235,48 +235,56 @@ fun HostScreen(
     }
     val pulseAlphaState = rememberAccessiblePulseAlphaState(
         enabled = isLive || state.isReconnecting,
-        label = "host_live_pulse"
+        label = "host_live_pulse",
     )
 
-    var refreshSynced by remember { mutableStateOf(false) }
+    var refreshSynced by remember { mutableStateOf(value = false) }
     LaunchedEffect(refreshSynced) {
         if (refreshSynced) {
-            delay(1200L)
+            delay(1200.milliseconds)
             refreshSynced = false
         }
     }
 
-    // Failover banner visibility & real progress
+    val isLanFallbackEngaged = (state.connectionStatus == ConnectionStatus.CONNECTED) &&
+            (state.connectedAddress.isNotBlank()) &&
+            (!state.connectedAddress.startsWith("100.")) &&
+            (!state.connectedAddress.startsWith("localhost")) &&
+            (!state.connectedAddress.startsWith("127."))
+
+    // Failover banner visibility & real progress - only show when disconnected/reconnecting, or when LAN fallback is actually engaged.
     val failoverProgress = when {
         state.isReconnecting -> 0.72f
         state.connectionStatus == ConnectionStatus.CONNECTING -> 0.54f
         !isConnected -> 0.35f
-        hostIpOnly.startsWith("100.") && (state.lastPingMs ?: 0L) > 120L -> 0.84f
+        isLanFallbackEngaged -> 0.84f
         else -> 0.72f
     }
-    val showFailoverBanner = state.isReconnecting ||
-            !isConnected ||
-            hostIpOnly.startsWith("100.") ||
-            state.discoveredHosts.any { !it.hostAddress.startsWith("100.") }
+    val showFailoverBanner = (state.isReconnecting || !isConnected || isLanFallbackEngaged) &&
+            (!hostIpOnly.startsWith("100.") || isLanFallbackEngaged)
 
     val streamRows = remember(availableCameras, hostAddr, estimatedMbps, isConnected, isLive, telemetry?.activeCameraKey) {
-        availableCameras.filter { it.key.isNotBlank() }.distinctBy { it.key }.map { camera ->
-            val active = isConnected && isLive && telemetry.activeCameraKey == camera.key
-            CameraStreamZoneRow(
-                id = camera.key,
-                title = camera.label.ifBlank { "Camera ${camera.key}" },
-                zoneLabel = hostAddr,
-                online = active,
-                bitrateLabel = if (active) estimatedMbps else "Not streaming",
-                cameraKey = camera.key,
-                targetAction = StreamRowTarget.LANDSCAPE_SPLIT_VIEW,
-            )
-        }
+        availableCameras.asSequence()
+            .filter { it.key.isNotBlank() }
+            .distinctBy { it.key }
+            .map { camera ->
+                val active = (isConnected && isLive) && (telemetry.activeCameraKey == camera.key)
+                CameraStreamZoneRow(
+                    id = camera.key,
+                    title = camera.label.ifBlank { "Camera ${camera.key}" },
+                    zoneLabel = hostAddr,
+                    online = active,
+                    bitrateLabel = if (active) estimatedMbps else "Not streaming",
+                    cameraKey = camera.key,
+                    targetAction = StreamRowTarget.LANDSCAPE_SPLIT_VIEW,
+                )
+            }
+            .toList()
     }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = ext.surfaceCanvas,
+        containerColor = KonnectedThemeTokens.colors.surfaceCanvas,
         contentColor = MaterialTheme.colorScheme.onSurface,
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -292,13 +300,13 @@ fun HostScreen(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(ext.navPillActive),
+                                .background(KonnectedThemeTokens.colors.navPillActive),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = DashboardIcons.Videocam,
                                 contentDescription = null,
-                                tint = ext.navIconActive,
+                                tint = KonnectedThemeTokens.colors.navIconActive,
                                 modifier = Modifier.size(24.dp),
                             )
                         }
@@ -330,7 +338,7 @@ fun HostScreen(
                     )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = ext.surfaceCanvas,
+                    containerColor = KonnectedThemeTokens.colors.surfaceCanvas,
                     scrolledContainerColor = Color(0xFF1D1B20),
                 ),
             )
@@ -415,12 +423,12 @@ fun HostScreen(
                         Text(
                             text = if (refreshSynced) "Synced" else "Refresh All",
                             style = MaterialTheme.typography.labelLarge,
-                            color = ext.lavenderPrimary,
+                            color = KonnectedThemeTokens.colors.lavenderPrimary,
                         )
                         Icon(
                             imageVector = KonnectedIcons.ChevronRight,
                             contentDescription = null,
-                            tint = ext.lavenderPrimary,
+                            tint = KonnectedThemeTokens.colors.lavenderPrimary,
                             modifier = Modifier.size(18.dp),
                         )
                     }
@@ -439,19 +447,16 @@ fun HostScreen(
             }
 
             itemsIndexed(streamRows, key = { _, item -> item.id }) { _, row ->
-                CameraStreamCard(
-                    row = row,
-                    onClick = {
-                        row.cameraKey?.let(onSelectCameraKey)
-                        when (row.targetAction) {
-                            StreamRowTarget.LANDSCAPE_SPLIT_VIEW -> onOpenLandscapeSplitView()
-                            StreamRowTarget.WATCHDOG_TRIAGE -> onOpenWatchdogTriage()
-                            StreamRowTarget.CAMERA_CONTROL_DRAWER -> onOpenCameraControlDrawer()
-                            StreamRowTarget.FORENSIC_RECORDINGS -> onOpenForensicRecordings()
-                            StreamRowTarget.SPEAKER_DIARIZATION -> onOpenSpeakerDiarization()
-                        }
-                    },
-                )
+                CameraStreamCard(row = row) {
+                    row.cameraKey?.let(onSelectCameraKey)
+                    when (row.targetAction) {
+                        StreamRowTarget.LANDSCAPE_SPLIT_VIEW -> onOpenLandscapeSplitView()
+                        StreamRowTarget.WATCHDOG_TRIAGE -> onOpenWatchdogTriage()
+                        StreamRowTarget.CAMERA_CONTROL_DRAWER -> onOpenCameraControlDrawer()
+                        StreamRowTarget.FORENSIC_RECORDINGS -> onOpenForensicRecordings()
+                        StreamRowTarget.SPEAKER_DIARIZATION -> onOpenSpeakerDiarization()
+                    }
+                }
             }
         }
     }
@@ -534,8 +539,7 @@ private fun TailscaleFailoverBanner(
                 color = ext.failoverProgress,
                 trackColor = ext.dockSurface.copy(alpha = 0.4f),
                 strokeCap = StrokeCap.Round,
-                drawStopIndicator = {},
-            )
+            ) {}
 
             Button(
                 onClick = onForceLan,

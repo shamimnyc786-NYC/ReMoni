@@ -34,15 +34,15 @@ data class KonnectedStatusColors(
 )
 
 val DarkStatusColors = KonnectedStatusColors(
-    tailscaleDirect = Color(0xFF00E676),
+    tailscaleDirect = Color(0xFF00E5C9),
     tailscaleDirectContainer = Color(0xFF00391C),
     tailscaleDerp = Color(0xFF00E5FF),
     tailscaleDerpContainer = Color(0xFF004D61),
-    fallbackActive = Color(0xFFF5BF48),
+    fallbackActive = Color(0xFFB45309),
     fallbackActiveContainer = Color(0xFF5C4200),
-    reconnecting = Color(0xFFFF9100),
+    reconnecting = Color(0xFFC2410C),
     reconnectingContainer = Color(0xFF634000),
-    offline = Color(0xFFF2B8B5),
+    offline = Color(0xFFB91C1C),
     offlineContainer = Color(0xFF8C1D18)
 )
 
@@ -56,15 +56,15 @@ val LightStatusColors = KonnectedStatusColors(
     reconnecting = Color(0xFFC2410C),
     reconnectingContainer = Color(0xFFFFEDD5),
     offline = Color(0xFFB91C1C),
-    offlineContainer = Color(0xFFFEE2E2)
+    offlineContainer = Color(0xFFEEEEEE)
 )
 
 val LocalKonnectedStatusColors = staticCompositionLocalOf { DarkStatusColors }
 
 private val DarkColorScheme = darkColorScheme(
-    primary = Color(0xFF58A6FF),
-    onPrimary = Color(0xFF061A33),
-    primaryContainer = Color(0xFF17304F),
+    primary = Color(0xFF18181B),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFF2A2A2F),
     onPrimaryContainer = Color(0xFFD6E8FF),
     secondary = Color(0xFF2DD4BF),
     onSecondary = Color(0xFF042622),
@@ -84,19 +84,23 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = Color(0xFF1D4ED8),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFDBEAFE),
-    onPrimaryContainer = Color(0xFF0B2559),
-    secondary = Color(0xFF0F766E),
-    onSecondary = Color(0xFFFFFFFF),
+    primary = Color(0xFF00E5C9),
+    onPrimary = Color(0xFF061A33),
+    primaryContainer = Color(0xFFB8EAFF),
+    onPrimaryContainer = Color(0xFF001F28),
+    secondary = Color(0xFF2DD4BF),
+    onSecondary = Color(0xFF042622),
+    secondaryContainer = Color(0xFF123834),
+    onSecondaryContainer = Color(0xFFCCFBF1),
+    tertiary = Color(0xFFA78BFA),
+    onTertiary = Color(0xFF1E1042),
     background = Color(0xFFF8FAFC),
     onBackground = Color(0xFF0F172A),
     surface = Color(0xFFFFFFFF),
     onSurface = Color(0xFF0F172A),
     surfaceVariant = Color(0xFFE2E8F0),
     onSurfaceVariant = Color(0xFF475569),
-    outline = Color(0xFFCBD5E1),
+    outline = Color(0xFF343D4F),
     error = Color(0xFFDC2626),
     onError = Color(0xFFFFFFFF)
 )
@@ -124,7 +128,8 @@ val KonnectedTypography = Typography(
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
-        lineHeight = 16.sp
+        lineHeight = 16.sp,
+        fontFeatureSettings = "tnum"
     )
 )
 

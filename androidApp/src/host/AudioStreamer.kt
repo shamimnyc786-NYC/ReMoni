@@ -271,8 +271,8 @@ class AudioStreamer(
                 onRawArchivePcm(bytes)
                 onPcmFrame(bytes, db, active)
 
-                // Emit a corroborated ambient sound burst event (throttled every 4.5s)
-                if (active) {
+                // Emit a corroborated ambient sound burst event (throttled every 8.0s and above -30 dBFS noise floor)
+                if (active && db >= -30f) {
                     consecutiveActiveChunks++
                     val nowElapsed = SystemClock.elapsedRealtime()
                     if (consecutiveActiveChunks >= 3 && nowElapsed - lastBurstEventElapsed >= SOUND_EVENT_COOLDOWN_MS) {
@@ -280,8 +280,7 @@ class AudioStreamer(
                         val levelStr = String.format(Locale.US, "%.1f dBFS", db)
                         val intensity = when {
                             db >= -18f -> "Loud ambient sound"
-                            db >= -28f -> "Clear ambient sound"
-                            else -> "Soft ambient sound"
+                            else -> "Clear ambient sound"
                         }
                         onSoundEvent(
                             WireMessage.MonitorEvent(
@@ -364,6 +363,6 @@ class AudioStreamer(
     private companion object {
         const val TAG = "RemoteMonitorHost"
         const val CHUNK_SAMPLES = 1280 // 80 ms at 16 kHz (2560 bytes/frame = ~32 KB/s)
-        const val SOUND_EVENT_COOLDOWN_MS = 4_500L
+        const val SOUND_EVENT_COOLDOWN_MS = 8_000L
     }
 }

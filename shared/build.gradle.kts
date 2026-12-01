@@ -55,8 +55,8 @@ kotlin {
             kotlin.srcDir("src@android")
             dependencies {
                 api(libs.kotlinx.coroutines.android)
-                implementation("androidx.navigation:navigation-compose:2.8.8")
-                implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+                implementation(libs.androidx.navigation.compose)
+                implementation(libs.kotlinx.serialization.json)
                 implementation(libs.sqldelight.android.driver)
                 implementation(libs.sqlcipher.android)
                 implementation(libs.tink.android)

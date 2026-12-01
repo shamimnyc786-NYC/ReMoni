@@ -78,19 +78,21 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -101,8 +103,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
@@ -185,6 +185,7 @@ import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.time.Duration.Companion.milliseconds
 
 internal enum class ViewerTab(val title: String, val badge: String) {
     TELEMETRY("Host", "H"),
@@ -1136,7 +1137,7 @@ private fun TelemetryTab(
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(1000L)
+            delay(1000.milliseconds)
             nowMs = System.currentTimeMillis()
         }
     }
@@ -4600,7 +4601,17 @@ internal fun MotionHudCanvasOverlay(
     hostHealthTelemetry: WireMessage.HostHealthTelemetry? = null,
     onRegionClick: ((TrackedRegion) -> Unit)? = null,
 ) {
-    val regions = summary?.regions.orEmpty()
+    val rawRegions = summary?.regions.orEmpty()
+    val filteredRegions = rawRegions.filter { reg ->
+        val w = reg.right - reg.left
+        val h = reg.bottom - reg.top
+        w >= 0.02f && h >= 0.02f && (w * h) >= 0.003f
+    }
+    val regions = if (filteredRegions.size > 6) {
+        filteredRegions.sortedByDescending { it.confidence * 1.5f + it.areaPercent }.take(6)
+    } else {
+        filteredRegions
+    }
     if (frameWidth <= 0 || frameHeight <= 0 || (regions.isEmpty() && hostHealthTelemetry == null)) return
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current

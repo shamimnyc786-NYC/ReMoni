@@ -41,11 +41,24 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.shamim.remotemonitor.host.HostUiState
 import com.shamim.remotemonitor.ui.screens.streamhub.StreamHubIcons
 import com.shamim.remotemonitor.ui.theme.HostMonoMdStyle
 import com.shamim.remotemonitor.ui.theme.HostMonoSmStyle
+import com.shamim.remotemonitor.ui.theme.KonnectedHostTheme
+import com.shamim.remotemonitor.ui.theme.tacticalBorder
+import com.shamim.remotemonitor.ui.theme.tacticalCanvas
+import com.shamim.remotemonitor.ui.theme.tacticalCard
+import com.shamim.remotemonitor.ui.theme.tacticalListening
+import com.shamim.remotemonitor.ui.theme.tacticalOnPrimary
+import com.shamim.remotemonitor.ui.theme.tacticalPrimary
+import com.shamim.remotemonitor.ui.theme.tacticalRow
+import com.shamim.remotemonitor.ui.theme.tacticalTerminal
+import com.shamim.remotemonitor.ui.theme.tacticalTextPrimary
+import com.shamim.remotemonitor.ui.theme.tacticalTextSecondary
+import com.shamim.remotemonitor.ui.theme.tacticalWarning
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -78,8 +91,8 @@ fun SensorFusionDiagnosticsScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = TacticalPalette.Canvas,
-        contentColor = TacticalPalette.TextPrimary,
+        containerColor = MaterialTheme.colorScheme.tacticalCanvas,
+        contentColor = MaterialTheme.colorScheme.tacticalTextPrimary,
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
@@ -111,10 +124,10 @@ fun SensorFusionDiagnosticsScreen(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    color = TacticalPalette.Card,
+                    color = MaterialTheme.colorScheme.tacticalCard,
                     border = BorderStroke(
                         1.5.dp,
-                        if (presenceActive) TacticalPalette.Listening else TacticalPalette.Border,
+                        if (presenceActive) MaterialTheme.colorScheme.tacticalListening else MaterialTheme.colorScheme.tacticalBorder,
                     ),
                 ) {
                     Column(
@@ -135,7 +148,7 @@ fun SensorFusionDiagnosticsScreen(
                                 Icon(
                                     imageVector = StreamHubIcons.Sensors,
                                     contentDescription = null,
-                                    tint = if (presenceActive) TacticalPalette.Listening else TacticalPalette.Primary,
+                                    tint = if (presenceActive) MaterialTheme.colorScheme.tacticalListening else MaterialTheme.colorScheme.tacticalPrimary,
                                     modifier = Modifier.size(22.dp),
                                 )
                                 Text(
@@ -147,16 +160,16 @@ fun SensorFusionDiagnosticsScreen(
                             Surface(
                                 shape = CircleShape,
                                 color = if (presenceActive) {
-                                    TacticalPalette.Listening.copy(alpha = 0.18f)
+                                    MaterialTheme.colorScheme.tacticalListening.copy(alpha = 0.18f)
                                 } else {
-                                    TacticalPalette.Row
+                                    MaterialTheme.colorScheme.tacticalRow
                                 },
                             ) {
                                 Text(
                                     text = "CONF $confPct%",
                                     style = HostMonoSmStyle,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (presenceActive) TacticalPalette.Listening else TacticalPalette.Primary,
+                                    color = if (presenceActive) MaterialTheme.colorScheme.tacticalListening else MaterialTheme.colorScheme.tacticalPrimary,
                                     modifier = Modifier.padding(
                                         horizontal = 10.dp,
                                         vertical = 4.dp
@@ -170,7 +183,7 @@ fun SensorFusionDiagnosticsScreen(
                                 "Monitoring IMU stability, 16kHz Edge VAD, and Camera2 motion vectors."
                             },
                             style = HostMonoSmStyle,
-                            color = TacticalPalette.TextSecondary,
+                            color = MaterialTheme.colorScheme.tacticalTextSecondary,
                         )
                     }
                 }
@@ -182,7 +195,7 @@ fun SensorFusionDiagnosticsScreen(
                     icon = StreamHubIcons.Speed,
                     title = "IMU Tilt & Vibration Guard",
                     badge = if (state.imuMoving) "DEVICE MOVING" else "STATIONARY",
-                    badgeColor = if (state.imuMoving) TacticalPalette.Warning else TacticalPalette.Listening,
+                    badgeColor = if (state.imuMoving) MaterialTheme.colorScheme.tacticalWarning else MaterialTheme.colorScheme.tacticalListening,
                     primaryMetric = String.format(Locale.US, "%.2f m/s²", state.imuAccelMps2),
                     detail = if (state.imuMoving) {
                         "Suppressing camera shake false alarms"
@@ -190,7 +203,7 @@ fun SensorFusionDiagnosticsScreen(
                         "Tripod / mount stable — clean motion baseline"
                     },
                     fraction = imuFraction,
-                    barColor = if (state.imuMoving) TacticalPalette.Warning else TacticalPalette.Primary,
+                    barColor = if (state.imuMoving) MaterialTheme.colorScheme.tacticalWarning else MaterialTheme.colorScheme.tacticalPrimary,
                 )
             }
 
@@ -200,7 +213,7 @@ fun SensorFusionDiagnosticsScreen(
                     icon = StreamHubIcons.Mic,
                     title = "Edge Acoustic VAD",
                     badge = if (state.audioActive) "VOICE / SOUND" else "QUIET",
-                    badgeColor = if (state.audioActive) TacticalPalette.Listening else TacticalPalette.TextSecondary,
+                    badgeColor = if (state.audioActive) MaterialTheme.colorScheme.tacticalListening else MaterialTheme.colorScheme.tacticalTextSecondary,
                     primaryMetric = String.format(Locale.US, "%.1f dBFS", state.audioLevelDb),
                     detail = if (state.audioStreaming) {
                         "16kHz PCM ring buffer streaming + pre/post roll armed"
@@ -208,7 +221,7 @@ fun SensorFusionDiagnosticsScreen(
                         "Enable Ambient Mic in Control Panel for live VAD"
                     },
                     fraction = audioFraction,
-                    barColor = if (state.audioActive) TacticalPalette.Listening else TacticalPalette.Primary,
+                    barColor = if (state.audioActive) MaterialTheme.colorScheme.tacticalListening else MaterialTheme.colorScheme.tacticalPrimary,
                 )
             }
 
@@ -217,8 +230,8 @@ fun SensorFusionDiagnosticsScreen(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    color = TacticalPalette.Row,
-                    border = BorderStroke(1.dp, TacticalPalette.Border),
+                    color = MaterialTheme.colorScheme.tacticalRow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tacticalBorder),
                 ) {
                     Column(
                         modifier = Modifier
@@ -235,14 +248,14 @@ fun SensorFusionDiagnosticsScreen(
                                 Text(
                                     text = "Vision Motion & Subject Tracker",
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = TacticalPalette.TextPrimary,
+                                    color = MaterialTheme.colorScheme.tacticalTextPrimary,
                                 )
                                 Text(
                                     text = state.motionActivitySummary.ifBlank {
                                         if (state.motionTrackingEnabled) "Scene scanning active" else "Tracker paused"
                                     },
                                     style = HostMonoSmStyle,
-                                    color = TacticalPalette.TextSecondary,
+                                    color = MaterialTheme.colorScheme.tacticalTextSecondary,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -252,8 +265,8 @@ fun SensorFusionDiagnosticsScreen(
                                 onCheckedChange = onToggleMotionTracking,
                                 modifier = Modifier.heightIn(min = 48.dp),
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = TacticalPalette.OnPrimary,
-                                    checkedTrackColor = TacticalPalette.Primary,
+                                    checkedThumbColor = MaterialTheme.colorScheme.tacticalOnPrimary,
+                                    checkedTrackColor = MaterialTheme.colorScheme.tacticalPrimary,
                                 ),
                             )
                         }
@@ -265,7 +278,7 @@ fun SensorFusionDiagnosticsScreen(
                             Text(
                                 text = "Regions: ${state.motionSummary.regions.size} • Zone: ${state.motionLocation.ifBlank { "Full Frame" }}",
                                 style = HostMonoSmStyle,
-                                color = TacticalPalette.Primary,
+                                color = MaterialTheme.colorScheme.tacticalPrimary,
                             )
                             Text(
                                 text = String.format(
@@ -274,7 +287,7 @@ fun SensorFusionDiagnosticsScreen(
                                     motionFraction * 100f
                                 ),
                                 style = HostMonoSmStyle,
-                                color = if (state.motionDetected) TacticalPalette.Warning else TacticalPalette.TextSecondary,
+                                color = if (state.motionDetected) MaterialTheme.colorScheme.tacticalWarning else MaterialTheme.colorScheme.tacticalTextSecondary,
                             )
                         }
 
@@ -284,8 +297,8 @@ fun SensorFusionDiagnosticsScreen(
                                 .fillMaxWidth()
                                 .height(6.dp)
                                 .clip(CircleShape),
-                            color = if (state.motionDetected) TacticalPalette.Warning else TacticalPalette.Primary,
-                            trackColor = TacticalPalette.Terminal,
+                            color = if (state.motionDetected) MaterialTheme.colorScheme.tacticalWarning else MaterialTheme.colorScheme.tacticalPrimary,
+                            trackColor = MaterialTheme.colorScheme.tacticalTerminal,
                             strokeCap = StrokeCap.Round,
                             drawStopIndicator = {},
                         )
@@ -305,13 +318,13 @@ fun SensorFusionDiagnosticsScreen(
                         .heightIn(min = 50.dp),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = TacticalPalette.Primary,
-                        contentColor = TacticalPalette.OnPrimary,
+                        containerColor = MaterialTheme.colorScheme.tacticalPrimary,
+                        contentColor = MaterialTheme.colorScheme.tacticalOnPrimary,
                     ),
                 ) {
                     Icon(
                         StreamHubIcons.MonitorHeart,
-                        contentDescription = null,
+                        contentDescription = "Export diagnostic snapshot JSON",
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -340,8 +353,8 @@ private fun SensorChannelCard(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        color = TacticalPalette.Row,
-        border = BorderStroke(1.dp, TacticalPalette.Border),
+        color = MaterialTheme.colorScheme.tacticalRow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tacticalBorder),
     ) {
         Column(
             modifier = Modifier
@@ -367,7 +380,7 @@ private fun SensorChannelCard(
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleMedium,
-                        color = TacticalPalette.TextPrimary,
+                        color = MaterialTheme.colorScheme.tacticalTextPrimary,
                     )
                 }
                 Surface(
@@ -387,7 +400,7 @@ private fun SensorChannelCard(
                 text = primaryMetric,
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
-                color = TacticalPalette.TextPrimary,
+                color = MaterialTheme.colorScheme.tacticalTextPrimary,
             )
             LinearProgressIndicator(
                 progress = { fraction },
@@ -396,15 +409,71 @@ private fun SensorChannelCard(
                     .height(6.dp)
                     .clip(CircleShape),
                 color = barColor,
-                trackColor = TacticalPalette.Terminal,
+                trackColor = MaterialTheme.colorScheme.tacticalTerminal,
                 strokeCap = StrokeCap.Round,
                 drawStopIndicator = {},
             )
             Text(
                 text = detail,
                 style = MaterialTheme.typography.bodySmall,
-                color = TacticalPalette.TextSecondary,
+                color = MaterialTheme.colorScheme.tacticalTextSecondary,
             )
         }
+    }
+}
+
+/* ============================ Previews ============================ */
+
+@Preview(showBackground = true, name = "SensorFusionDiagnosticsScreen — Dark")
+@Composable
+private fun PreviewSensorFusionDiagnosticsScreen() {
+    KonnectedHostTheme(darkTheme = true) {
+        SensorFusionDiagnosticsScreen(
+            state = HostUiState(
+                presenceConfidence = 75,
+                motionDetected = true,
+                audioActive = false,
+                audioLevelDb = -45f,
+                audioStreaming = false,
+                imuAccelMps2 = 1.2f,
+                imuMoving = false,
+                motionScore = 0.6f,
+                motionActivitySummary = "Person detected at center zone",
+                motionTrackingEnabled = true,
+                motionLocation = "Center",
+                motionSummary = com.shamim.remotemonitor.protocol.MotionSceneSummary(regions = listOf()),
+                lastPresenceSummary = "Fused presence active — IMU + VAD + Vision",
+                latestTelemetry = null,
+                survivalProfileActive = false,
+                adaptiveStreamSummary = "Nominal",
+                logs = emptyList(),
+                cameraStreaming = false,
+                streamQuality = com.shamim.remotemonitor.protocol.StreamQuality.MEDIUM,
+                videoCodecMode = com.shamim.remotemonitor.protocol.VideoCodecMode.H264,
+                serverRunning = false,
+                port = 8765,
+                connectedViewers = 0,
+                localIps = emptyList(),
+                realTimeTransportState = "Offline",
+                activeCameraLabel = "",
+                cameraLens = com.shamim.remotemonitor.protocol.CameraLens.BACK,
+                screenStreaming = false,
+                forensicArchive = com.shamim.remotemonitor.host.ForensicArchiveStats(),
+                droppedVideoFrames = 0L,
+                pendingVideoFrames = 0,
+                effectiveBitrateKbps = 0,
+                effectiveFps = 0,
+                pairingPin = "",
+                blackoutDimmerEnabled = false,
+            ),
+            onSelectTab = {},
+            onToggleMotionTracking = {},
+            onExportDiagnostics = { Pair(false, "") },
+            onOpenSurvivalSheet = {},
+            onOpenStreamHub = {},
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+        )
     }
 }

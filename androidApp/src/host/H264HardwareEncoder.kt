@@ -327,7 +327,8 @@ class HardwareVideoEncoder(
                             setInteger(MediaFormat.KEY_PRIORITY, 0)
                         }
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            setInteger(MediaFormat.KEY_LATENCY, 1)
+                            setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                            setInteger(MediaFormat.KEY_LATENCY, 0)
                         }
                         if (useOptionalFeatures) {
                             selectedHw?.preferredProfile?.let { profile ->

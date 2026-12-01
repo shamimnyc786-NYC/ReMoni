@@ -28,6 +28,11 @@ internal class H264ClientQueue(
     var waitForKeyFrame: Boolean = true
         private set
 
+    var totalDroppedFrames: Long = 0L
+        private set
+    var totalKeyFrameRequests: Long = 0L
+        private set
+
     private var lastKeyFrameRequestMs: Long = NEVER
 
     /** @property dropped frames discarded by this call; @property requestKeyFrame ask encoder for IDR. */
@@ -46,6 +51,7 @@ internal class H264ClientQueue(
                 if (channel.tryReceive().isSuccess) dropped++
                 if (!channel.trySend(frame).isSuccess) dropped++
             }
+            if (dropped > 0) totalDroppedFrames += dropped.toLong()
             return Result(dropped, requestKeyFrame = false)
         }
 
@@ -53,12 +59,18 @@ internal class H264ClientQueue(
             val flushed = flushStaleKeepingConfig()
             waitForKeyFrame = false
             val queued = channel.trySend(frame).isSuccess
-            return Result(flushed + if (queued) 0 else 1, requestKeyFrame = false)
+            val droppedCount = flushed + if (queued) 0 else 1
+            if (droppedCount > 0) totalDroppedFrames += droppedCount.toLong()
+            return Result(droppedCount, requestKeyFrame = false)
         }
 
         if (waitForKeyFrame) {
             val rearm = (nowMs - lastKeyFrameRequestMs) >= keyFrameRetryMs
-            if (rearm) lastKeyFrameRequestMs = nowMs
+            if (rearm) {
+                lastKeyFrameRequestMs = nowMs
+                totalKeyFrameRequests++
+            }
+            totalDroppedFrames++
             return Result(dropped = 1, requestKeyFrame = rearm)
         }
 
@@ -68,7 +80,10 @@ internal class H264ClientQueue(
         val flushed = flushStaleKeepingConfig()
         waitForKeyFrame = true
         lastKeyFrameRequestMs = nowMs
-        return Result(flushed + 1, requestKeyFrame = true)
+        totalKeyFrameRequests++
+        val droppedCount = flushed + 1
+        totalDroppedFrames += droppedCount.toLong()
+        return Result(dropped = droppedCount, requestKeyFrame = true)
     }
 
     /** Seeds the viewer queue with the latest cached SPS/PPS so CSD always precedes the first IDR. */

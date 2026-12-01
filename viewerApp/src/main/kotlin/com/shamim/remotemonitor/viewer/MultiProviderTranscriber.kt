@@ -10,18 +10,15 @@ import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import androidx.core.content.edit
-import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
 import com.shamim.remotemonitor.analysis.AudioDsp
-import com.shamim.remotemonitor.analysis.CalibrationPackLoader
-import com.shamim.remotemonitor.analysis.DistilledHintsEngine
-import com.shamim.remotemonitor.analysis.TranscriptOrigin
 import com.shamim.remotemonitor.analysis.AudioSourceClassifier
 import com.shamim.remotemonitor.analysis.AudioSourceType
 import com.shamim.remotemonitor.analysis.AudioSpeechGate
-import com.shamim.remotemonitor.analysis.HysteresisSpeechVad
+import com.shamim.remotemonitor.analysis.CalibrationPackLoader
+import com.shamim.remotemonitor.analysis.DistilledHintsEngine
 import com.shamim.remotemonitor.analysis.EnsembleTranscriptionResult
 import com.shamim.remotemonitor.analysis.FusionJudgePreference
+import com.shamim.remotemonitor.analysis.HysteresisSpeechVad
 import com.shamim.remotemonitor.analysis.OpenAiAudioTransport
 import com.shamim.remotemonitor.analysis.ProviderTranscriptResult
 import com.shamim.remotemonitor.analysis.SpeakerIdentifier
@@ -30,6 +27,7 @@ import com.shamim.remotemonitor.analysis.TranscriberProviderId
 import com.shamim.remotemonitor.analysis.TranscriptCleaner
 import com.shamim.remotemonitor.analysis.TranscriptConsensus
 import com.shamim.remotemonitor.analysis.TranscriptLanguageMode
+import com.shamim.remotemonitor.analysis.TranscriptOrigin
 import com.shamim.remotemonitor.analysis.TranscriptionCombineMode
 import com.shamim.remotemonitor.analysis.TrimmedSpeechClip
 import com.shamim.remotemonitor.protocol.MonitorProtocol
@@ -50,6 +48,7 @@ import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStreamWriter
@@ -58,6 +57,7 @@ import java.net.Inet4Address
 import java.net.URL
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 
 data class ProviderEndpointConfig(
@@ -189,6 +189,21 @@ class MultiProviderTranscriber(context: Context) {
         Log.i(TAG, "Loaded calibrationPack: sourcePath=${pack.sourcePath}, examples.size=${pack.examples.size}")
         pack
     }
+
+    /** On-device adaptation engine: stores transcriptions + corrections locally and
+     *  learns Bengali/English vocabulary from user corrections for ASR hints. */
+    internal val adaptationEngine by lazy {
+        com.shamim.remotemonitor.viewer.ml.TranscriptAdaptationEngineFactory.create(appContext)
+    }
+
+    /** On-device LiteRT acoustic classifier for local speech/noise pre-filtering. */
+    private val acousticClassifier by lazy {
+        com.shamim.remotemonitor.viewer.ml.LocalAcousticClassifier.create(
+            context = appContext,
+            modelFileName = "acoustic_classifier.tflite",
+            labelFileName = "acoustic_labels.txt",
+        )
+    }
     private val recentContextLock = Any()
     private val recentContext = ArrayDeque<String>(4)
 
@@ -277,6 +292,23 @@ class MultiProviderTranscriber(context: Context) {
         }
         lastLivePersonPcm = null
         speakerIdentifier.clearSessionClusters()
+    }
+
+    /**
+     * Records a user correction (original ASR text → corrected text) into the local
+     * Room database on the host device. The correction is used to learn personalized
+     * Bengali/English vocabulary for future ASR hints.
+     */
+    suspend fun recordCorrection(
+        originalText: String,
+        correctedText: String,
+        sourceRecordId: Long? = null
+    ) {
+        adaptationEngine.recordCorrection(
+            sourceRecordId = sourceRecordId,
+            originalText = originalText,
+            correctedText = correctedText,
+        )
     }
 
     private fun snapshotContext(enabled: Boolean): List<String> {
@@ -518,9 +550,39 @@ class MultiProviderTranscriber(context: Context) {
             sampleRate = MonitorProtocol.AUDIO_SAMPLE_RATE,
             trimSilence = config.vadTrimEnabled,
         )
+
+        // On-device LiteRT acoustic classifier as a local pre-filter:
+        // if the traditional gate rejects but the ML classifier detects speech,
+        // proceed anyway (rescues quiet/far-field speech the gate might miss).
+        var gateOverridden = false
+        if (!gated.hasSpeechOrSound) {
+            acousticClassifier?.let { classifier ->
+                if (classifier.isAvailable()) {
+                    val features =
+                        com.shamim.remotemonitor.viewer.ml.AcousticFeatureExtractor.extract(
+                            samples = pcmSamples,
+                            sampleRate = MonitorProtocol.AUDIO_SAMPLE_RATE,
+                            targetSize = 40,
+                        )
+                    val classification = classifier.classify(features)
+                    if (classification != null && classification.isSpeech() && classification.confidence >= 0.6f) {
+                        gateOverridden = true
+                        Log.i(
+                            TAG,
+                            "Acoustic classifier overrode VAD gate: ${classification.label} (${
+                                String.format(
+                                    "%.2f",
+                                    classification.confidence
+                                )
+                            })"
+                        )
+                    }
+                }
+            }
+        }
         // When no neural VAD score is supplied (manual window capture), enforce the acoustic gate strictly
         // rather than bypassing it with a synthetic vadPeakProb = 1.0f.
-        if (!gated.hasSpeechOrSound && (vadPeakProb == null || vadPeakProb < 0.45f)) {
+        if (!gated.hasSpeechOrSound && !gateOverridden && (vadPeakProb == null || vadPeakProb < 0.45f)) {
             val elapsed = SystemClock.elapsedRealtime() - totalStart
             return@withContext EnsembleTranscriptionResult(
                 ok = true,
@@ -543,122 +605,111 @@ class MultiProviderTranscriber(context: Context) {
             samples = gated.samples,
             sampleRate = MonitorProtocol.AUDIO_SAMPLE_RATE,
         )
-        // Bengali-only: force mode and feed learned vocabulary into Whisper's prompt so
-        // household words are spelled exactly instead of drifting to Hindi/English phonetics.
-        val effectiveLanguageMode = TranscriptLanguageMode.BENGALI_ONLY
+        // Respect the configured language mode for the primary transcription path so
+        // English-only clips are transcribed as English and Bengali-only clips as Bengali.
+        val effectiveLanguageMode = config.languageMode
         val history = snapshotContext(config.contextCarryoverEnabled)
         val lowSnrClip = gated.speechBandRmsDb < -45f || gated.humDetected || gated.cricketsDetected || effectiveVadPeakProb < 0.5f
+
+        // Merge distilled vocabulary with locally-learned vocabulary from the Room DB
+        val learnedBengaliVocab =
+            runCatching { adaptationEngine.getLearnedBengaliVocabulary(limit = 40) }.getOrDefault(
+                emptyList()
+            )
+        val mergedFallbackVocab =
+            (distilledHints.topBengaliVocab + learnedBengaliVocab).distinct().take(60)
+
         val (resolvedAdaptiveHints, resolvedVocabulary, resolvedWhisperPrompt) = resolveAsrHints(
             suppliedHints = adaptiveHints,
             suppliedVocabulary = vocabularyKeywords,
             fallbackHints = DistilledHintsEngine.buildCalibrationContextXml(distilledHints, calibrationPack),
-            fallbackVocabulary = distilledHints.topBengaliVocab,
+            fallbackVocabulary = mergedFallbackVocab,
             history = history,
             negativeSamples = distilledHints.negativeHallucinationSamples,
             lowSnrClip = lowSnrClip,
         )
 
-        // Chat-audio engines (incl. the Bengali Omni route) need the same adaptive
-        // vocabulary hints as Gemini; previously only the Gemini prompt carried them.
-        val audioSystemPrompt = TranscriptConsensus.buildAudioSystemPrompt(
+        val primaryClip = buildPreparedAudioClip(
+            gated = gated,
+            speechBoostedWav = speechBoostedWav,
             languageMode = effectiveLanguageMode,
-            adaptiveHints = resolvedAdaptiveHints,
-        )
-        val geminiSystemPrompt = TranscriptConsensus.buildAudioSystemPrompt(
-            languageMode = effectiveLanguageMode,
-            adaptiveHints = resolvedAdaptiveHints,
-        )
-        val audioPrompt = TranscriptConsensus.buildAudioPrompt(
-            durationSeconds = gated.trimmedSeconds,
-            levelDb = gated.speechBandRmsDb,
-            languageMode = effectiveLanguageMode,
-            recentContext = history,
-        )
-        val audioPromptNoContext = if (history.isEmpty()) {
-            audioPrompt
-        } else {
-            TranscriptConsensus.buildAudioPrompt(
-                durationSeconds = gated.trimmedSeconds,
-                levelDb = gated.speechBandRmsDb,
-                languageMode = effectiveLanguageMode,
-                recentContext = emptyList(),
-            )
-        }
-
-        val bengaliClip = PreparedAudioClip(
-            cleanAsrWav = speechBoostedWav,
-            enhancedWavBase64 = Base64.encodeToString(speechBoostedWav, Base64.NO_WRAP),
-            rmsDb = gated.speechBandRmsDb,
-            languageMode = effectiveLanguageMode,
-            audioSystemPrompt = audioSystemPrompt,
-            geminiSystemPrompt = geminiSystemPrompt,
-            audioPrompt = audioPrompt,
-            audioPromptNoContext = audioPromptNoContext,
-            whisperPrompt = resolvedWhisperPrompt,
-            adaptiveHints = resolvedAdaptiveHints,
-            vocabularyKeywords = resolvedVocabulary,
-            recentContext = history,
-            vadPeakProb = effectiveVadPeakProb,
-            durationSec = gated.trimmedSeconds,
+            history = history,
+            resolvedAdaptiveHints = resolvedAdaptiveHints,
+            resolvedVocabulary = resolvedVocabulary,
+            resolvedWhisperPrompt = resolvedWhisperPrompt,
+            effectiveVadPeakProb = effectiveVadPeakProb,
         )
 
         // 3. Execute according to selected combine mode — Bengali is the primary language.
-        val bengaliResult = runCombineMode(config, ready, bengaliClip, history, totalStart)
+        val primaryResult = runCombineMode(config, ready, primaryClip, history, totalStart)
 
         // English ASR failover: if Bengali returned nothing usable but VAD detected speech,
         // retry the same audio with English so captions never go blank on non-Bengali speech.
-        val bengaliUsable = bengaliResult.ok && !bengaliResult.isNoSpeech && bengaliResult.finalText.isNotBlank()
-        var finalResult = bengaliResult
-        if (!bengaliUsable && gated.hasSpeechOrSound) {
-            val englishClip = bengaliClip.copy(
-                languageMode = TranscriptLanguageMode.ENGLISH,
-                audioSystemPrompt = TranscriptConsensus.buildAudioSystemPrompt(
-                    languageMode = TranscriptLanguageMode.ENGLISH,
-                    adaptiveHints = adaptiveHints,
-                ),
-                geminiSystemPrompt = TranscriptConsensus.buildAudioSystemPrompt(
-                    languageMode = TranscriptLanguageMode.ENGLISH,
-                    adaptiveHints = adaptiveHints,
-                ),
-                audioPrompt = TranscriptConsensus.buildAudioPrompt(
-                    durationSeconds = gated.trimmedSeconds,
-                    levelDb = gated.speechBandRmsDb,
-                    languageMode = TranscriptLanguageMode.ENGLISH,
-                    recentContext = history,
-                ),
-                audioPromptNoContext = TranscriptConsensus.buildAudioPrompt(
-                    durationSeconds = gated.trimmedSeconds,
-                    levelDb = gated.speechBandRmsDb,
-                    languageMode = TranscriptLanguageMode.ENGLISH,
+        val primaryUsable =
+            primaryResult.ok && !primaryResult.isNoSpeech && primaryResult.finalText.isNotBlank()
+        var finalResult = primaryResult
+        if (!primaryUsable && gated.hasSpeechOrSound) {
+            // Fail over to the opposite language so captions never go blank on non-primary speech.
+            val failoverLanguage =
+                if (effectiveLanguageMode == TranscriptLanguageMode.BENGALI_ONLY) {
+                    TranscriptLanguageMode.ENGLISH
+                } else {
+                    TranscriptLanguageMode.BENGALI_ONLY
+                }
+            val failoverResolvedWhisperPrompt = if (lowSnrClip) {
+                TranscriptConsensus.buildWhisperContextPrompt(
+                    languageMode = failoverLanguage,
                     recentContext = emptyList(),
-                ),
-                whisperPrompt = TranscriptConsensus.buildWhisperContextPrompt(
-                    languageMode = TranscriptLanguageMode.ENGLISH,
-                    recentContext = history,
-                    vocabularyTerms = vocabularyKeywords,
-                ),
-                adaptiveHints = adaptiveHints.ifBlank { DistilledHintsEngine.buildCalibrationContextXml(distilledHints, calibrationPack) },
-                vocabularyKeywords = vocabularyKeywords.takeIf { it.isNotEmpty() } ?: distilledHints.topBengaliVocab,
-                recentContext = history,
-                vadPeakProb = effectiveVadPeakProb,
-                durationSec = gated.trimmedSeconds,
-            )
-            val englishResult = runCombineMode(config, ready, englishClip, history, totalStart)
-            if (englishResult.ok && !englishResult.isNoSpeech && englishResult.finalText.isNotBlank()) {
-                finalResult = englishResult.copy(
-                    modeUsed = bengaliResult.modeUsed,
-                    summary = "English failover • ${englishResult.summary}",
+                    vocabularyTerms = emptyList(),
                 )
-                Log.i(TAG, "English failover: ${englishResult.summary.take(120)}")
             } else {
-                Log.w(TAG, "English failover returned no usable speech: ${englishResult.error.ifBlank { englishResult.summary }}")
+                val cleanHistory = history.map(String::trim).filter { it.isNotEmpty() }
+                TranscriptConsensus.buildWhisperContextPrompt(
+                    languageMode = failoverLanguage,
+                    recentContext = cleanHistory.takeLast(3),
+                    vocabularyTerms = resolvedVocabulary.take(20),
+                )
+            }
+            val failoverClip = buildPreparedAudioClip(
+                gated = gated,
+                speechBoostedWav = speechBoostedWav,
+                languageMode = failoverLanguage,
+                history = history,
+                resolvedAdaptiveHints = adaptiveHints.ifBlank {
+                    DistilledHintsEngine.buildCalibrationContextXml(
+                        distilledHints,
+                        calibrationPack
+                    )
+                },
+                resolvedVocabulary = vocabularyKeywords.takeIf { it.isNotEmpty() }
+                    ?: distilledHints.topBengaliVocab,
+                resolvedWhisperPrompt = failoverResolvedWhisperPrompt,
+                effectiveVadPeakProb = effectiveVadPeakProb,
+            )
+            val failoverResult = runCombineMode(config, ready, failoverClip, history, totalStart)
+            if (failoverResult.ok && !failoverResult.isNoSpeech && failoverResult.finalText.isNotBlank()) {
+                finalResult = failoverResult.copy(
+                    modeUsed = primaryResult.modeUsed,
+                    summary = "${failoverLanguage.label} failover • ${failoverResult.summary}",
+                )
+                Log.i(
+                    TAG,
+                    "${failoverLanguage.label} failover: ${failoverResult.summary.take(120)}"
+                )
+            } else {
+                Log.w(
+                    TAG,
+                    "${failoverLanguage.label} failover returned no usable speech: ${failoverResult.error.ifBlank { failoverResult.summary }}"
+                )
             }
         }
 
-        // 3b. Guarantee an English translation for the under-video caption: single-engine
-        // Whisper / Muse / Parakeet outputs are Bengali-only, so translate via the configured
-        // LLM judge and append "(English)" (fail-soft: original text is kept on any failure).
-        finalResult = ensureEnglishTranslation(config, finalResult)
+        // 3b. Guarantee an English translation for the under-video caption: Bengali-only
+        // single-engine outputs (Whisper / Muse / Parakeet) need an LLM judge translation,
+        // appended as "(English)". When the primary language is already English, skip this.
+        if (effectiveLanguageMode == TranscriptLanguageMode.BENGALI_ONLY) {
+            finalResult = ensureEnglishTranslation(config, finalResult)
+        }
 
         // 4. Path A Live-Person vs. TV/Media classification + Speaker ID + Structured JSON output
         val structured = if (finalResult.ok && !finalResult.isNoSpeech && finalResult.finalText.isNotBlank()) {
@@ -714,6 +765,30 @@ class MultiProviderTranscriber(context: Context) {
             }
             rememberTranscript(finalResult.finalText, transcriptLanguageMode)
         }
+
+        // Record the transcription into the local Room database on the host device
+        // for on-device learning and future adaptation.
+        try {
+            val firstProvider = finalResult.providerResults.firstOrNull()?.provider
+                ?: TranscriberProviderId.FREE_LLM_API
+            adaptationEngine.recordTranscription(
+                timestampMs = System.currentTimeMillis(),
+                provider = firstProvider.name,
+                combineMode = finalResult.modeUsed.name,
+                languageMode = config.languageMode.name,
+                rawText = finalResult.finalText,
+                confidence = (finalResult.agreementPercent / 100f).coerceIn(0f, 1f),
+                agreementPercent = finalResult.agreementPercent,
+                latencyMs = finalResult.totalLatencyMs,
+                isNoSpeech = finalResult.isNoSpeech,
+                acousticNotes = finalResult.acousticNotes.takeIf { it.isNotBlank() },
+                speakerLabel = finalResult.structuredEvent?.speaker?.takeIf { it.isNotBlank() },
+                audioHash = null,
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to record transcription to local DB: ${e.message}")
+        }
+
         finalResult
     }
 
@@ -763,6 +838,63 @@ class MultiProviderTranscriber(context: Context) {
             .distinctBy { it.lowercase() }
             .take(3)
             .toList()
+
+    /**
+     * Builds a [PreparedAudioClip] for a given [languageMode], centralizing the WAV encoding,
+     * system prompt, user prompt, and Whisper prompt construction so the primary path and the
+     * opposite-language failover share identical clip assembly logic.
+     */
+    private fun buildPreparedAudioClip(
+        gated: TrimmedSpeechClip,
+        speechBoostedWav: ByteArray,
+        languageMode: TranscriptLanguageMode,
+        history: List<String>,
+        resolvedAdaptiveHints: String,
+        resolvedVocabulary: List<String>,
+        resolvedWhisperPrompt: String,
+        effectiveVadPeakProb: Float,
+    ): PreparedAudioClip {
+        val audioSystemPrompt = TranscriptConsensus.buildAudioSystemPrompt(
+            languageMode = languageMode,
+            adaptiveHints = resolvedAdaptiveHints,
+        )
+        val geminiSystemPrompt = TranscriptConsensus.buildAudioSystemPrompt(
+            languageMode = languageMode,
+            adaptiveHints = resolvedAdaptiveHints,
+        )
+        val audioPrompt = TranscriptConsensus.buildAudioPrompt(
+            durationSeconds = gated.trimmedSeconds,
+            levelDb = gated.speechBandRmsDb,
+            languageMode = languageMode,
+            recentContext = history,
+        )
+        val audioPromptNoContext = if (history.isEmpty()) {
+            audioPrompt
+        } else {
+            TranscriptConsensus.buildAudioPrompt(
+                durationSeconds = gated.trimmedSeconds,
+                levelDb = gated.speechBandRmsDb,
+                languageMode = languageMode,
+                recentContext = emptyList(),
+            )
+        }
+        return PreparedAudioClip(
+            cleanAsrWav = speechBoostedWav,
+            enhancedWavBase64 = Base64.encodeToString(speechBoostedWav, Base64.NO_WRAP),
+            rmsDb = gated.speechBandRmsDb,
+            languageMode = languageMode,
+            audioSystemPrompt = audioSystemPrompt,
+            geminiSystemPrompt = geminiSystemPrompt,
+            audioPrompt = audioPrompt,
+            audioPromptNoContext = audioPromptNoContext,
+            whisperPrompt = resolvedWhisperPrompt,
+            adaptiveHints = resolvedAdaptiveHints,
+            vocabularyKeywords = resolvedVocabulary,
+            recentContext = history,
+            vadPeakProb = effectiveVadPeakProb,
+            durationSec = gated.trimmedSeconds,
+        )
+    }
 
     private suspend fun executeProviderAudioWithTimeout(
         id: TranscriberProviderId,
@@ -1250,12 +1382,28 @@ class MultiProviderTranscriber(context: Context) {
             negativeSamples = distilledHints.negativeHallucinationSamples,
             durationSec = clip.durationSec,
         )
-        val preview = cleaned.text.replace('\n', ' ').take(100)
+
+        // On-device LiteRT correction pass: fix common Bengali ASR errors locally
+        // before the result reaches the consensus/voting stage.
+        var locallyCorrected = cleaned.text
+        if (clip.languageMode == TranscriptLanguageMode.BENGALI_ONLY && cleaned.text.isNotBlank()) {
+            val corrected =
+                runCatching { adaptationEngine.correctLocally(cleaned.text) }.getOrDefault(cleaned.text)
+            if (corrected != cleaned.text) {
+                Log.i(
+                    TAG,
+                    "LiteRT local correction: '${cleaned.text.take(60)}' -> '${corrected.take(60)}'"
+                )
+                locallyCorrected = corrected
+            }
+        }
+
+        val preview = locallyCorrected.replace('\n', ' ').take(100)
         Log.i(TAG, "${id.shortLabel} ($resolvedModel) ok (${latency}ms, noSpeech=${cleaned.isNoSpeech}): $preview")
         return ProviderTranscriptResult(
             provider = id,
             ok = true,
-            text = cleaned.text,
+            text = locallyCorrected,
             latencyMs = latency,
             model = resolvedModel,
             isNoSpeech = cleaned.isNoSpeech,

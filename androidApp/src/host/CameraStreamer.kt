@@ -140,10 +140,10 @@ class CameraStreamer(
             maxWidth = 480,
         )
         val existing = eglPipeline
-        if (existing != null &&
+        if ((existing != null) &&
             !existing.isReleased &&
-            existing.analysisWidth == analysisW &&
-            existing.analysisHeight == analysisH
+            (existing.analysisWidth == analysisW) &&
+            (existing.analysisHeight == analysisH)
         ) {
             return existing
         }
@@ -175,9 +175,9 @@ class CameraStreamer(
                 // Release EGL surface / ImageReader buffer IMMEDIATELY in <1ms
                 releaseGate()
 
-                val diag = h264Encoder.getDiagnostics()
-                val curEncoderW = diag.configuredWidth.coerceAtLeast(1)
-                val curEncoderH = diag.configuredHeight.coerceAtLeast(1)
+                val (configuredWidth, configuredHeight) = h264Encoder.getDiagnostics()
+                val curEncoderW = configuredWidth.coerceAtLeast(1)
+                val curEncoderH = configuredHeight.coerceAtLeast(1)
                 sceneVisionAnalyzer.analyzeEglFrame(
                     inputImage = inputImage,
                     bitmap = bitmap,
@@ -192,7 +192,7 @@ class CameraStreamer(
         eglPipeline = created
         applyProfileToPipeline(created, adaptiveProfile)
         val preview = localPreviewSurface
-        if (preview != null && preview.isValid && localPreviewWidth > 0 && localPreviewHeight > 0) {
+        if ((preview != null) && preview.isValid && (localPreviewWidth > 0) && (localPreviewHeight > 0)) {
             runCatching { created.setPreviewSurface(preview, localPreviewWidth, localPreviewHeight) }
         }
         return created
@@ -210,6 +210,7 @@ class CameraStreamer(
         }
     }
 
+    @Suppress("unused")
     fun attachLocalPreviewSurface(surface: Surface?, width: Int, height: Int) {
         mainExecutor.execute {
             synchronized(eglPipelineLock) {
@@ -221,9 +222,34 @@ class CameraStreamer(
         }
     }
 
-    private val h264Encoder = H264HardwareEncoder(
+    private var totalEncodedPacketsCount: Long = 0L
+    private var keyFramesCount: Long = 0L
+    private var deltaFramesCount: Long = 0L
+    private var configPacketsCount: Long = 0L
+
+    @Volatile
+    private var lastStreamDiagLogMs: Long = 0L
+
+    private val h264Encoder: H264HardwareEncoder = H264HardwareEncoder(
         onEncodedPacket = { unit ->
             lastFrameElapsedMs = SystemClock.elapsedRealtime()
+            totalEncodedPacketsCount++
+            if (unit.isKeyFrame) keyFramesCount++
+            else if (unit.isCodecConfig) configPacketsCount++
+            else deltaFramesCount++
+
+            val nowMs = SystemClock.elapsedRealtime()
+            if ((nowMs - lastStreamDiagLogMs >= 4000L) || unit.isKeyFrame) {
+                lastStreamDiagLogMs = nowMs
+                val diag = h264Encoder.getDiagnostics()
+                Log.i(
+                    "ReMoniStreamPerf",
+                    "StreamLatencyDiag: codec=${unit.codec.name}, res=${unit.width}x${unit.height}, targetFps=${adaptiveProfile.h264Fps}, targetBitrate=${adaptiveProfile.h264BitrateBps / 1000}kbps, " +
+                            "pktsTotal=$totalEncodedPacketsCount(cfg=$configPacketsCount,key=$keyFramesCount,delta=$deltaFramesCount), " +
+                            "encoderPkts=${diag.totalPacketsEmitted}, errors=${diag.totalErrors},"
+                )
+            }
+
             val legacyUnit = H264AccessUnit(
                 width = unit.width,
                 height = unit.height,
@@ -232,7 +258,7 @@ class CameraStreamer(
                 data = unit.data,
             )
             onH264Frame(WireCodec.encodeH264AccessUnit(legacyUnit))
-        }
+        },
     )
 
     private var cameraProvider: ProcessCameraProvider? = null
@@ -355,11 +381,15 @@ class CameraStreamer(
 
     private fun applyProfileToPipeline(
         pipeline: CameraEglPipeline?,
-        profile: AdaptiveStreamProfile
+        profile: AdaptiveStreamProfile,
     ) {
         val p = pipeline?.takeIf { !it.isReleased } ?: return
         p.setEncoderTargetFps(profile.h264Fps)
         p.setPreviewDrawEnabled(profile.previewEnabled)
+        val baseAnalysisIntervalMs = 250L
+        val intervalMs =
+            (baseAnalysisIntervalMs * profile.visionIntervalMultiplier).toLong().coerceAtLeast(250L)
+        p.setAnalysisIntervalMs(intervalMs)
     }
 
     fun setVideoCodecMode(mode: VideoCodecMode): Pair<Boolean, String> {
@@ -588,9 +618,12 @@ class CameraStreamer(
     ) {
         if (catalogEntries.isEmpty()) refreshCatalog()
         val trimmed = target.trim()
+        val cleanTarget =
+            trimmed.removePrefix("id").removePrefix("ID").removePrefix("camera").trim()
         val explicitEntry = catalogEntries.firstOrNull { (key, _, cameraId) ->
             key.equals(trimmed, ignoreCase = true) ||
-                    cameraId.equals(trimmed, ignoreCase = true)
+                    cameraId.equals(trimmed, ignoreCase = true) ||
+                    cameraId.equals(cleanTarget, ignoreCase = true)
         }
         if (explicitEntry != null) {
             val preset = classifyPreset(explicitEntry)
@@ -1109,7 +1142,7 @@ class CameraStreamer(
                 ?.map { it.width to it.height }
         }.getOrNull().orEmpty()
         val candidateSizes =
-            if (videoCodecMode == VideoCodecMode.H264 && supportedSurfaceSizes.isNotEmpty()) {
+            if ((videoCodecMode == VideoCodecMode.H264) && supportedSurfaceSizes.isNotEmpty()) {
                 supportedSurfaceSizes
             } else {
                 supportedYuvSizes
@@ -1131,7 +1164,7 @@ class CameraStreamer(
                 encW,
                 encH,
                 adaptiveProfile.h264BitrateBps,
-                adaptiveProfile.h264Fps
+                adaptiveProfile.h264Fps,
             )
         } else {
             null
@@ -1204,11 +1237,21 @@ class CameraStreamer(
                 modes?.contains(CameraCharacteristics.CONTROL_AE_MODE_ON_LOW_LIGHT_BOOST_BRIGHTNESS_PRIORITY) == true
             }.getOrDefault(defaultValue = false)
         camera2LowLightFpsRange = runCatching {
-            val ranges = targetChars?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            val ranges =
+                targetChars?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                    ?.toList().orEmpty()
             ranges
-                ?.asSequence()
-                ?.filter { (it.upper in (20..30)) && (it.lower <= 15) }
-                ?.minByOrNull { it.lower }
+                .asSequence()
+                .filter { (it.upper in 24..30) && (it.lower >= 15) }
+                .maxByOrNull { it.lower }
+                ?: ranges
+                    .asSequence()
+                    .filter { it.upper in 24..30 }
+                    .maxByOrNull { it.lower }
+                ?: ranges
+                    .asSequence()
+                    .filter { it.lower >= 15 }
+                    .maxByOrNull { it.upper }
         }.getOrNull()
 
         val completed = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -1252,7 +1295,7 @@ class CameraStreamer(
                                 failDirectCamera2(
                                     requestSeq,
                                     "Camera2 capture surface unavailable for ${entry.label}",
-                                    ::finish
+                                    ::finish,
                                 )
                                 return
                             }
@@ -1720,6 +1763,18 @@ class CameraStreamer(
 
     fun updateThermalState(thermalHeadroom: Float?, thermalStatus: String?, batteryTempC: Float?) {
         sceneVisionAnalyzer.updateThermalTelemetry(thermalHeadroom, thermalStatus, batteryTempC)
+        val mlIntervalMs = when {
+            thermalStatus in setOf(
+                "SEVERE",
+                "CRITICAL",
+                "EMERGENCY",
+                "SHUTDOWN"
+            ) || (thermalHeadroom ?: 0f) >= 0.95f -> 2_000L // 0.5 fps
+            thermalStatus == "MODERATE" || (thermalHeadroom ?: 0f) >= 0.85f -> 1_000L // 1.0 fps
+            thermalStatus == "LIGHT" || (thermalHeadroom ?: 0f) >= 0.75f -> 500L // 2.0 fps
+            else -> 250L // 4.0 fps
+        }
+        eglPipeline?.setAnalysisIntervalMs(mlIntervalMs)
     }
 
     fun teachHudObject(
@@ -1865,7 +1920,7 @@ class CameraStreamer(
                                 type = MonitorEventType.MOTION,
                                 title = title,
                                 detail = if ((presence != null) && (presence.corroboratedModalities.size >= 2)) {
-                                    "$detail ΓÇó ${presence.summary}"
+                                    "$detail \u00B7 ${presence.summary}"
                                 } else {
                                     detail
                                 },
@@ -2034,7 +2089,7 @@ class CameraStreamer(
         val mmTag = if (eqMm > 0f) " ${eqMm.roundToInt()}mm" else ""
         val zoomTag = if (minZoom < 0.95f) " (${"%.1f".format(minZoom)}x)" else ""
         val idTag = if (physicalId == null) "ID $cameraId" else "ID $logicalId/$physicalId"
-        val label = "$idTag ┬╖ $facingLabel $kind$mmTag$zoomTag"
+        val label = "$idTag \u00B7 $facingLabel $kind$mmTag$zoomTag"
         val key = if (physicalId == null) "camera:$cameraId" else "physical:$logicalId:$physicalId"
 
         return CameraEntry(

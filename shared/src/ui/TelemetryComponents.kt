@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,11 +24,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.shamim.remotemonitor.protocol.ActivityLogEntry
 import com.shamim.remotemonitor.protocol.WireMessage
 import kotlin.math.roundToInt
+
+val TelemetryTabularTextStyle = TextStyle(
+    fontFamily = FontFamily.Monospace,
+    fontWeight = FontWeight.Medium,
+    fontSize = 14.sp,
+    lineHeight = 18.sp,
+    fontFeatureSettings = "tnum",
+)
 
 @Composable
 fun StatusPill(
@@ -72,7 +82,6 @@ fun StatusPill(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TelemetryOverviewCard(
     telemetry: WireMessage.TelemetrySnapshot,
@@ -227,7 +236,7 @@ fun MetricProgressBar(
             )
             Text(
                 text = valueText,
-                style = MaterialTheme.typography.bodySmall,
+                style = TelemetryTabularTextStyle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -265,7 +274,7 @@ fun ActivityLogCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                entries.take(15).forEach { entry ->
+                entries.take(15).forEach { (timestampMs, title, detail, isError) ->
                     Column {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -273,9 +282,9 @@ fun ActivityLogCard(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = entry.title,
+                                text = title,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (entry.isError) {
+                                color = if (isError) {
                                     MaterialTheme.colorScheme.error
                                 } else {
                                     MaterialTheme.colorScheme.onSurface
@@ -283,14 +292,14 @@ fun ActivityLogCard(
                                 modifier = Modifier.weight(1f),
                             )
                             Text(
-                                text = formatLocalTime(entry.timestampMs),
+                                text = formatLocalTime(timestampMs),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.outline,
                             )
                         }
-                        if (entry.detail.isNotBlank()) {
+                        if (detail.isNotBlank()) {
                             Text(
-                                text = entry.detail,
+                                text = detail,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -308,7 +317,7 @@ private fun formatUptime(totalMinutes: Long): String {
     val mins = totalMinutes % 60
     return buildString {
         if (days > 0) append("${days}d ")
-        if (hours > 0 || days > 0) append("${hours}h ")
+        if ((hours > 0) || (days > 0)) append("${hours}h ")
         append("${mins}m")
     }
 }

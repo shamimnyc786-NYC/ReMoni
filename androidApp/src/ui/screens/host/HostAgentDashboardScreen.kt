@@ -37,14 +37,34 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.shamim.remotemonitor.host.HostUiState
+import com.shamim.remotemonitor.protocol.ActivityLogEntry
+import com.shamim.remotemonitor.protocol.StreamQuality
+import com.shamim.remotemonitor.protocol.VideoCodecMode
 import com.shamim.remotemonitor.ui.formatLocalTime
 import com.shamim.remotemonitor.ui.screens.streamhub.StreamHubIcons
 import com.shamim.remotemonitor.ui.theme.HostMonoMdStyle
 import com.shamim.remotemonitor.ui.theme.HostMonoSmStyle
+import com.shamim.remotemonitor.ui.theme.KonnectedHostTheme
+import com.shamim.remotemonitor.ui.theme.tacticalBorder
+import com.shamim.remotemonitor.ui.theme.tacticalCanvas
+import com.shamim.remotemonitor.ui.theme.tacticalCard
+import com.shamim.remotemonitor.ui.theme.tacticalListening
+import com.shamim.remotemonitor.ui.theme.tacticalOnPrimary
+import com.shamim.remotemonitor.ui.theme.tacticalPrimary
+import com.shamim.remotemonitor.ui.theme.tacticalRow
+import com.shamim.remotemonitor.ui.theme.tacticalTerminal
+import com.shamim.remotemonitor.ui.theme.tacticalTextPrimary
+import com.shamim.remotemonitor.ui.theme.tacticalTextSecondary
+import com.shamim.remotemonitor.ui.theme.tacticalWarning
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -82,8 +102,8 @@ fun HostAgentDashboardScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = TacticalPalette.Canvas,
-        contentColor = TacticalPalette.TextPrimary,
+        containerColor = MaterialTheme.colorScheme.tacticalCanvas,
+        contentColor = MaterialTheme.colorScheme.tacticalTextPrimary,
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
@@ -119,8 +139,8 @@ fun HostAgentDashboardScreen(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    color = TacticalPalette.Card,
-                    border = BorderStroke(1.dp, TacticalPalette.Border),
+                    color = MaterialTheme.colorScheme.tacticalCard,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tacticalBorder),
                 ) {
                     Column(
                         modifier = Modifier
@@ -136,18 +156,18 @@ fun HostAgentDashboardScreen(
                             Text(
                                 text = "SOCKET ENDPOINTS",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = TacticalPalette.TextSecondary,
+                                color = MaterialTheme.colorScheme.tacticalTextSecondary,
                             )
                             Surface(
                                 shape = CircleShape,
                                 color = if (state.serverRunning) {
-                                    TacticalPalette.Listening.copy(alpha = 0.16f)
+                                    MaterialTheme.colorScheme.tacticalListening.copy(alpha = 0.16f)
                                 } else {
-                                    TacticalPalette.Warning.copy(alpha = 0.16f)
+                                    MaterialTheme.colorScheme.tacticalWarning.copy(alpha = 0.16f)
                                 },
                                 border = BorderStroke(
                                     1.dp,
-                                    if (state.serverRunning) TacticalPalette.Listening else TacticalPalette.Warning,
+                                    if (state.serverRunning) MaterialTheme.colorScheme.tacticalListening else MaterialTheme.colorScheme.tacticalWarning,
                                 ),
                             ) {
                                 Row(
@@ -163,14 +183,14 @@ fun HostAgentDashboardScreen(
                                             .size(8.dp)
                                             .clip(CircleShape)
                                             .background(
-                                                if (state.serverRunning) TacticalPalette.Listening else TacticalPalette.Warning,
+                                                if (state.serverRunning) MaterialTheme.colorScheme.tacticalListening else MaterialTheme.colorScheme.tacticalWarning,
                                             ),
                                     )
                                     Text(
                                         text = if (state.serverRunning) "${state.realTimeTransportState.uppercase(Locale.US)} • ${state.port}" else "STANDBY",
                                         style = HostMonoSmStyle,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (state.serverRunning) TacticalPalette.Listening else TacticalPalette.Warning,
+                                        color = if (state.serverRunning) MaterialTheme.colorScheme.tacticalListening else MaterialTheme.colorScheme.tacticalWarning,
                                     )
                                 }
                             }
@@ -179,7 +199,7 @@ fun HostAgentDashboardScreen(
                         EndpointCopyRow(
                             label = "TAILSCALE MESH (android-device)",
                             address = tailscaleAddr,
-                            accent = TacticalPalette.Primary,
+                            accent = MaterialTheme.colorScheme.tacticalPrimary,
                             onCopy = {
                                 copyHostTextToClipboard(context, "Tailscale Host", "android-device:8765 ($tailscaleAddr)")
                                 scope.launch { snackbarHostState.showSnackbar("Copied android-device ($tailscaleAddr)") }
@@ -189,7 +209,7 @@ fun HostAgentDashboardScreen(
                         EndpointCopyRow(
                             label = "LOCAL NETWORK (PORT 8765)",
                             address = lanAddr,
-                            accent = TacticalPalette.Listening,
+                            accent = MaterialTheme.colorScheme.tacticalListening,
                             onCopy = {
                                 copyHostTextToClipboard(context, "Local Host", lanAddr)
                                 scope.launch { snackbarHostState.showSnackbar("Copied $lanAddr") }
@@ -214,7 +234,7 @@ fun HostAgentDashboardScreen(
                             detail = if (isCharging) "AC Charging" else "On Battery",
                             accent = if ((batteryPct
                                     ?: 100) <= 20
-                            ) TacticalPalette.Warning else TacticalPalette.Listening,
+                            ) MaterialTheme.colorScheme.tacticalWarning else MaterialTheme.colorScheme.tacticalListening,
                             onClick = onOpenSurvivalSheet,
                         )
                         TacticalHealthTile(
@@ -230,9 +250,9 @@ fun HostAgentDashboardScreen(
                             accent = if ((batteryTempC
                                     ?: 0f) >= 40f || state.survivalProfileActive
                             ) {
-                                TacticalPalette.Warning
+                                MaterialTheme.colorScheme.tacticalWarning
                             } else {
-                                TacticalPalette.Primary
+                                MaterialTheme.colorScheme.tacticalPrimary
                             },
                             onClick = onOpenSurvivalSheet,
                         )
@@ -247,7 +267,7 @@ fun HostAgentDashboardScreen(
                             label = "H.264 PIPELINE",
                             value = fpsEstimate,
                             detail = "${state.videoCodecMode.label} • ${state.streamQuality.label}",
-                            accent = if (state.cameraStreaming) TacticalPalette.Listening else TacticalPalette.TextSecondary,
+                            accent = if (state.cameraStreaming) MaterialTheme.colorScheme.tacticalListening else MaterialTheme.colorScheme.tacticalTextSecondary,
                             onClick = onOpenControlPanel,
                         )
                         TacticalHealthTile(
@@ -256,7 +276,7 @@ fun HostAgentDashboardScreen(
                             label = "VIEWERS",
                             value = state.connectedViewers.toString(),
                             detail = "Direct Socket",
-                            accent = if (state.connectedViewers > 0) TacticalPalette.Primary else TacticalPalette.TextSecondary,
+                            accent = if (state.connectedViewers > 0) MaterialTheme.colorScheme.tacticalPrimary else MaterialTheme.colorScheme.tacticalTextSecondary,
                             onClick = onOpenControlPanel,
                         )
                     }
@@ -268,8 +288,8 @@ fun HostAgentDashboardScreen(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    color = TacticalPalette.Card,
-                    border = BorderStroke(1.dp, TacticalPalette.Border),
+                    color = MaterialTheme.colorScheme.tacticalCard,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tacticalBorder),
                 ) {
                     Column(
                         modifier = Modifier
@@ -288,28 +308,31 @@ fun HostAgentDashboardScreen(
                             ) {
                                 Icon(
                                     imageVector = StreamHubIcons.Terminal,
-                                    contentDescription = null,
-                                    tint = TacticalPalette.Primary,
+                                    contentDescription = "Live agent log terminal",
+                                    tint = MaterialTheme.colorScheme.tacticalPrimary,
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Text(
                                     text = "LIVE AGENT LOG TERMINAL",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = TacticalPalette.TextSecondary,
+                                    color = MaterialTheme.colorScheme.tacticalTextSecondary,
                                 )
                             }
                             Text(
                                 text = "${state.logs.size} events",
                                 style = HostMonoSmStyle,
-                                color = TacticalPalette.Primary,
+                                color = MaterialTheme.colorScheme.tacticalPrimary,
                             )
                         }
 
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
-                            color = TacticalPalette.Terminal,
-                            border = BorderStroke(1.dp, TacticalPalette.Border.copy(alpha = 0.7f)),
+                            color = MaterialTheme.colorScheme.tacticalTerminal,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.tacticalBorder.copy(alpha = 0.7f)
+                            ),
                         ) {
                             Column(
                                 modifier = Modifier
@@ -322,12 +345,12 @@ fun HostAgentDashboardScreen(
                                     Text(
                                         text = "[BOOT] HostMonitorService ready on 0.0.0.0:${state.port}",
                                         style = HostMonoSmStyle,
-                                        color = TacticalPalette.Listening,
+                                        color = MaterialTheme.colorScheme.tacticalListening,
                                     )
                                     Text(
                                         text = "[NET] Tailscale $tailscaleAddr • LAN $lanAddr",
                                         style = HostMonoSmStyle,
-                                        color = TacticalPalette.Primary,
+                                        color = MaterialTheme.colorScheme.tacticalPrimary,
                                     )
                                 } else {
                                     recentLogs.forEach { entry ->
@@ -336,9 +359,9 @@ fun HostAgentDashboardScreen(
                                             text = "[$time] ${entry.title}: ${entry.detail}",
                                             style = HostMonoSmStyle,
                                             color = if (entry.isError) {
-                                                TacticalPalette.Warning
+                                                MaterialTheme.colorScheme.tacticalWarning
                                             } else {
-                                                TacticalPalette.TextPrimary
+                                                MaterialTheme.colorScheme.tacticalTextPrimary
                                             },
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
@@ -360,13 +383,13 @@ fun HostAgentDashboardScreen(
                         .heightIn(min = 52.dp),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = TacticalPalette.Primary,
-                        contentColor = TacticalPalette.OnPrimary,
+                        containerColor = MaterialTheme.colorScheme.tacticalPrimary,
+                        contentColor = MaterialTheme.colorScheme.tacticalOnPrimary,
                     ),
                 ) {
                     Icon(
                         imageVector = StreamHubIcons.Tune,
-                        contentDescription = null,
+                        contentDescription = "Open Host Control Panel",
                         modifier = Modifier.size(20.dp),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -391,8 +414,8 @@ private fun EndpointCopyRow(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
-        color = TacticalPalette.Terminal,
-        border = BorderStroke(1.dp, TacticalPalette.Border.copy(alpha = 0.75f)),
+        color = MaterialTheme.colorScheme.tacticalTerminal,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tacticalBorder.copy(alpha = 0.75f)),
     ) {
         Row(
             modifier = Modifier
@@ -409,7 +432,7 @@ private fun EndpointCopyRow(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelSmall,
-                    color = TacticalPalette.TextSecondary,
+                    color = MaterialTheme.colorScheme.tacticalTextSecondary,
                 )
                 Text(
                     text = address,
@@ -423,8 +446,8 @@ private fun EndpointCopyRow(
                 icon = StreamHubIcons.Copy,
                 contentDescription = "Copy $label address",
                 tint = accent,
-                containerColor = TacticalPalette.Row,
-                borderColor = TacticalPalette.Border,
+                containerColor = MaterialTheme.colorScheme.tacticalRow,
+                borderColor = MaterialTheme.colorScheme.tacticalBorder,
                 onClick = onCopy,
             )
         }
@@ -443,10 +466,15 @@ private fun TacticalHealthTile(
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 104.dp),
+        modifier = modifier
+            .heightIn(min = 104.dp)
+            .semantics {
+                contentDescription = label
+                role = Role.Button
+            },
         shape = RoundedCornerShape(14.dp),
-        color = TacticalPalette.Card,
-        border = BorderStroke(1.dp, TacticalPalette.Border),
+        color = MaterialTheme.colorScheme.tacticalCard,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tacticalBorder),
     ) {
         Column(
             modifier = Modifier
@@ -467,7 +495,7 @@ private fun TacticalHealthTile(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelSmall,
-                    color = TacticalPalette.TextSecondary,
+                    color = MaterialTheme.colorScheme.tacticalTextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -476,7 +504,7 @@ private fun TacticalHealthTile(
                 text = value,
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
-                color = TacticalPalette.TextPrimary,
+                color = MaterialTheme.colorScheme.tacticalTextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -488,5 +516,57 @@ private fun TacticalHealthTile(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+/* ============================ Previews ============================ */
+
+@Preview(showBackground = true, name = "HostAgentDashboardScreen — Dark")
+@Composable
+private fun PreviewHostAgentDashboardScreen() {
+    KonnectedHostTheme(darkTheme = true) {
+        HostAgentDashboardScreen(
+            state = HostUiState(
+                serverRunning = true,
+                port = 8765,
+                connectedViewers = 3,
+                cameraStreaming = true,
+                audioStreaming = false,
+                screenStreaming = false,
+                forensicArchive = com.shamim.remotemonitor.host.ForensicArchiveStats(),
+                videoCodecMode = VideoCodecMode.H264,
+                streamQuality = StreamQuality.HIGH,
+                latestTelemetry = null,
+                survivalProfileActive = false,
+                adaptiveStreamSummary = "Nominal",
+                logs = emptyList<ActivityLogEntry>(),
+                activeCameraLabel = "Back Camera",
+                cameraLens = com.shamim.remotemonitor.protocol.CameraLens.BACK,
+                motionDetected = false,
+                motionScore = 0f,
+                motionActivitySummary = "",
+                motionTrackingEnabled = false,
+                motionSummary = com.shamim.remotemonitor.protocol.MotionSceneSummary(),
+                motionLocation = "",
+                presenceConfidence = 0,
+                audioLevelDb = -96f,
+                audioActive = false,
+                effectiveFps = 30,
+                effectiveBitrateKbps = 2400,
+                droppedVideoFrames = 0L,
+                pendingVideoFrames = 0,
+                pairingPin = "123456",
+                localIps = listOf("100.80.120.118"),
+                realTimeTransportState = "LISTENING",
+                blackoutDimmerEnabled = false,
+            ),
+            onSelectTab = {},
+            onOpenControlPanel = {},
+            onOpenSurvivalSheet = {},
+            onOpenStreamHub = {},
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+        )
     }
 }

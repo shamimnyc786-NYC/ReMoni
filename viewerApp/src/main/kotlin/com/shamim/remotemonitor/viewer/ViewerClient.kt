@@ -13,15 +13,6 @@ import android.util.Log
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.edit
-import com.shamim.remotemonitor.network.TailscaleTransportMonitor
-import com.shamim.remotemonitor.protocol.EncodedAccessUnit
-import com.shamim.remotemonitor.protocol.H264AccessUnit
-import com.shamim.remotemonitor.protocol.RtpAeadCipher
-import com.shamim.remotemonitor.protocol.RtpFrameReassembler
-import com.shamim.remotemonitor.protocol.RtpProtocol
-import java.net.DatagramPacket
-import java.net.DatagramSocket
-import java.net.InetAddress
 import com.shamim.remotemonitor.analysis.AdaptiveMemoryEngine
 import com.shamim.remotemonitor.analysis.AdaptiveMemorySnapshot
 import com.shamim.remotemonitor.analysis.AlertCategory
@@ -72,7 +63,7 @@ import com.shamim.remotemonitor.network.AuthHandshake
 import com.shamim.remotemonitor.network.FrameSocket
 import com.shamim.remotemonitor.network.SessionCrypto
 import com.shamim.remotemonitor.network.SessionSecurityChannel
-import com.shamim.remotemonitor.network.UdpHostScanner
+import com.shamim.remotemonitor.network.TailscaleTransportMonitor
 import com.shamim.remotemonitor.network.WireFrame
 import com.shamim.remotemonitor.neural.FusionEvent
 import com.shamim.remotemonitor.neural.FusionSessionLogger
@@ -92,10 +83,12 @@ import com.shamim.remotemonitor.protocol.ForensicResumeValidator
 import com.shamim.remotemonitor.protocol.ForensicSegmentInfo
 import com.shamim.remotemonitor.protocol.ForensicSyncProtocol
 import com.shamim.remotemonitor.protocol.FrameType
+import com.shamim.remotemonitor.protocol.H264AccessUnit
 import com.shamim.remotemonitor.protocol.MonitorEventType
 import com.shamim.remotemonitor.protocol.MonitorProtocol
 import com.shamim.remotemonitor.protocol.MotionSceneSummary
 import com.shamim.remotemonitor.protocol.PayloadSecurityPolicy
+import com.shamim.remotemonitor.protocol.RtpFrameReassembler
 import com.shamim.remotemonitor.protocol.TrackedRegion
 import com.shamim.remotemonitor.protocol.WireCodec
 import com.shamim.remotemonitor.protocol.WireMessage
@@ -1512,10 +1505,8 @@ class ViewerClient private constructor(context: Context) {
         updateTranscriberConfig { it.copy(fusionJudge = pref) }
     }
 
-    @Suppress("UNUSED_PARAMETER")
     fun setTranscriptLanguageMode(mode: TranscriptLanguageMode) {
-        // Bengali-only build: ignore any non-Bengali mode request.
-        updateTranscriberConfig { it.copy(languageMode = TranscriptLanguageMode.BENGALI_ONLY) }
+        updateTranscriberConfig { it.copy(languageMode = mode) }
     }
 
     fun setTranscriptClipSeconds(seconds: Int) {
@@ -1529,6 +1520,42 @@ class ViewerClient private constructor(context: Context) {
     fun setTranscriptContextCarryover(enabled: Boolean) {
         if (!enabled) multiTranscriber.clearContextHistory()
         updateTranscriberConfig { it.copy(contextCarryoverEnabled = enabled) }
+    }
+
+    /**
+     * Records a user correction (original ASR text → corrected text) into the local
+     * Room database on the host device for on-device learning.
+     */
+    suspend fun recordTranscriptCorrection(
+        originalText: String,
+        correctedText: String,
+        sourceRecordId: Long? = null
+    ) {
+        multiTranscriber.recordCorrection(originalText, correctedText, sourceRecordId)
+        addLog(
+            "Transcript correction learned",
+            "original='$originalText' → corrected='$correctedText'"
+        )
+    }
+
+    /**
+     * Returns the top Bengali vocabulary terms learned from user corrections,
+     * suitable for display in the transcription settings UI.
+     */
+    suspend fun getLearnedBengaliVocabulary(limit: Int = 40): List<String> {
+        return multiTranscriber.adaptationEngine.getLearnedBengaliVocabulary(limit)
+    }
+
+    /**
+     * Returns the count of stored user corrections (for UI telemetry).
+     */
+    suspend fun getCorrectionCount(): Int = multiTranscriber.adaptationEngine.correctionCount()
+
+    /**
+     * Runs the on-device LiteRT corrector on a transcript (fall-soft to original).
+     */
+    suspend fun correctTranscriptLocally(text: String): String {
+        return multiTranscriber.adaptationEngine.correctLocally(text)
     }
 
     fun updateProviderApiKey(id: TranscriberProviderId, apiKey: String) {
@@ -1953,18 +1980,25 @@ class ViewerClient private constructor(context: Context) {
             }
         }
 
-        // Stale-captions watchdog: if captions are live but no new caption appears for ~30s,
-        // force a fresh transcription window so the UI never shows 1-minute-old text.
+        // Stale-captions watchdog & active-line TTL pruning: if no new caption appears for ~12s,
+        // prune/expire stale caption lines so old text does not sit frozen over newer segments.
         ccWatchdogJob = scope.launch {
             while (isActive && _uiState.value.continuousTranscribe) {
-                delay(CC_STALE_WATCHDOG_MS)
+                delay(3_000L)
                 if (!isActive || !_uiState.value.continuousTranscribe) break
                 val st = _uiState.value
+                val now = SystemClock.elapsedRealtime()
+                if (ccLastCaptionElapsedMs > 0L && (now - ccLastCaptionElapsedMs > 12_000L)) {
+                    if (st.latestTranscript.isNotBlank() && !st.latestTranscript.startsWith("(No transcription")) {
+                        _uiState.update { it.copy(latestTranscript = "") }
+                    }
+                }
                 if (st.connectionStatus == ConnectionStatus.CONNECTED &&
                     st.telemetry?.audioStreaming == true &&
                     st.transcriberConfig.hasAnyReadyProvider() &&
                     ccLastCaptionElapsedMs > 0L &&
-                    SystemClock.elapsedRealtime() - ccLastCaptionElapsedMs > CC_STALE_WATCHDOG_MS) {
+                    now - ccLastCaptionElapsedMs > CC_STALE_WATCHDOG_MS
+                ) {
                     addLog("CC Watchdog", "Stale captions — forcing fresh transcription window")
                     val pcm = audioPlayer.getRecentSamples(st.transcriberConfig.clipSeconds)
                     if (pcm.isNotEmpty()) {
@@ -4881,6 +4915,14 @@ class ViewerClient private constructor(context: Context) {
         fun getInstance(context: Context): ViewerClient =
             instance ?: synchronized(this) {
                 instance ?: ViewerClient(context.applicationContext).also { instance = it }
+            }.also {
+                // Bundle on-device ML models from assets into filesDir/ml/ at startup.
+                // Models already present are not overwritten.
+                try {
+                    com.shamim.remotemonitor.viewer.ml.ModelBundle.ensureModelsAvailable(it.appContext)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to bundle ML models: ${e.message}")
+                }
             }
     }
 }
