@@ -2,53 +2,52 @@ package com.shamim.remotemonitor.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Tactical Slate Glass — Dark Color Scheme Tokens
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// Tactical Slate Glass — Design Token Palette
 // Matches Stitch node 27a9156dad44482f8d6b0bafdc5e4b9d (IoT Camera Node & Stream Hub)
-val SlatePrimaryDark = Color(0xFF8ED5FF)
-val SlateOnPrimaryDark = Color(0xFF00354A)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+// Dark surface tokens
+val SlateSurfaceCanvas = Color(0xFF0B1326)      // Root canvas / background
+val SlateSurfaceContainer = Color(0xFF171F33)   // Elevated card surface
+val SlateSurfaceRow = Color(0xFF131B2E)         // List row / interactive container
+val SlateSurfaceTerminal = Color(0xFF060E20)    // Deep terminal / log background
+val SlateSurfaceContainerLow = Color(0xFF171F33)
+val SlateSurfaceContainerHigh = Color(0xFF222A3D)
+
+// Border tokens
+val SlateOutlineVariantDark = Color(0xFF3E484F) // Subtle divider / card border
+val SlateOutlineDark = Color(0xFF87929A)        // Stronger outline
+
+// Brand tokens
+val SlatePrimaryDark = Color(0xFF8ED5FF)        // Primary brand (light blue)
+val SlateOnPrimaryDark = Color(0xFF00354A)      // Text on primary
 val SlatePrimaryContainerDark = Color(0xFF38BDF8)
 val SlateOnPrimaryContainerDark = Color(0xFF004965)
-
-val SlateSecondaryDark = Color(0xFF4DE082)
-val SlateOnSecondaryDark = Color(0xFF003919)
 val SlateSecondaryContainerDark = Color(0xFF00B55D)
 val SlateOnSecondaryContainerDark = Color(0xFF003E1C)
 
-val SlateTertiaryDark = Color(0xFFFFC42F)
+// State tokens
+val SlateSecondaryDark = Color(0xFF4DE082)      // Listening / active state
+val SlateOnSecondaryDark = Color(0xFF003919)
+val SlateTertiaryDark = Color(0xFFFFC42F)       // Warning / thermal alert
 val SlateOnTertiaryDark = Color(0xFF402D00)
-val SlateTertiaryContainerDark = Color(0xFFE1A800)
-val SlateOnTertiaryContainerDark = Color(0xFF584000)
 
+// Text tokens
+val SlateOnSurfaceDark = Color(0xFFDAE2FD)      // Primary body text
+val SlateOnSurfaceVariantDark = Color(0xFFBDC8D1) // Secondary / caption text
+val SlateInverseSurfaceDark = Color(0xFFDAE2FD)
+val SlateInverseOnSurfaceDark = Color(0xFF283044)
+
+// Semantic tokens
 val SlateErrorDark = Color(0xFFFFB4AB)
 val SlateOnErrorDark = Color(0xFF690005)
 val SlateErrorContainerDark = Color(0xFF93000A)
-val SlateOnErrorContainerDark = Color(0xFFFFDAD6)
 
-val SlateBackgroundDark = Color(0xFF0B1326)
-val SlateOnBackgroundDark = Color(0xFFDAE2FD)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// Light Color Scheme Fallback
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-val SlateSurfaceDark = Color(0xFF0B1326)
-val SlateOnSurfaceDark = Color(0xFFDAE2FD)
-val SlateSurfaceVariantDark = Color(0xFF2D3449)
-val SlateOnSurfaceVariantDark = Color(0xFFBDC8D1)
-val SlateSurfaceTintDark = Color(0xFF7BD0FF)
-
-val SlateSurfaceDimDark = Color(0xFF0B1326)
-val SlateSurfaceBrightDark = Color(0xFF31394D)
-val SlateSurfaceContainerLowestDark = Color(0xFF060E20)
-val SlateSurfaceContainerLowDark = Color(0xFF131B2E)
-val SlateSurfaceContainerDark = Color(0xFF171F33)
-val SlateSurfaceContainerHighDark = Color(0xFF222A3D)
-val SlateSurfaceContainerHighestDark = Color(0xFF2D3449)
-
-val SlateOutlineDark = Color(0xFF87929A)
-val SlateOutlineVariantDark = Color(0xFF3E484F)
-
-val SlateInverseSurfaceDark = Color(0xFFDAE2FD)
-val SlateInverseOnSurfaceDark = Color(0xFF283044)
-val SlateInversePrimaryDark = Color(0xFF00668A)
-
-// Tactical Slate Glass — Light Color Scheme Fallback
 val SlatePrimaryLight = Color(0xFF00668A)
 val SlateOnPrimaryLight = Color(0xFFFFFFFF)
 val SlatePrimaryContainerLight = Color(0xFFC4E7FF)

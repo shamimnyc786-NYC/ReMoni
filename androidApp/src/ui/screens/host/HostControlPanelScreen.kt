@@ -37,13 +37,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.shamim.remotemonitor.host.HostUiState
+import com.shamim.remotemonitor.protocol.ActivityLogEntry
+import com.shamim.remotemonitor.protocol.CameraLens
+import com.shamim.remotemonitor.protocol.MotionSceneSummary
 import com.shamim.remotemonitor.protocol.StreamQuality
 import com.shamim.remotemonitor.protocol.VideoCodecMode
 import com.shamim.remotemonitor.ui.screens.streamhub.StreamHubIcons
 import com.shamim.remotemonitor.ui.theme.HostMonoMdStyle
 import com.shamim.remotemonitor.ui.theme.HostMonoSmStyle
+import com.shamim.remotemonitor.ui.theme.KonnectedHostTheme
+import com.shamim.remotemonitor.ui.theme.TacticalDangerBg
+import com.shamim.remotemonitor.ui.theme.TacticalDangerText
+import com.shamim.remotemonitor.ui.theme.tacticalBorder
+import com.shamim.remotemonitor.ui.theme.tacticalCanvas
+import com.shamim.remotemonitor.ui.theme.tacticalCard
+import com.shamim.remotemonitor.ui.theme.tacticalListening
+import com.shamim.remotemonitor.ui.theme.tacticalOnPrimary
+import com.shamim.remotemonitor.ui.theme.tacticalPrimary
+import com.shamim.remotemonitor.ui.theme.tacticalRow
+import com.shamim.remotemonitor.ui.theme.tacticalTextPrimary
+import com.shamim.remotemonitor.ui.theme.tacticalTextSecondary
+import com.shamim.remotemonitor.ui.theme.tacticalWarning
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -76,8 +93,8 @@ fun HostControlPanelScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = TacticalPalette.Canvas,
-        contentColor = TacticalPalette.TextPrimary,
+        containerColor = MaterialTheme.colorScheme.tacticalCanvas,
+        contentColor = MaterialTheme.colorScheme.tacticalTextPrimary,
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
@@ -110,10 +127,10 @@ fun HostControlPanelScreen(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    color = TacticalPalette.Card,
+                    color = MaterialTheme.colorScheme.tacticalCard,
                     border = BorderStroke(
                         1.5.dp,
-                        if (state.serverRunning) TacticalPalette.Listening else TacticalPalette.Border,
+                        if (state.serverRunning) MaterialTheme.colorScheme.tacticalListening else MaterialTheme.colorScheme.tacticalBorder,
                     ),
                 ) {
                     Row(
@@ -130,9 +147,9 @@ fun HostControlPanelScreen(
                             Surface(
                                 shape = CircleShape,
                                 color = if (state.serverRunning) {
-                                    TacticalPalette.Listening.copy(alpha = 0.18f)
+                                    MaterialTheme.colorScheme.tacticalListening.copy(alpha = 0.18f)
                                 } else {
-                                    TacticalPalette.Warning.copy(alpha = 0.16f)
+                                    MaterialTheme.colorScheme.tacticalWarning.copy(alpha = 0.16f)
                                 },
                             ) {
                                 Text(
@@ -144,9 +161,9 @@ fun HostControlPanelScreen(
                                     style = HostMonoSmStyle,
                                     fontWeight = FontWeight.Bold,
                                     color = if (state.serverRunning) {
-                                        TacticalPalette.Listening
+                                        MaterialTheme.colorScheme.tacticalListening
                                     } else {
-                                        TacticalPalette.Warning
+                                        MaterialTheme.colorScheme.tacticalWarning
                                     },
                                     modifier = Modifier.padding(
                                         horizontal = 10.dp,
@@ -162,7 +179,7 @@ fun HostControlPanelScreen(
                             Text(
                                 text = "${state.resolveTailscaleAddress()} • ${state.connectedViewers} active client(s)",
                                 style = HostMonoSmStyle,
-                                color = TacticalPalette.TextSecondary,
+                                color = MaterialTheme.colorScheme.tacticalTextSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -175,11 +192,11 @@ fun HostControlPanelScreen(
                                 .width(64.dp)
                                 .heightIn(min = 48.dp),
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = TacticalPalette.OnPrimary,
-                                checkedTrackColor = TacticalPalette.Listening,
-                                uncheckedThumbColor = TacticalPalette.TextSecondary,
-                                uncheckedTrackColor = TacticalPalette.Row,
-                                uncheckedBorderColor = TacticalPalette.Border,
+                                checkedThumbColor = MaterialTheme.colorScheme.tacticalOnPrimary,
+                                checkedTrackColor = MaterialTheme.colorScheme.tacticalListening,
+                                uncheckedThumbColor = MaterialTheme.colorScheme.tacticalTextSecondary,
+                                uncheckedTrackColor = MaterialTheme.colorScheme.tacticalRow,
+                                uncheckedBorderColor = MaterialTheme.colorScheme.tacticalBorder,
                             ),
                         )
                     }
@@ -192,7 +209,7 @@ fun HostControlPanelScreen(
                     Text(
                         text = "HARDWARE CAPTURE PIPELINES",
                         style = MaterialTheme.typography.labelMedium,
-                        color = TacticalPalette.TextSecondary,
+                        color = MaterialTheme.colorScheme.tacticalTextSecondary,
                     )
 
                     TacticalToggleRow(
@@ -254,8 +271,8 @@ fun HostControlPanelScreen(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    color = TacticalPalette.Card,
-                    border = BorderStroke(1.dp, TacticalPalette.Border),
+                    color = MaterialTheme.colorScheme.tacticalCard,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tacticalBorder),
                 ) {
                     Column(
                         modifier = Modifier
@@ -271,12 +288,12 @@ fun HostControlPanelScreen(
                             Text(
                                 text = "H.264 ENCODER PROFILE",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = TacticalPalette.TextSecondary,
+                                color = MaterialTheme.colorScheme.tacticalTextSecondary,
                             )
                             Text(
                                 text = "${state.videoCodecMode.label} • ${state.streamQuality.label}",
                                 style = HostMonoSmStyle,
-                                color = TacticalPalette.Primary,
+                                color = MaterialTheme.colorScheme.tacticalPrimary,
                             )
                         }
                         Row(
@@ -302,8 +319,8 @@ fun HostControlPanelScreen(
                                             .heightIn(min = 48.dp),
                                         shape = RoundedCornerShape(12.dp),
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = TacticalPalette.Primary,
-                                            contentColor = TacticalPalette.OnPrimary,
+                                            containerColor = MaterialTheme.colorScheme.tacticalPrimary,
+                                            contentColor = MaterialTheme.colorScheme.tacticalOnPrimary,
                                         ),
                                         contentPadding = PaddingValues(horizontal = 8.dp),
                                     ) {
@@ -319,12 +336,15 @@ fun HostControlPanelScreen(
                                             .weight(1f)
                                             .heightIn(min = 48.dp),
                                         shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(1.dp, TacticalPalette.Border),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.tacticalBorder
+                                        ),
                                         contentPadding = PaddingValues(horizontal = 8.dp),
                                     ) {
                                         Text(
                                             label,
-                                            color = TacticalPalette.TextPrimary,
+                                            color = MaterialTheme.colorScheme.tacticalTextPrimary,
                                             maxLines = 1
                                         )
                                     }
@@ -348,13 +368,13 @@ fun HostControlPanelScreen(
                             .heightIn(min = 50.dp),
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = TacticalPalette.Primary,
-                            contentColor = TacticalPalette.OnPrimary,
+                            containerColor = MaterialTheme.colorScheme.tacticalPrimary,
+                            contentColor = MaterialTheme.colorScheme.tacticalOnPrimary,
                         ),
                     ) {
                         Icon(
                             imageVector = StreamHubIcons.Sync,
-                            contentDescription = null,
+                            contentDescription = "Restart host daemon",
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -375,13 +395,13 @@ fun HostControlPanelScreen(
                             .heightIn(min = 50.dp),
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = TacticalPalette.DangerBg,
-                            contentColor = TacticalPalette.DangerText,
+                            containerColor = TacticalDangerBg,
+                            contentColor = TacticalDangerText,
                         ),
                     ) {
                         Icon(
                             imageVector = StreamHubIcons.Power,
-                            contentDescription = null,
+                            contentDescription = "Emergency stop all streams",
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -408,10 +428,10 @@ private fun TacticalToggleRow(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        color = TacticalPalette.Row,
+        color = MaterialTheme.colorScheme.tacticalRow,
         border = BorderStroke(
             1.dp,
-            if (checked) TacticalPalette.Primary.copy(alpha = 0.65f) else TacticalPalette.Border,
+            if (checked) MaterialTheme.colorScheme.tacticalPrimary.copy(alpha = 0.65f) else MaterialTheme.colorScheme.tacticalBorder,
         ),
     ) {
         Row(
@@ -424,13 +444,13 @@ private fun TacticalToggleRow(
         ) {
             Surface(
                 shape = CircleShape,
-                color = if (checked) TacticalPalette.Primary.copy(alpha = 0.18f) else TacticalPalette.Card,
+                color = if (checked) MaterialTheme.colorScheme.tacticalPrimary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.tacticalCard,
                 modifier = Modifier.size(40.dp),
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (checked) TacticalPalette.Primary else TacticalPalette.TextSecondary,
+                    tint = if (checked) MaterialTheme.colorScheme.tacticalPrimary else MaterialTheme.colorScheme.tacticalTextSecondary,
                     modifier = Modifier.padding(9.dp),
                 )
             }
@@ -441,14 +461,14 @@ private fun TacticalToggleRow(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = TacticalPalette.TextPrimary,
+                    color = MaterialTheme.colorScheme.tacticalTextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = subtitle,
                     style = HostMonoSmStyle,
-                    color = if (checked) TacticalPalette.Listening else TacticalPalette.TextSecondary,
+                    color = if (checked) MaterialTheme.colorScheme.tacticalListening else MaterialTheme.colorScheme.tacticalTextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -458,13 +478,77 @@ private fun TacticalToggleRow(
                 onCheckedChange = onCheckedChange,
                 modifier = Modifier.heightIn(min = 48.dp),
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = TacticalPalette.OnPrimary,
-                    checkedTrackColor = TacticalPalette.Primary,
-                    uncheckedThumbColor = TacticalPalette.TextSecondary,
-                    uncheckedTrackColor = TacticalPalette.Card,
-                    uncheckedBorderColor = TacticalPalette.Border,
+                    checkedThumbColor = MaterialTheme.colorScheme.tacticalOnPrimary,
+                    checkedTrackColor = MaterialTheme.colorScheme.tacticalPrimary,
+                    uncheckedThumbColor = MaterialTheme.colorScheme.tacticalTextSecondary,
+                    uncheckedTrackColor = MaterialTheme.colorScheme.tacticalCard,
+                    uncheckedBorderColor = MaterialTheme.colorScheme.tacticalBorder,
                 ),
             )
         }
+    }
+}
+
+/* ============================ Previews ============================ */
+
+@Preview(showBackground = true, name = "HostControlPanelScreen — Dark")
+@Composable
+private fun PreviewHostControlPanelScreen() {
+    KonnectedHostTheme(darkTheme = true) {
+        HostControlPanelScreen(
+            state = HostUiState(
+                serverRunning = true,
+                port = 8765,
+                connectedViewers = 2,
+                cameraStreaming = true,
+                audioStreaming = false,
+                screenStreaming = false,
+                forensicArchive = com.shamim.remotemonitor.host.ForensicArchiveStats(
+                    enabled = false,
+                    segmentCount = 0,
+                    totalBytes = 0L,
+                ),
+                videoCodecMode = VideoCodecMode.H264,
+                streamQuality = StreamQuality.HIGH,
+                latestTelemetry = null,
+                survivalProfileActive = false,
+                adaptiveStreamSummary = "Nominal",
+                logs = emptyList<ActivityLogEntry>(),
+                activeCameraLabel = "Back Camera",
+                cameraLens = CameraLens.BACK,
+                motionDetected = false,
+                motionScore = 0f,
+                motionActivitySummary = "",
+                motionTrackingEnabled = false,
+                motionSummary = MotionSceneSummary(),
+                motionLocation = "",
+                presenceConfidence = 0,
+                audioLevelDb = -96f,
+                audioActive = false,
+                effectiveFps = 0,
+                effectiveBitrateKbps = 0,
+                droppedVideoFrames = 0L,
+                pendingVideoFrames = 0,
+                pairingPin = "123456",
+                localIps = listOf("100.80.120.118"),
+                realTimeTransportState = "LISTENING",
+                blackoutDimmerEnabled = false,
+            ),
+            onSelectTab = {},
+            onToggleServer = {},
+            onToggleCamera = {},
+            onToggleAudio = {},
+            onToggleScreen = {},
+            onToggleForensicArchiver = {},
+            onSelectQuality = {},
+            onSelectCodec = {},
+            onRestartDaemon = {},
+            onEmergencyStop = {},
+            onOpenSurvivalSheet = {},
+            onOpenStreamHub = {},
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+        )
     }
 }

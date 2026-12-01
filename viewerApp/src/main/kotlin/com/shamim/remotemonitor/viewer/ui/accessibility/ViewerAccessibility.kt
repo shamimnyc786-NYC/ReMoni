@@ -10,9 +10,14 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Checks Android's system reduced-motion setting (`ANIMATOR_DURATION_SCALE == 0f`).
@@ -24,7 +29,7 @@ fun isReducedMotionEnabled(context: Context): Boolean = runCatching {
         Settings.Global.ANIMATOR_DURATION_SCALE,
         1f,
     ) == 0f
-}.getOrDefault(false)
+}.getOrDefault(defaultValue = false)
 
 @Composable
 fun rememberReducedMotionEnabled(): Boolean {
@@ -55,8 +60,8 @@ fun rememberAccessiblePulseAlphaState(
             val elapsedMs = SystemClock.uptimeMillis() - startMs
             // Smooth 1800ms full cycle between 1.0f and 0.35f (matching 900ms reverse tween)
             val phase = (elapsedMs % 1800L) / 1800.0
-            alphaState.floatValue = (0.675 + 0.325 * cos(phase * 2.0 * PI)).toFloat()
-            delay(66L)
+            alphaState.floatValue = (0.675 + (0.325 * cos(phase * 2.0 * PI))).toFloat()
+            delay(66.milliseconds)
         }
     }
     return alphaState
@@ -66,6 +71,7 @@ fun rememberAccessiblePulseAlphaState(
  * Accessible pulsing alpha that freezes cleanly at `1f` whenever disabled or when
  * the user has enabled Android's Remove Animations / reduced-motion setting.
  */
+@Suppress("unused")
 @Composable
 fun rememberAccessiblePulseAlpha(
     enabled: Boolean,
@@ -78,3 +84,20 @@ fun rememberAccessiblePulseAlpha(
  */
 @Composable
 fun rememberIsLargeFontScale(): Boolean = LocalDensity.current.fontScale >= 1.3f
+
+/**
+ * Accessible live-region semantics for streaming captions and real-time alerts.
+ */
+@Suppress("unused")
+fun androidx.compose.ui.Modifier.liveCaptionSemantics(
+    caption: String,
+    speaker: String? = null,
+): androidx.compose.ui.Modifier = this.semantics {
+    liveRegion = LiveRegionMode.Polite
+    contentDescription = if (speaker.isNullOrBlank()) {
+        "Live caption: $caption"
+    } else {
+        "Live caption from $speaker: $caption"
+    }
+}
+

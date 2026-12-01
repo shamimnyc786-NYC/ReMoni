@@ -24,6 +24,14 @@ internal class H264IngressQueue(private val capacity: Int = DEFAULT_CAPACITY) {
     private val queue = ArrayDeque<ByteArray>(capacity * 2)
     private var waitForKeyFrame = false
 
+    var totalDroppedFrames: Long = 0L
+        get() = synchronized(lock) { field }
+        private set
+
+    var totalOverflows: Long = 0L
+        get() = synchronized(lock) { field }
+        private set
+
     val size: Int get() = synchronized(lock) { queue.size }
     val isWaitingForKeyFrame: Boolean get() = synchronized(lock) { waitForKeyFrame }
 
@@ -35,7 +43,10 @@ internal class H264IngressQueue(private val capacity: Int = DEFAULT_CAPACITY) {
             isConfig && !isKey -> {
                 // Config supersedes older config; keep the queue bounded.
                 queue.removeAll { isConfigOnly(it) }
-                if (queue.size >= capacity) queue.removeFirstOrNull()
+                if (queue.size >= capacity) {
+                    queue.removeFirstOrNull()
+                    totalDroppedFrames++
+                }
                 queue.addLast(payload)
                 Outcome.QUEUED
             }
@@ -46,10 +57,15 @@ internal class H264IngressQueue(private val capacity: Int = DEFAULT_CAPACITY) {
                 queue.addLast(payload)
                 if (flushed) Outcome.KEY_QUEUED_FLUSHED else Outcome.QUEUED
             }
-            waitForKeyFrame -> Outcome.DROPPED_WAITING_KEY
+            waitForKeyFrame -> {
+                totalDroppedFrames++
+                Outcome.DROPPED_WAITING_KEY
+            }
             queue.size >= capacity -> {
                 dropStaleKeepingLatestConfig()
                 waitForKeyFrame = true
+                totalOverflows++
+                totalDroppedFrames++
                 Outcome.OVERFLOW_NEED_KEY
             }
             else -> {

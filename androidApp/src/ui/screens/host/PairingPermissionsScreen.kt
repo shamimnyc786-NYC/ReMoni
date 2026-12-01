@@ -48,9 +48,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -63,6 +66,18 @@ import com.shamim.remotemonitor.host.KonnectedKeepAliveAccessibilityService
 import com.shamim.remotemonitor.ui.screens.streamhub.StreamHubIcons
 import com.shamim.remotemonitor.ui.theme.HostMonoSmStyle
 import com.shamim.remotemonitor.ui.theme.HostMonoXlStyle
+import com.shamim.remotemonitor.ui.theme.KonnectedHostTheme
+import com.shamim.remotemonitor.ui.theme.tacticalBorder
+import com.shamim.remotemonitor.ui.theme.tacticalCanvas
+import com.shamim.remotemonitor.ui.theme.tacticalCard
+import com.shamim.remotemonitor.ui.theme.tacticalListening
+import com.shamim.remotemonitor.ui.theme.tacticalOnPrimary
+import com.shamim.remotemonitor.ui.theme.tacticalPrimary
+import com.shamim.remotemonitor.ui.theme.tacticalRow
+import com.shamim.remotemonitor.ui.theme.tacticalTerminal
+import com.shamim.remotemonitor.ui.theme.tacticalTextPrimary
+import com.shamim.remotemonitor.ui.theme.tacticalTextSecondary
+import com.shamim.remotemonitor.ui.theme.tacticalWarning
 import kotlinx.coroutines.launch
 
 /**
@@ -179,8 +194,8 @@ fun PairingPermissionsScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = TacticalPalette.Canvas,
-        contentColor = TacticalPalette.TextPrimary,
+        containerColor = MaterialTheme.colorScheme.tacticalCanvas,
+        contentColor = MaterialTheme.colorScheme.tacticalTextPrimary,
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
@@ -212,8 +227,8 @@ fun PairingPermissionsScreen(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    color = TacticalPalette.Card,
-                    border = BorderStroke(1.dp, TacticalPalette.Border),
+                    color = MaterialTheme.colorScheme.tacticalCard,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tacticalBorder),
                 ) {
                     Column(
                         modifier = Modifier
@@ -229,32 +244,35 @@ fun PairingPermissionsScreen(
                             Text(
                                 text = "HOST PAIRING PIN",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = TacticalPalette.TextSecondary,
+                                color = MaterialTheme.colorScheme.tacticalTextSecondary,
                             )
                             Text(
                                 text = "HMAC-SHA256 AUTH",
                                 style = HostMonoSmStyle,
-                                color = TacticalPalette.Listening,
+                                color = MaterialTheme.colorScheme.tacticalListening,
                             )
                         }
 
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
-                            color = TacticalPalette.Terminal,
+                            color = MaterialTheme.colorScheme.tacticalTerminal,
                             border = BorderStroke(
                                 1.dp,
-                                TacticalPalette.Primary.copy(alpha = 0.45f)
+                                MaterialTheme.colorScheme.tacticalPrimary.copy(alpha = 0.45f)
                             ),
                         ) {
                             Text(
                                 text = formattedPin,
                                 style = HostMonoXlStyle,
-                                color = TacticalPalette.Primary,
+                                color = MaterialTheme.colorScheme.tacticalPrimary,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 18.dp),
+                                    .padding(vertical = 18.dp)
+                                    .semantics {
+                                        contentDescription = "Pairing PIN: $formattedPin"
+                                    },
                             )
                         }
 
@@ -276,13 +294,13 @@ fun PairingPermissionsScreen(
                                     .heightIn(min = 48.dp),
                                 shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = TacticalPalette.Primary,
-                                    contentColor = TacticalPalette.OnPrimary,
+                                    containerColor = MaterialTheme.colorScheme.tacticalPrimary,
+                                    contentColor = MaterialTheme.colorScheme.tacticalOnPrimary,
                                 ),
                             ) {
                                 Icon(
                                     StreamHubIcons.Copy,
-                                    contentDescription = null,
+                                    contentDescription = "Copy pairing PIN",
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -297,16 +315,22 @@ fun PairingPermissionsScreen(
                                     .weight(1f)
                                     .heightIn(min = 48.dp),
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, TacticalPalette.Border),
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.tacticalBorder
+                                ),
                             ) {
                                 Icon(
                                     StreamHubIcons.Sync,
-                                    contentDescription = null,
-                                    tint = TacticalPalette.TextPrimary,
+                                    contentDescription = "Rotate pairing PIN",
+                                    tint = MaterialTheme.colorScheme.tacticalTextPrimary,
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Rotate PIN", color = TacticalPalette.TextPrimary)
+                                Text(
+                                    "Rotate PIN",
+                                    color = MaterialTheme.colorScheme.tacticalTextPrimary
+                                )
                             }
                         }
                     }
@@ -319,7 +343,7 @@ fun PairingPermissionsScreen(
                     Text(
                         text = "RUNTIME HARDWARE PERMISSIONS",
                         style = MaterialTheme.typography.labelMedium,
-                        color = TacticalPalette.TextSecondary,
+                        color = MaterialTheme.colorScheme.tacticalTextSecondary,
                     )
 
                     PermissionChecklistRow(
@@ -377,7 +401,7 @@ fun PairingPermissionsScreen(
                     Text(
                         text = "SYSTEM PERSISTENCE & ADMIN",
                         style = MaterialTheme.typography.labelMedium,
-                        color = TacticalPalette.TextSecondary,
+                        color = MaterialTheme.colorScheme.tacticalTextSecondary,
                     )
 
                     PermissionChecklistRow(
@@ -442,10 +466,10 @@ private fun PermissionChecklistRow(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        color = TacticalPalette.Row,
+        color = MaterialTheme.colorScheme.tacticalRow,
         border = BorderStroke(
             1.dp,
-            if (granted) TacticalPalette.Listening.copy(alpha = 0.55f) else TacticalPalette.Warning.copy(
+            if (granted) MaterialTheme.colorScheme.tacticalListening.copy(alpha = 0.55f) else MaterialTheme.colorScheme.tacticalWarning.copy(
                 alpha = 0.65f
             ),
         ),
@@ -460,7 +484,7 @@ private fun PermissionChecklistRow(
         ) {
             Surface(
                 shape = CircleShape,
-                color = if (granted) TacticalPalette.Listening.copy(alpha = 0.16f) else TacticalPalette.Warning.copy(
+                color = if (granted) MaterialTheme.colorScheme.tacticalListening.copy(alpha = 0.16f) else MaterialTheme.colorScheme.tacticalWarning.copy(
                     alpha = 0.16f
                 ),
                 modifier = Modifier.size(40.dp),
@@ -468,7 +492,7 @@ private fun PermissionChecklistRow(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (granted) TacticalPalette.Listening else TacticalPalette.Warning,
+                    tint = if (granted) MaterialTheme.colorScheme.tacticalListening else MaterialTheme.colorScheme.tacticalWarning,
                     modifier = Modifier.padding(9.dp),
                 )
             }
@@ -479,14 +503,14 @@ private fun PermissionChecklistRow(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = TacticalPalette.TextPrimary,
+                    color = MaterialTheme.colorScheme.tacticalTextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = TacticalPalette.TextSecondary,
+                    color = MaterialTheme.colorScheme.tacticalTextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -494,13 +518,13 @@ private fun PermissionChecklistRow(
             if (granted) {
                 Surface(
                     shape = CircleShape,
-                    color = TacticalPalette.Listening.copy(alpha = 0.18f),
+                    color = MaterialTheme.colorScheme.tacticalListening.copy(alpha = 0.18f),
                 ) {
                     Text(
                         text = "GRANTED",
                         style = HostMonoSmStyle,
                         fontWeight = FontWeight.Bold,
-                        color = TacticalPalette.Listening,
+                        color = MaterialTheme.colorScheme.tacticalListening,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     )
                 }
@@ -510,8 +534,8 @@ private fun PermissionChecklistRow(
                     modifier = Modifier.heightIn(min = 48.dp),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = TacticalPalette.Primary,
-                        contentColor = TacticalPalette.OnPrimary,
+                        containerColor = MaterialTheme.colorScheme.tacticalPrimary,
+                        contentColor = MaterialTheme.colorScheme.tacticalOnPrimary,
                     ),
                     contentPadding = PaddingValues(horizontal = 14.dp),
                 ) {
@@ -537,3 +561,28 @@ private fun buildBatteryExemptionIntent(packageName: String): Intent =
         data = "package:$packageName".toUri()
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
+
+/* ============================ Previews ============================ */
+
+@Preview(showBackground = true, name = "PairingPermissionsScreen — Dark")
+@Composable
+private fun PreviewPairingPermissionsScreen() {
+    KonnectedHostTheme(darkTheme = true) {
+        PairingPermissionsScreen(
+            state = HostUiState(
+                serverRunning = false,
+                port = 8765,
+                pairingPin = "123456",
+                survivalProfileActive = false,
+                latestTelemetry = null,
+            ),
+            onSelectTab = {},
+            onRegeneratePin = { "789012" },
+            onOpenSurvivalSheet = {},
+            onOpenStreamHub = {},
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+        )
+    }
+}

@@ -32,12 +32,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.shamim.remotemonitor.host.HostUiState
 import com.shamim.remotemonitor.protocol.StreamQuality
 import com.shamim.remotemonitor.ui.screens.streamhub.StreamHubIcons
 import com.shamim.remotemonitor.ui.theme.HostMonoMdStyle
 import com.shamim.remotemonitor.ui.theme.HostMonoSmStyle
+import com.shamim.remotemonitor.ui.theme.KonnectedHostTheme
+import com.shamim.remotemonitor.ui.theme.tacticalBorder
+import com.shamim.remotemonitor.ui.theme.tacticalCard
+import com.shamim.remotemonitor.ui.theme.tacticalOnPrimary
+import com.shamim.remotemonitor.ui.theme.tacticalPrimary
+import com.shamim.remotemonitor.ui.theme.tacticalRow
+import com.shamim.remotemonitor.ui.theme.tacticalTextPrimary
+import com.shamim.remotemonitor.ui.theme.tacticalTextSecondary
+import com.shamim.remotemonitor.ui.theme.tacticalWarning
 import java.util.Locale
 
 /**
@@ -71,8 +81,8 @@ fun ThermalBatterySurvivalSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = TacticalPalette.Card,
-        contentColor = TacticalPalette.TextPrimary,
+        containerColor = MaterialTheme.colorScheme.tacticalCard,
+        contentColor = MaterialTheme.colorScheme.tacticalTextPrimary,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     ) {
         Column(
@@ -86,8 +96,8 @@ fun ThermalBatterySurvivalSheet(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
-                color = TacticalPalette.Warning.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, TacticalPalette.Warning),
+                color = MaterialTheme.colorScheme.tacticalWarning.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tacticalWarning),
             ) {
                 Row(
                     modifier = Modifier
@@ -98,13 +108,13 @@ fun ThermalBatterySurvivalSheet(
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = TacticalPalette.Warning.copy(alpha = 0.22f),
+                        color = MaterialTheme.colorScheme.tacticalWarning.copy(alpha = 0.22f),
                         modifier = Modifier.size(40.dp),
                     ) {
                         Icon(
                             imageVector = StreamHubIcons.Thermostat,
                             contentDescription = null,
-                            tint = TacticalPalette.Warning,
+                            tint = MaterialTheme.colorScheme.tacticalWarning,
                             modifier = Modifier.padding(9.dp),
                         )
                     }
@@ -113,12 +123,12 @@ fun ThermalBatterySurvivalSheet(
                             text = "Thermal & Battery Survival",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = TacticalPalette.Warning,
+                            color = MaterialTheme.colorScheme.tacticalWarning,
                         )
                         Text(
                             text = "TEMP $tempLabel • BATT $battLabel • ${if (state.survivalProfileActive) "SURVIVAL ON" else "NOMINAL"}",
                             style = HostMonoSmStyle,
-                            color = TacticalPalette.TextPrimary,
+                            color = MaterialTheme.colorScheme.tacticalTextPrimary,
                         )
                     }
                 }
@@ -157,13 +167,13 @@ fun ThermalBatterySurvivalSheet(
                     .heightIn(min = 50.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = TacticalPalette.Primary,
-                    contentColor = TacticalPalette.OnPrimary,
+                    containerColor = MaterialTheme.colorScheme.tacticalPrimary,
+                    contentColor = MaterialTheme.colorScheme.tacticalOnPrimary,
                 ),
             ) {
                 Icon(
                     StreamHubIcons.BatteryCharging,
-                    contentDescription = null,
+                    contentDescription = "Apply survival profile",
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -187,10 +197,10 @@ private fun SurvivalSwitchRow(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        color = TacticalPalette.Row,
+        color = MaterialTheme.colorScheme.tacticalRow,
         border = BorderStroke(
             1.dp,
-            if (checked) TacticalPalette.Warning.copy(alpha = 0.7f) else TacticalPalette.Border,
+            if (checked) MaterialTheme.colorScheme.tacticalWarning.copy(alpha = 0.7f) else MaterialTheme.colorScheme.tacticalBorder,
         ),
     ) {
         Row(
@@ -205,12 +215,12 @@ private fun SurvivalSwitchRow(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = TacticalPalette.TextPrimary,
+                    color = MaterialTheme.colorScheme.tacticalTextPrimary,
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = TacticalPalette.TextSecondary,
+                    color = MaterialTheme.colorScheme.tacticalTextSecondary,
                 )
             }
             Switch(
@@ -218,13 +228,32 @@ private fun SurvivalSwitchRow(
                 onCheckedChange = onCheckedChange,
                 modifier = Modifier.heightIn(min = 48.dp),
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = TacticalPalette.OnPrimary,
-                    checkedTrackColor = TacticalPalette.Warning,
-                    uncheckedThumbColor = TacticalPalette.TextSecondary,
-                    uncheckedTrackColor = TacticalPalette.Card,
-                    uncheckedBorderColor = TacticalPalette.Border,
+                    checkedThumbColor = MaterialTheme.colorScheme.tacticalOnPrimary,
+                    checkedTrackColor = MaterialTheme.colorScheme.tacticalWarning,
+                    uncheckedThumbColor = MaterialTheme.colorScheme.tacticalTextSecondary,
+                    uncheckedTrackColor = MaterialTheme.colorScheme.tacticalCard,
+                    uncheckedBorderColor = MaterialTheme.colorScheme.tacticalBorder,
                 ),
             )
         }
+    }
+}
+
+/* ============================ Previews ============================ */
+
+@Preview(showBackground = true, name = "ThermalBatterySurvivalSheet — Dark")
+@Composable
+private fun PreviewThermalBatterySurvivalSheet() {
+    KonnectedHostTheme(darkTheme = true) {
+        ThermalBatterySurvivalSheet(
+            state = HostUiState(
+                latestTelemetry = null,
+                streamQuality = StreamQuality.MEDIUM,
+                survivalProfileActive = false,
+                blackoutDimmerEnabled = false,
+            ),
+            onDismiss = {},
+            onApplySurvivalProfile = { _, _, _ -> },
+        )
     }
 }

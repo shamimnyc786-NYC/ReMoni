@@ -45,39 +45,20 @@ import androidx.compose.ui.unit.dp
 import com.shamim.remotemonitor.host.HostUiState
 import com.shamim.remotemonitor.ui.screens.streamhub.StreamHubIcons
 import com.shamim.remotemonitor.ui.theme.HostMonoSmStyle
-import com.shamim.remotemonitor.ui.theme.SlateBackgroundDark
-import com.shamim.remotemonitor.ui.theme.SlateOnPrimaryDark
-import com.shamim.remotemonitor.ui.theme.SlateOnSurfaceDark
-import com.shamim.remotemonitor.ui.theme.SlateOnSurfaceVariantDark
-import com.shamim.remotemonitor.ui.theme.SlateOutlineVariantDark
-import com.shamim.remotemonitor.ui.theme.SlatePrimaryDark
-import com.shamim.remotemonitor.ui.theme.SlateSecondaryDark
-import com.shamim.remotemonitor.ui.theme.SlateSurfaceContainerDark
-import com.shamim.remotemonitor.ui.theme.SlateSurfaceContainerLowDark
-import com.shamim.remotemonitor.ui.theme.SlateSurfaceContainerLowestDark
-import com.shamim.remotemonitor.ui.theme.SlateTertiaryDark
+import com.shamim.remotemonitor.ui.theme.tacticalBorder
+import com.shamim.remotemonitor.ui.theme.tacticalCanvas
+import com.shamim.remotemonitor.ui.theme.tacticalCard
+import com.shamim.remotemonitor.ui.theme.tacticalPrimary
+import com.shamim.remotemonitor.ui.theme.tacticalRow
+import com.shamim.remotemonitor.ui.theme.tacticalTextPrimary
+import com.shamim.remotemonitor.ui.theme.tacticalTextSecondary
+import com.shamim.remotemonitor.ui.theme.tacticalWarning
 
 enum class HostTacticalTab(val label: String) {
     AGENT("Agent"),
     CONTROL("Control"),
     PAIRING("Pairing"),
     SENSORS("Sensors"),
-}
-
-internal object TacticalPalette {
-    val Canvas = SlateBackgroundDark // #0B1326
-    val Card = SlateSurfaceContainerDark // #171F33
-    val Row = SlateSurfaceContainerLowDark // #131B2E
-    val Terminal = SlateSurfaceContainerLowestDark // #060E20
-    val Border = SlateOutlineVariantDark // #3E484F
-    val Primary = SlatePrimaryDark // #8ED5FF
-    val OnPrimary = SlateOnPrimaryDark // #00354A
-    val Listening = SlateSecondaryDark // #4DE082
-    val Warning = SlateTertiaryDark // #FFC42F
-    val DangerBg = Color(0xFF93000A)
-    val DangerText = Color(0xFFFFDAD6)
-    val TextPrimary = SlateOnSurfaceDark // #DAE2FD
-    val TextSecondary = SlateOnSurfaceVariantDark // #BDC8D1
 }
 
 internal fun HostUiState.resolveTailscaleAddress(): String {
@@ -121,7 +102,7 @@ internal fun HostUiState.resolveLanAddress(): String {
 internal fun copyHostTextToClipboard(context: Context, label: String, value: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
     if (cm != null) {
-        cm.setPrimaryClip(ClipData.newPlainText(label, value))
+        cm.primaryClip = ClipData.newPlainText(label, value)
     }
 }
 
@@ -142,7 +123,7 @@ fun HostTacticalTopBar(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleLarge,
-                    color = TacticalPalette.TextPrimary,
+                    color = MaterialTheme.colorScheme.tacticalTextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.semantics { heading() },
@@ -150,7 +131,7 @@ fun HostTacticalTopBar(
                 Text(
                     text = subtitle,
                     style = HostMonoSmStyle,
-                    color = TacticalPalette.TextSecondary,
+                    color = MaterialTheme.colorScheme.tacticalTextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -165,22 +146,22 @@ fun HostTacticalTopBar(
                 TacticalIconButton(
                     icon = StreamHubIcons.Thermostat,
                     contentDescription = "Open Thermal & Battery Survival Controls",
-                    tint = if (isWarm) TacticalPalette.Warning else TacticalPalette.Primary,
-                    borderColor = if (isWarm) TacticalPalette.Warning else TacticalPalette.Border,
+                    tint = if (isWarm) MaterialTheme.colorScheme.tacticalWarning else MaterialTheme.colorScheme.tacticalPrimary,
+                    borderColor = if (isWarm) MaterialTheme.colorScheme.tacticalWarning else MaterialTheme.colorScheme.tacticalBorder,
                     onClick = onOpenSurvivalSheet,
                 )
                 TacticalIconButton(
                     icon = StreamHubIcons.Videocam,
                     contentDescription = "Open Stream Hub Viewfinder",
-                    tint = TacticalPalette.TextPrimary,
-                    borderColor = TacticalPalette.Border,
+                    tint = MaterialTheme.colorScheme.tacticalTextPrimary,
+                    borderColor = MaterialTheme.colorScheme.tacticalBorder,
                     onClick = onOpenStreamHub,
                 )
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = TacticalPalette.Canvas,
-            scrolledContainerColor = TacticalPalette.Row,
+            containerColor = MaterialTheme.colorScheme.tacticalCanvas,
+            scrolledContainerColor = MaterialTheme.colorScheme.tacticalRow,
         ),
     )
 }
@@ -191,13 +172,18 @@ fun TacticalIconButton(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    tint: Color = TacticalPalette.Primary,
-    containerColor: Color = TacticalPalette.Card,
-    borderColor: Color = TacticalPalette.Border,
+    tint: Color = MaterialTheme.colorScheme.tacticalPrimary,
+    containerColor: Color = MaterialTheme.colorScheme.tacticalCard,
+    borderColor: Color = MaterialTheme.colorScheme.tacticalBorder,
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.size(48.dp),
+        modifier = modifier
+            .size(48.dp)
+            .semantics {
+                this.contentDescription = contentDescription
+                role = Role.Button
+            },
         shape = CircleShape,
         color = containerColor,
         border = BorderStroke(1.dp, borderColor),
@@ -205,7 +191,7 @@ fun TacticalIconButton(
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = icon,
-                contentDescription = contentDescription,
+                contentDescription = null,
                 tint = tint,
                 modifier = Modifier.size(22.dp),
             )
@@ -221,11 +207,11 @@ fun HostTacticalBottomBar(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = TacticalPalette.Row,
-        contentColor = TacticalPalette.TextPrimary,
+        color = MaterialTheme.colorScheme.tacticalRow,
+        contentColor = MaterialTheme.colorScheme.tacticalTextPrimary,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(thickness = 1.dp, color = TacticalPalette.Border)
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.tacticalBorder)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -263,14 +249,16 @@ fun HostTacticalBottomBar(
                                 .height(30.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (isSelected) TacticalPalette.Primary.copy(alpha = 0.18f) else Color.Transparent,
+                                    if (isSelected) MaterialTheme.colorScheme.tacticalPrimary.copy(
+                                        alpha = 0.18f
+                                    ) else Color.Transparent,
                                 ),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = icon,
                                 contentDescription = null,
-                                tint = if (isSelected) TacticalPalette.Primary else TacticalPalette.TextSecondary,
+                                tint = if (isSelected) MaterialTheme.colorScheme.tacticalPrimary else MaterialTheme.colorScheme.tacticalTextSecondary,
                                 modifier = Modifier.size(20.dp),
                             )
                         }
@@ -278,7 +266,7 @@ fun HostTacticalBottomBar(
                             text = tab.label,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) TacticalPalette.Primary else TacticalPalette.TextSecondary,
+                            color = if (isSelected) MaterialTheme.colorScheme.tacticalPrimary else MaterialTheme.colorScheme.tacticalTextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )

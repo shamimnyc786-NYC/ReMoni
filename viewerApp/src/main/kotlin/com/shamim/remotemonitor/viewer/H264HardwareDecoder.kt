@@ -25,6 +25,22 @@ import java.util.Locale
  * frame into an `ARGB_8888` [Bitmap] so the viewer's existing Compose pinch-to-zoom, 90° rotation,
  * fullscreen HUD, ML Kit motion overlay, and JPEG snapshot pipelines work seamlessly.
  */
+data class HardwareVideoDecoderDiagnostics(
+    val configuredMimeType: String,
+    val configuredWidth: Int,
+    val configuredHeight: Int,
+    val preferSoftwareCodec: Boolean,
+    val awaitingKeyFrame: Boolean,
+    val totalPacketsDecoded: Long,
+    val totalFramesDropped: Long,
+    val totalDecodeErrors: Long,
+    val softwareFallbackCount: Int,
+) {
+    fun compactSummary(): String =
+        "decoder=$configuredMimeType ${configuredWidth}x$configuredHeight sw=$preferSoftwareCodec " +
+                "decoded=$totalPacketsDecoded dropped=$totalFramesDropped err=$totalDecodeErrors"
+}
+
 class H264HardwareDecoder {
     private var codec: MediaCodec? = null
     private var configuredMimeType: String = ""
@@ -39,6 +55,24 @@ class H264HardwareDecoder {
     private var reusableArgb: IntArray = IntArray(0)
     private val bufferInfo = MediaCodec.BufferInfo()
     private var preferSoftwareCodec: Boolean = isRunningOnEmulator()
+
+    private var totalPacketsDecoded: Long = 0L
+    private var totalFramesDropped: Long = 0L
+    private var totalDecodeErrors: Long = 0L
+    private var softwareFallbackCount: Int = 0
+
+    @Synchronized
+    fun getDiagnostics(): HardwareVideoDecoderDiagnostics = HardwareVideoDecoderDiagnostics(
+        configuredMimeType = configuredMimeType,
+        configuredWidth = configuredWidth,
+        configuredHeight = configuredHeight,
+        preferSoftwareCodec = preferSoftwareCodec,
+        awaitingKeyFrame = awaitingKeyFrame,
+        totalPacketsDecoded = totalPacketsDecoded,
+        totalFramesDropped = totalFramesDropped,
+        totalDecodeErrors = totalDecodeErrors,
+        softwareFallbackCount = softwareFallbackCount,
+    )
 
     @Synchronized
     fun decodePacket(payload: ByteArray): Bitmap? {
@@ -88,6 +122,7 @@ class H264HardwareDecoder {
         }
 
         if (awaitingKeyFrame && !unit.isCodecConfig && !unit.isKeyFrame) {
+            totalFramesDropped++
             return null
         }
 
@@ -104,8 +139,15 @@ class H264HardwareDecoder {
             if (unit.isKeyFrame) {
                 awaitingKeyFrame = false
             }
-            drainLatestBitmap()
+            val bmp = drainLatestBitmap()
+            if (bmp != null) {
+                totalPacketsDecoded++
+            } else {
+                totalFramesDropped++
+            }
+            bmp
         } catch (t: Throwable) {
+            totalDecodeErrors++
             val wasHardware = !preferSoftwareCodec
             Log.w(
                 TAG,
@@ -114,6 +156,7 @@ class H264HardwareDecoder {
             releaseInternal()
             if (wasHardware) {
                 preferSoftwareCodec = true
+                softwareFallbackCount++
                 Log.i(TAG, "Switching to software $mimeType decoder fallback after hardware codec error")
                 if ((unit.isCodecConfig || unit.isKeyFrame) && configure(mimeType, targetW, targetH)) {
                     return runCatching {
@@ -177,6 +220,7 @@ class H264HardwareDecoder {
                     setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, (width * height).coerceAtLeast(256 * 1024))
                     if (!useSoftware && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                         setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                        setInteger(MediaFormat.KEY_LATENCY, 0)
                     }
                 }
                 val decoder = createDecoder(mimeType, useSoftware)

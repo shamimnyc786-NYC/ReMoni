@@ -48,15 +48,15 @@ data class KonnectedExtendedColors(
 
 @Immutable
 data class KonnectedStatusColors(
-    val tailscaleDirect: Color = Color(0xFF00E676),
+    val tailscaleDirect: Color = Color(0xFF00E5C9),
     val tailscaleDirectContainer: Color = Color(0xFF00391C),
     val tailscaleDerp: Color = Color(0xFF00E5FF),
     val tailscaleDerpContainer: Color = Color(0xFF004D61),
-    val fallbackActive: Color = Color(0xFFF5BF48),
+    val fallbackActive: Color = Color(0xFFB45309),
     val fallbackActiveContainer: Color = Color(0xFF5C4200),
-    val reconnecting: Color = Color(0xFFFF9100),
+    val reconnecting: Color = Color(0xFFC2410C),
     val reconnectingContainer: Color = Color(0xFF634000),
-    val offline: Color = Color(0xFFF2B8B5),
+    val offline: Color = Color(0xFFB91C1C),
     val offlineContainer: Color = Color(0xFF8C1D18),
 )
 

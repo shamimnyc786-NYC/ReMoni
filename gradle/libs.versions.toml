@@ -53,6 +53,10 @@ sqldelight-sqlite-driver = { module = "app.cash.sqldelight:sqlite-driver", versi
 sqlcipher-android = { module = "net.zetetic:sqlcipher-android", version.ref = "sqlcipher" }
 tink-android = { module = "com.google.crypto.tink:tink-android", version.ref = "tink" }
 onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntime" }
+tensorflow-lite = { module = "org.tensorflow:tensorflow-lite", version = "2.17.0" }
+room-runtime = { module = "androidx.room:room-runtime", version = "2.8.5" }
+room-ktx = { module = "androidx.room:room-ktx", version = "2.8.5" }
+room-compiler = { module = "androidx.room:room-compiler", version = "2.8.5" }
 
 [plugins]
 androidApplication = { id = "com.android.application", version.ref = "agp" }

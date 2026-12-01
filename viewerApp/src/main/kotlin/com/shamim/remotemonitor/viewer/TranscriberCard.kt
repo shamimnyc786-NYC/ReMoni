@@ -3,7 +3,6 @@ package com.shamim.remotemonitor.viewer
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -51,7 +50,6 @@ private enum class ConfigTab(val label: String) {
     PIPELINE("Pipeline"),
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GoldStandardTranscriberCard(
     state: ViewerUiState,
@@ -66,7 +64,7 @@ fun GoldStandardTranscriberCard(
     onProviderTransportChange: (TranscriberProviderId, OpenAiAudioTransport) -> Unit,
     onTestProvider: (TranscriberProviderId) -> Unit,
     onFusionJudgeChange: (FusionJudgePreference) -> Unit,
-    onLanguageModeChange: (TranscriptLanguageMode) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onLanguageModeChange: (TranscriptLanguageMode) -> Unit,
     onClipSecondsChange: (Int) -> Unit,
     onVadTrimChange: (Boolean) -> Unit,
     onContextCarryoverChange: (Boolean) -> Unit,
@@ -79,8 +77,8 @@ fun GoldStandardTranscriberCard(
 
     var showConfig by remember { mutableStateOf(!hasReady) }
     var activeConfigTab by remember { mutableStateOf(ConfigTab.GOOGLE) }
-    var revealKeys by remember { mutableStateOf(false) }
-    var showEngineBreakdown by remember { mutableStateOf(false) }
+    var revealKeys by remember { mutableStateOf(value = false) }
+    var showEngineBreakdown by remember { mutableStateOf(value = false) }
 
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -171,7 +169,7 @@ fun GoldStandardTranscriberCard(
                         p.enabled
                     }
                     val prefix = when {
-                        cfg.primaryProvider == id && isSelected && configured -> "★ "
+                        (cfg.primaryProvider == id) && isSelected && configured -> "★ "
                         isSelected && configured -> "✓ "
                         isSelected && !configured -> "! "
                         else -> ""
@@ -242,8 +240,7 @@ fun GoldStandardTranscriberCard(
                                 onBaseUrlChange = { onProviderBaseUrlChange(providerId, it) },
                                 onModelChange = { onProviderModelChange(providerId, it) },
                                 onTransportChange = { onProviderTransportChange(providerId, it) },
-                                onTest = { onTestProvider(providerId) },
-                            )
+                            ) { onTestProvider(providerId) }
                         }
                     }
                 }
@@ -303,7 +300,7 @@ fun GoldStandardTranscriberCard(
 
             // Latest Transcript + Engine Comparison Breakdown
             val lastRes = state.lastTranscriptionResult
-            if (state.latestTranscript.isNotBlank() || lastRes != null) {
+            if (state.latestTranscript.isNotBlank() || (lastRes != null)) {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
                     shape = RoundedCornerShape(10.dp),
@@ -332,26 +329,26 @@ fun GoldStandardTranscriberCard(
                         }
 
                         if (state.latestTranscript.isNotBlank()) {
-                            val parsedTranscript = remember(state.latestTranscript) {
+                            val (soundCueSummary, primaryText, englishSubline) = remember(state.latestTranscript) {
                                 parseLiveCaptionForOverlay(state.latestTranscript)
                             }
-                            if (parsedTranscript.soundCueSummary.isNotBlank()) {
+                            if (soundCueSummary.isNotBlank()) {
                                 Text(
-                                    text = parsedTranscript.soundCueSummary,
+                                    text = soundCueSummary,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            if (parsedTranscript.primaryText.isNotBlank()) {
+                            if (primaryText.isNotBlank()) {
                                 Text(
-                                    text = parsedTranscript.primaryText,
+                                    text = primaryText,
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Medium,
                                 )
                             }
-                            if (parsedTranscript.englishSubline.isNotBlank()) {
+                            if (englishSubline.isNotBlank()) {
                                 Text(
-                                    text = parsedTranscript.englishSubline,
+                                    text = englishSubline,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.Medium,
@@ -359,7 +356,7 @@ fun GoldStandardTranscriberCard(
                             }
                         }
 
-                        if (lastRes != null && lastRes.providerResults.isNotEmpty()) {
+                        if ((lastRes != null) && lastRes.providerResults.isNotEmpty()) {
                             TextButton(
                                 onClick = { showEngineBreakdown = !showEngineBreakdown },
                             ) {
@@ -374,14 +371,14 @@ fun GoldStandardTranscriberCard(
 
                             if (showEngineBreakdown) {
                                 HorizontalDivider()
-                                lastRes.providerResults.forEach { pr ->
+                                lastRes.providerResults.forEach { (provider, ok, text, latencyMs, model, error, isNoSpeech) ->
                                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                         ) {
                                             Text(
-                                                text = "${pr.provider.shortLabel} (${pr.model})",
+                                                text = "${provider.shortLabel} ($model)",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.SemiBold,
                                                 modifier = Modifier.weight(1f),
@@ -389,20 +386,20 @@ fun GoldStandardTranscriberCard(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             Text(
-                                                text = "${pr.latencyMs}ms",
+                                                text = "${latencyMs}ms",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.outline,
                                             )
                                         }
                                         val bodyText = when {
-                                            !pr.ok -> "Error: ${pr.error}"
-                                            pr.isNoSpeech -> "[No speech]"
-                                            else -> pr.text
+                                            !ok -> "Error: $error"
+                                            isNoSpeech -> "[No speech]"
+                                            else -> text
                                         }
                                         Text(
                                             text = bodyText,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = if (pr.ok) {
+                                            color = if (ok) {
                                                 MaterialTheme.colorScheme.onSurfaceVariant
                                             } else {
                                                 MaterialTheme.colorScheme.error
@@ -419,7 +416,6 @@ fun GoldStandardTranscriberCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProviderConfigEditor(
     id: TranscriberProviderId,
@@ -534,7 +530,7 @@ private fun ProviderConfigEditor(
         }
 
         // Audio transport selector for OpenAI-compatible endpoints (FreeLLMAPI & NVIDIA)
-        if (id == TranscriberProviderId.FREE_LLM_API || id == TranscriberProviderId.NVIDIA) {
+        if ((id == TranscriberProviderId.FREE_LLM_API) || (id == TranscriberProviderId.NVIDIA)) {
             Text(
                 text = "Audio Endpoint Mode",
                 style = MaterialTheme.typography.labelSmall,
@@ -589,7 +585,6 @@ private fun ProviderConfigEditor(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PipelineSettingsPanel(
     cfg: TranscriberConfig,

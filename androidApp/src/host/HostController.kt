@@ -1,3 +1,5 @@
+@file:Suppress("DataClassContainsArray")
+
 package com.shamim.remotemonitor.host
 
 import android.Manifest
@@ -234,7 +236,12 @@ class HostController private constructor(context: Context) {
 
     private val telemetryCollector = TelemetryCollector(appContext)
     private val hostTelemetryCollector = HostTelemetryCollector(appContext, scope) { telemetry ->
-        if (hostServer.isRunning.value && hostServer.connectedClients.value > 0) {
+        cameraStreamer.updateThermalState(
+            telemetry.thermalHeadroom,
+            telemetry.thermalStatus,
+            telemetry.batteryTempC
+        )
+        if (hostServer.isRunning.value && (hostServer.connectedClients.value > 0)) {
             hostServer.broadcastMessage(telemetry)
         }
     }
@@ -245,14 +252,15 @@ class HostController private constructor(context: Context) {
         ForensicSegmentArchiver(
             context = appContext,
             metadataProvider = {
-                val st = _uiState.value
-                val camId = st.activeCameraKey.ifBlank { st.cameraLens.name }
-                val fps = if (st.cameraStreaming && (st.streamQuality.cameraIntervalMs > 0L)) {
-                    1000f / st.streamQuality.cameraIntervalMs.toFloat()
-                } else {
-                    0f
+                with(_uiState.value) {
+                    val camId = activeCameraKey.ifBlank { cameraLens.name }
+                    val fps = if (cameraStreaming && (streamQuality.cameraIntervalMs > 0L)) {
+                        1000f / streamQuality.cameraIntervalMs.toFloat()
+                    } else {
+                        0f
+                    }
+                    camId to fps
                 }
-                camId to fps
             },
             onSegmentSealed = { sealed ->
                 if (hostServer.isRunning.value && (hostServer.connectedClients.value > 0)) {
@@ -281,7 +289,7 @@ class HostController private constructor(context: Context) {
                 ),
             )
             val now = SystemClock.elapsedRealtime()
-            if (now - lastAudioUiUpdateMs >= 160L) {
+            if ((now - lastAudioUiUpdateMs) >= 160L) {
                 lastAudioUiUpdateMs = now
                 _uiState.update { it.copy(audioLevelDb = levelDb, audioActive = active) }
             }
@@ -710,7 +718,7 @@ class HostController private constructor(context: Context) {
                                 frame.pixels,
                                 frame.width,
                                 frame.height,
-                                b
+                                b,
                             )
                         }.getOrNull() ?: continue
                         manualFallbacks.add(
@@ -910,7 +918,7 @@ class HostController private constructor(context: Context) {
                         message.trackId,
                         label,
                         message.category.trim().take(80),
-                        message.attributes.take(8).map { it.trim().take(80) },
+                        message.attributes.asSequence().take(8).map { it.trim().take(80) }.toList(),
                     )
                 ) {
                     hostServer.broadcastMessage(
@@ -919,11 +927,13 @@ class HostController private constructor(context: Context) {
                     return
                 }
                 _uiState.update { state ->
-                    val updated = state.motionSummary.copy(regions = state.motionSummary.regions.map { region ->
+                    val updated =
+                        state.motionSummary.copy(regions = state.motionSummary.regions.map { region ->
                         if (region.id == message.trackId) region.copy(
                             label = label,
                             labelSource = "USER_TAUGHT",
-                            attributes = message.attributes.take(8).map { it.trim().take(80) },
+                            attributes = message.attributes.asSequence().take(8)
+                                .map { it.trim().take(80) }.toList(),
                             confidence = 1f,
                         ) else region
                     })
@@ -1326,6 +1336,7 @@ class HostController private constructor(context: Context) {
         runCatching { cm.unregisterNetworkCallback(cb) }
     }
 
+    @Suppress("UNUSED_PARAMETER")
     private fun refreshAddressesAndDiscovery(boundPort: Int) {
         scope.launch {
             delay(300.milliseconds)
