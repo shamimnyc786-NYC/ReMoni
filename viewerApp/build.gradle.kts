@@ -77,7 +77,8 @@ val verifyViewerInstallTarget = tasks.register("verifyViewerInstallTarget") {
 
         val injected = providers.gradleProperty("android.injected.device.serials").orNull
         val env = providers.environmentVariable("ANDROID_SERIAL").orNull
-        val explicit = (injected ?: env)
+        val deploySerial = deployConfigValue("deploy.viewer.serial")
+        val explicit = (injected ?: env ?: deploySerial.takeIf { it.isNotBlank() })
             ?.split(",")
             ?.map { it.trim() }
             ?.filter { it.isNotEmpty() }
@@ -136,8 +137,8 @@ android {
         buildConfigField("String", "DEFAULT_NVIDIA_API_KEY", "\"\"")
         buildConfigField("String", "DEFAULT_MUSE_API_KEY", "\"\"")
         ndk {
-            // Keep SQLCipher and ONNX Runtime native libs lean while supporting arm64/armeabi-v7a + x86_64 widget emulator.
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            // Keep SQLCipher and ONNX Runtime native libs lean while supporting arm64 + x86_64 widget emulator.
+            abiFilters += listOf("arm64-v8a", "x86_64")
         }
     }
 
@@ -172,7 +173,8 @@ android {
             buildConfigField("String", "DEFAULT_MUSE_API_KEY", localPropString("transcriber.muse.apiKey"))
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

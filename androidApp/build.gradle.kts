@@ -80,7 +80,8 @@ val verifyHostInstallTarget = tasks.register("verifyHostInstallTarget") {
 
         val injected = providers.gradleProperty("android.injected.device.serials").orNull
         val env = providers.environmentVariable("ANDROID_SERIAL").orNull
-        val explicit = (injected ?: env)
+        val deploySerial = deployConfigValue("deploy.host.serial")
+        val explicit = (injected ?: env ?: deploySerial.takeIf { it.isNotBlank() })
             ?.split(",")
             ?.map { it.trim() }
             ?.filter { it.isNotEmpty() }
@@ -133,8 +134,8 @@ android {
         versionCode = 1
         versionName = "1.0"
         ndk {
-            // x86_64 keeps SQLCipher's native lib on the widget emulator (sdk_gphone64_x86_64).
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            // x86_64 keeps native libs on the widget emulator (sdk_gphone64_x86_64) while arm64-v8a targets 64-bit physical devices.
+            abiFilters += listOf("arm64-v8a", "x86_64")
         }
     }
 
@@ -170,19 +171,13 @@ android {
     buildTypes {
         release {
             buildConfigField("String", "FREE_LLM_API_TOKEN", "\"\"")
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
             signingConfig = signingConfigs.getByName("debug")
-        }
-    }
-
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
         }
     }
 }
