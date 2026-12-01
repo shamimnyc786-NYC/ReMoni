@@ -1,3 +1,5 @@
+@file:Suppress("HttpUrlsUsage")
+
 package com.shamim.remotemonitor.viewer
 
 import android.content.Context
@@ -9,10 +11,10 @@ import android.util.Base64
 import android.util.Log
 import androidx.core.content.edit
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import com.shamim.remotemonitor.analysis.AudioDsp
 import com.shamim.remotemonitor.analysis.CalibrationPackLoader
 import com.shamim.remotemonitor.analysis.DistilledHintsEngine
-import com.shamim.remotemonitor.analysis.RefinedTranscriptSegment
 import com.shamim.remotemonitor.analysis.TranscriptOrigin
 import com.shamim.remotemonitor.analysis.AudioSourceClassifier
 import com.shamim.remotemonitor.analysis.AudioSourceType
@@ -71,6 +73,7 @@ data class ProviderEndpointConfig(
     fun resolvedModel(id: TranscriberProviderId): String =
         model.trim().ifBlank { id.defaultModel }
 
+    @Suppress("HttpUrlsUsage")
     fun isConfigured(id: TranscriberProviderId): Boolean = when (id) {
         TranscriberProviderId.GOOGLE_GEMINI -> apiKey.trim().isNotBlank()
         TranscriberProviderId.MUSE_AI -> apiKey.trim().isNotBlank()
@@ -141,8 +144,8 @@ data class TranscriberConfig(
  */
 class MultiProviderTranscriber(context: Context) {
     private val appContext = context.applicationContext
-    private val prefs = appContext.getSharedPreferences(PREFS_V2, Context.MODE_PRIVATE)
-    private val legacyPrefs = appContext.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
+    private val prefs by lazy { appContext.getSharedPreferences(PREFS_V2, Context.MODE_PRIVATE) }
+    private val legacyPrefs by lazy { appContext.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE) }
 
     private val cooldownUntilMs = ConcurrentHashMap<TranscriberProviderId, Long>()
     private val consecutiveFailures = ConcurrentHashMap<TranscriberProviderId, Int>()
@@ -192,32 +195,45 @@ class MultiProviderTranscriber(context: Context) {
     @Volatile
     private var lastLivePersonPcm: ShortArray? = null
 
-    init {
-        val savedVoiceprints = prefs.getString(KEY_ENROLLED_VOICEPRINTS, "").orEmpty()
-        if (savedVoiceprints.isNotBlank()) {
-            val loaded = speakerIdentifier.loadEnrolledProfiles(savedVoiceprints)
-            if (loaded > 0) {
-                Log.i(TAG, "Loaded $loaded persisted speaker voiceprint(s)")
+    private val voiceprintsLoaded = AtomicBoolean(false)
+
+    fun ensureVoiceprintsLoaded() {
+        if (voiceprintsLoaded.compareAndSet(false, true)) {
+            val savedVoiceprints = prefs.getString(KEY_ENROLLED_VOICEPRINTS, "").orEmpty()
+            if (savedVoiceprints.isNotBlank()) {
+                val loaded = speakerIdentifier.loadEnrolledProfiles(savedVoiceprints)
+                if (loaded > 0) {
+                    Log.i(TAG, "Loaded $loaded persisted speaker voiceprint(s)")
+                }
             }
         }
     }
 
-    fun getEnrolledVoiceprintNames(): List<String> = speakerIdentifier.enrolledNames()
+    fun getEnrolledVoiceprintNames(): List<String> {
+        ensureVoiceprintsLoaded()
+        return speakerIdentifier.enrolledNames()
+    }
 
-    fun getDetectedSessionSpeakerNames(): List<String> = speakerIdentifier.sessionClusterNames()
+    fun getDetectedSessionSpeakerNames(): List<String> {
+        ensureVoiceprintsLoaded()
+        return speakerIdentifier.sessionClusterNames()
+    }
 
     fun promoteSessionSpeaker(clusterId: String, name: String): Boolean {
+        ensureVoiceprintsLoaded()
         val ok = speakerIdentifier.promoteSessionCluster(clusterId, name)
         if (ok) persistVoiceprints()
         return ok
     }
 
     fun enrollLastLiveSpeaker(name: String): Pair<Boolean, String> {
+        ensureVoiceprintsLoaded()
         val pcm = lastLivePersonPcm ?: return false to "No live speaker audio buffered yet"
         return enrollVoiceprintFromPcm(name, pcm)
     }
 
     fun enrollVoiceprintFromPcm(name: String, pcm: ShortArray): Pair<Boolean, String> {
+        ensureVoiceprintsLoaded()
         val durationSec = pcm.size.toFloat() / MonitorProtocol.AUDIO_SAMPLE_RATE
         if (durationSec < 1.0f) {
             return false to "Clip too short (${String.format(Locale.US, "%.1f", durationSec)}s) — need at least 1.0s"
@@ -234,15 +250,16 @@ class MultiProviderTranscriber(context: Context) {
         }
 
         val ok = speakerIdentifier.enrollProfile(name, pcm, MonitorProtocol.AUDIO_SAMPLE_RATE)
-        if (ok) {
+        return if (ok) {
             persistVoiceprints()
-            return true to "Enrolled voiceprint \"$name\" ✓"
+            true to "Enrolled voiceprint \"$name\" ✓"
         } else {
-            return false to "Could not extract a voiceprint from that audio"
+            false to "Could not extract a voiceprint from that audio"
         }
     }
 
     fun removeEnrolledVoiceprint(name: String): Boolean {
+        ensureVoiceprintsLoaded()
         val ok = speakerIdentifier.removeEnrolledProfile(name)
         if (ok) persistVoiceprints()
         return ok
@@ -286,10 +303,8 @@ class MultiProviderTranscriber(context: Context) {
 
         val entry = stripped.take(180)
         synchronized(recentContextLock) {
-            val prev = recentContext.lastOrNull()
-            if (prev != null &&
-                (prev.equals(entry, ignoreCase = true) || TranscriptConsensus.similarity(prev, entry) >= 0.92)
-            ) {
+            val prev = recentContext.lastOrNull() ?: return@synchronized
+            if ((prev.equals(entry, ignoreCase = true)) || (TranscriptConsensus.similarity(prev, entry) >= 0.92)) {
                 return
             }
             if (recentContext.size >= 3) recentContext.removeFirst()
@@ -298,6 +313,7 @@ class MultiProviderTranscriber(context: Context) {
     }
 
     fun loadConfig(): TranscriberConfig {
+        ensureVoiceprintsLoaded()
         val stored = prefs.getString(KEY_CONFIG_JSON, null)
         val (raw, needsMigration) = SecurePrefsCipher.open(appContext, stored, AAD_TRANSCRIBER_CONFIG)
         var loaded = if (!raw.isNullOrBlank()) {
@@ -330,10 +346,10 @@ class MultiProviderTranscriber(context: Context) {
 
         val currentSeedFingerprint = buildSeedFingerprint()
         val appliedFingerprint = prefs.getString(KEY_SEEDED_FINGERPRINT, "").orEmpty()
-        if (currentSeedFingerprint.isNotBlank() && appliedFingerprint != currentSeedFingerprint) {
+        if ((currentSeedFingerprint.isNotBlank()) && (appliedFingerprint != currentSeedFingerprint)) {
             val hydrated = applyLocalBuildDefaults(loaded)
             saveConfig(hydrated)
-            prefs.edit(commit = true) { putString(KEY_SEEDED_FINGERPRINT, currentSeedFingerprint) }
+            prefs.edit { putString(KEY_SEEDED_FINGERPRINT, currentSeedFingerprint) }
             return hydrated
         }
         return loaded
@@ -349,20 +365,21 @@ class MultiProviderTranscriber(context: Context) {
             BuildConfig.DEFAULT_NVIDIA_API_KEY.trim(),
             BuildConfig.DEFAULT_MUSE_API_KEY.trim(),
         )
-        return if (parts.drop(1).all { it.isBlank() }) "" else parts.joinToString("|").hashCode().toString()
+        return if (parts.asSequence().drop(1).all { it.isBlank() }) "" else parts.joinToString("|").hashCode().toString()
     }
 
     fun saveConfig(config: TranscriberConfig) {
+        ensureVoiceprintsLoaded()
         val json = serializeConfigJson(config)
         val sealed = runCatching {
             SecurePrefsCipher.seal(appContext, json, AAD_TRANSCRIBER_CONFIG)
         }.onFailure { err ->
             Log.e(TAG, "Refusing to persist unencrypted transcriber API keys: ${err.message}", err)
         }.getOrNull() ?: return
-        prefs.edit(commit = true) { putString(KEY_CONFIG_JSON, sealed) }
+        prefs.edit { putString(KEY_CONFIG_JSON, sealed) }
         // Clear legacy plaintext Gemini key once sealed storage succeeds.
         if (legacyPrefs.contains(LEGACY_KEY_GEMINI)) {
-            legacyPrefs.edit(commit = true) { remove(LEGACY_KEY_GEMINI) }
+            legacyPrefs.edit { remove(LEGACY_KEY_GEMINI) }
         }
         // Reset circuit breakers immediately when credentials/endpoints are updated.
         cooldownUntilMs.clear()
@@ -387,13 +404,13 @@ class MultiProviderTranscriber(context: Context) {
                     val headers = mapOf("x-goog-api-key" to cfg.apiKey.trim())
                     var activeModel = initialModel
                     var (code, body) = httpGet("$base/v1beta/models/$activeModel", headers)
-                    if (code == 404 || code == 410) {
+                    if (code in setOf(404, 410)) {
                         for (fallback in buildGeminiFallbackModels(activeModel, body)) {
-                            val retry = httpGet("$base/v1beta/models/$fallback", headers)
-                            if (retry.first in 200..299) {
+                            val (retryCode, retryBody) = httpGet("$base/v1beta/models/$fallback", headers)
+                            if (retryCode in 200..299) {
                                 activeModel = fallback
-                                code = retry.first
-                                body = retry.second
+                                code = retryCode
+                                body = retryBody
                                 resolvedGeminiModelOverrides[configuredModel] = fallback
                                 break
                             }
@@ -469,6 +486,7 @@ class MultiProviderTranscriber(context: Context) {
         vocabularyKeywords: List<String> = emptyList(),
         onSpeakerCentroidAdapted: () -> Unit = {},
     ): EnsembleTranscriptionResult = withContext(Dispatchers.IO) {
+        ensureVoiceprintsLoaded()
         val totalStart = SystemClock.elapsedRealtime()
         if (pcmSamples.size < MonitorProtocol.AUDIO_SAMPLE_RATE / 2) {
             return@withContext EnsembleTranscriptionResult(
@@ -516,7 +534,7 @@ class MultiProviderTranscriber(context: Context) {
                 acousticNotes = AudioSpeechGate.describeAcousticEnvironment(gated),
             )
         }
-        val effectiveVadPeakProb = vadPeakProb ?: if (gated.hasSpeechOrSound) 0.5f else 0.0f
+        val effectiveVadPeakProb = vadPeakProb ?: 0.5f
 
         // 2. Dual-Path WAV preparation:
         //    - Path B (80 Hz Butterworth HPF + soft-knee RMS normalization capped at -3 dBFS)
@@ -530,7 +548,7 @@ class MultiProviderTranscriber(context: Context) {
         val effectiveLanguageMode = TranscriptLanguageMode.BENGALI_ONLY
         val history = snapshotContext(config.contextCarryoverEnabled)
         val lowSnrClip = gated.speechBandRmsDb < -45f || gated.humDetected || gated.cricketsDetected || effectiveVadPeakProb < 0.5f
-        val resolvedHints = resolveAsrHints(
+        val (resolvedAdaptiveHints, resolvedVocabulary, resolvedWhisperPrompt) = resolveAsrHints(
             suppliedHints = adaptiveHints,
             suppliedVocabulary = vocabularyKeywords,
             fallbackHints = DistilledHintsEngine.buildCalibrationContextXml(distilledHints, calibrationPack),
@@ -544,11 +562,11 @@ class MultiProviderTranscriber(context: Context) {
         // vocabulary hints as Gemini; previously only the Gemini prompt carried them.
         val audioSystemPrompt = TranscriptConsensus.buildAudioSystemPrompt(
             languageMode = effectiveLanguageMode,
-            adaptiveHints = resolvedHints.adaptiveHints,
+            adaptiveHints = resolvedAdaptiveHints,
         )
         val geminiSystemPrompt = TranscriptConsensus.buildAudioSystemPrompt(
             languageMode = effectiveLanguageMode,
-            adaptiveHints = resolvedHints.adaptiveHints,
+            adaptiveHints = resolvedAdaptiveHints,
         )
         val audioPrompt = TranscriptConsensus.buildAudioPrompt(
             durationSeconds = gated.trimmedSeconds,
@@ -566,7 +584,6 @@ class MultiProviderTranscriber(context: Context) {
                 recentContext = emptyList(),
             )
         }
-        val whisperPrompt = resolvedHints.whisperPrompt
 
         val bengaliClip = PreparedAudioClip(
             cleanAsrWav = speechBoostedWav,
@@ -577,9 +594,9 @@ class MultiProviderTranscriber(context: Context) {
             geminiSystemPrompt = geminiSystemPrompt,
             audioPrompt = audioPrompt,
             audioPromptNoContext = audioPromptNoContext,
-            whisperPrompt = whisperPrompt,
-            adaptiveHints = resolvedHints.adaptiveHints,
-            vocabularyKeywords = resolvedHints.vocabulary,
+            whisperPrompt = resolvedWhisperPrompt,
+            adaptiveHints = resolvedAdaptiveHints,
+            vocabularyKeywords = resolvedVocabulary,
             recentContext = history,
             vadPeakProb = effectiveVadPeakProb,
             durationSec = gated.trimmedSeconds,
@@ -733,6 +750,7 @@ class MultiProviderTranscriber(context: Context) {
 
     private fun extractSoundCues(text: String): List<String> =
         TranscriptConsensus.normalizeStructuredLines(text)
+            .asSequence()
             .mapNotNull { line ->
                 val raw = SOUND_CUE_LINE_REGEX.find(line)?.groupValues?.get(1)?.trim().orEmpty()
                 val cleaned = raw.trim('.', ',', ';', ':', ' ')
@@ -744,6 +762,7 @@ class MultiProviderTranscriber(context: Context) {
             }
             .distinctBy { it.lowercase() }
             .take(3)
+            .toList()
 
     private suspend fun executeProviderAudioWithTimeout(
         id: TranscriberProviderId,
@@ -1058,7 +1077,7 @@ class MultiProviderTranscriber(context: Context) {
                                 TranscriptOrigin.FOREGROUND_SPEECH -> {
                                     val bn = refined.bnVerbatim
                                     val en = refined.enTranslation
-                                    val base = (bn ?: cleaned.text).orEmpty()
+                                    val base = bn ?: cleaned.text
                                     val text = if (en?.isNotBlank() == true && base.isNotBlank()) "$base ($en)" else base
                                     text to (text == "[NO_SPEECH]" || cleaned.isNoSpeech)
                                 }
@@ -1068,7 +1087,7 @@ class MultiProviderTranscriber(context: Context) {
                         val judgePreview = finalText.replace('\n', ' ').take(100)
                         Log.i(
                             TAG,
-                            "Judge ${judgeId.shortLabel} ok (${judgeMs}ms, audio=$attachAudioForDisagreement, match=${agreementPct}%, noSpeech=$isNoSpeech, refined=${refined != null}): $judgePreview",
+                            "Judge ${judgeId.shortLabel} ok (${judgeMs}ms, audio=$attachAudioForDisagreement, match=$agreementPct%, noSpeech=$isNoSpeech, refined=${refined != null}): $judgePreview",
                         )
                         val totalElapsed = SystemClock.elapsedRealtime() - totalStart
                         return EnsembleTranscriptionResult(
@@ -1080,7 +1099,7 @@ class MultiProviderTranscriber(context: Context) {
                             agreementPercent = agreementPct,
                             totalLatencyMs = totalElapsed,
                             providerResults = results,
-                            summary = "Gold Fusion • ${speechResults.size}/${results.size} engines • ${agreementPct}% match • Judge: ${judgeId.shortLabel}",
+                            summary = "Gold Fusion • ${speechResults.size}/${results.size} engines • $agreementPct% match • Judge: ${judgeId.shortLabel}",
                             refinedSegment = refined,
                         )
                     } else {
@@ -1249,7 +1268,7 @@ class MultiProviderTranscriber(context: Context) {
     ): ProviderRawOutcome {
         val key = cfg.apiKey.trim()
         val configuredModel = cfg.resolvedModel(TranscriberProviderId.GOOGLE_GEMINI)
-        if (key.isBlank()) return ProviderRawOutcome(false, "", "Missing Gemini API key", actualModel = configuredModel)
+        if (key.isBlank()) return ProviderRawOutcome(ok = false, text = "", error = "Missing Gemini API key", actualModel = configuredModel)
         val base = cfg.resolvedBaseUrl(TranscriberProviderId.GOOGLE_GEMINI).trimEnd('/')
         val headers = mapOf("x-goog-api-key" to key)
 
@@ -1300,27 +1319,26 @@ class MultiProviderTranscriber(context: Context) {
             if (interCode in 200..299 && interCode != 202) {
                 val parsed = TranscriptConsensus.parseGeminiTranscribeResponse(interBody)
                 return if (parsed.isNotBlank()) {
-                    ProviderRawOutcome(true, parsed, "", interCode, actualModel = activeModel)
+                    ProviderRawOutcome(ok = true, text = parsed, error = "", httpCode = interCode, actualModel = activeModel)
                 } else {
-                    ProviderRawOutcome(true, "[NO_SPEECH]", "", interCode, actualModel = activeModel)
+                    ProviderRawOutcome(ok = true, text = "[NO_SPEECH]", error = "", httpCode = interCode, actualModel = activeModel)
                 }
             }
 
-            if (interCode == 400 || interCode == 404 || interCode == 410) {
-                Log.w(
-                    TAG,
-                    "Gemini '$activeModel' Interactions API returned HTTP $interCode (${extractErrorMessage(interBody)}); falling back to gemini-2.5-flash :generateContent",
-                )
-                activeModel = "gemini-2.5-flash"
-            } else {
+            if (interCode !in setOf(400, 404, 410)) {
                 return ProviderRawOutcome(
-                    false,
-                    "",
-                    "HTTP $interCode: ${extractErrorMessage(interBody)}",
-                    interCode,
+                    ok = false,
+                    text = "",
+                    error = "HTTP $interCode: ${extractErrorMessage(interBody)}",
+                    httpCode = interCode,
                     actualModel = activeModel,
                 )
             }
+            Log.w(
+                TAG,
+                "Gemini '$activeModel' Interactions API returned HTTP $interCode (${extractErrorMessage(interBody)}); falling back to gemini-2.5-flash :generateContent",
+            )
+            activeModel = "gemini-2.5-flash"
         }
 
         fun buildRequestBody(targetModel: String): String {
@@ -1400,13 +1418,13 @@ class MultiProviderTranscriber(context: Context) {
             }
         }
         if (code !in 200..299 || code == 202) {
-            return ProviderRawOutcome(false, "", "HTTP $code: ${extractErrorMessage(text)}", code, actualModel = activeModel)
+            return ProviderRawOutcome(ok = false, text = "", error = "HTTP $code: ${extractErrorMessage(text)}", httpCode = code, actualModel = activeModel)
         }
         val parsed = extractGeminiText(text)
         if (parsed.isBlank()) {
-            return ProviderRawOutcome(false, "", "Empty Gemini transcript response", code, actualModel = activeModel)
+            return ProviderRawOutcome(ok = false, text = "", error = "Empty Gemini transcript response", httpCode = code, actualModel = activeModel)
         }
-        return ProviderRawOutcome(true, parsed, "", code, actualModel = activeModel)
+        return ProviderRawOutcome(ok = true, text = parsed, error = "", httpCode = code, actualModel = activeModel)
     }
 
     /**
@@ -1421,7 +1439,7 @@ class MultiProviderTranscriber(context: Context) {
         val key = cfg.apiKey.trim()
         val model = cfg.resolvedModel(TranscriberProviderId.MUSE_AI)
         if (key.isBlank()) {
-            return ProviderRawOutcome(false, "", "Missing Meta Muse API key", actualModel = model)
+            return ProviderRawOutcome(ok = false, text = "", error = "Missing Meta Muse API key", actualModel = model)
         }
         val apiBase = normalizeOpenAiBaseUrl(cfg.resolvedBaseUrl(TranscriberProviderId.MUSE_AI))
         val endpoint = "$apiBase/asr/transcribe"
@@ -1472,13 +1490,13 @@ class MultiProviderTranscriber(context: Context) {
             body = retry.second
         }
         if (code !in 200..299 || code == 202) {
-            return ProviderRawOutcome(false, "", "HTTP $code: ${extractErrorMessage(body)}", code, actualModel = model)
+            return ProviderRawOutcome(ok = false, text = "", error = "HTTP $code: ${extractErrorMessage(body)}", httpCode = code, actualModel = model)
         }
         val parsed = TranscriptConsensus.parseMuseDiarizedText(body)
         return if (parsed.isNotBlank()) {
-            ProviderRawOutcome(true, parsed, "", code, actualModel = model)
+            ProviderRawOutcome(ok = true, text = parsed, error = "", httpCode = code, actualModel = model)
         } else {
-            ProviderRawOutcome(true, "[NO_SPEECH]", "", code, actualModel = model)
+            ProviderRawOutcome(ok = true, text = "[NO_SPEECH]", error = "", httpCode = code, actualModel = model)
         }
     }
 
@@ -1557,12 +1575,12 @@ class MultiProviderTranscriber(context: Context) {
         )
         if (code !in 200..299 || code == 202) {
             val msg = if (code == 202) "HTTP 202: NVCF job still pending" else "HTTP $code: ${extractErrorMessage(body)}"
-            return ProviderRawOutcome(false, "", msg, code, actualModel = model)
+            return ProviderRawOutcome(ok = false, text = "", error = msg, httpCode = code, actualModel = model)
         }
         val text = runCatching {
             JSONObject(body).optString("text", "").trim()
         }.getOrElse { body.trim() }
-        return ProviderRawOutcome(true, text, "", code, actualModel = model)
+        return ProviderRawOutcome(ok = true, text = text, error = "", httpCode = code, actualModel = model)
     }
 
     private suspend fun callOpenAiCompatibleAudio(
@@ -1655,7 +1673,7 @@ class MultiProviderTranscriber(context: Context) {
             body = retry.second
         }
         if (code !in 200..299) {
-            return ProviderRawOutcome(false, "", "HTTP $code: ${extractErrorMessage(body)}", code, actualModel = model)
+            return ProviderRawOutcome(ok = false, text = "", error = "HTTP $code: ${extractErrorMessage(body)}", httpCode = code, actualModel = model)
         }
         val text = parseWhisperVerboseJson(
             body = body,
@@ -1754,14 +1772,14 @@ class MultiProviderTranscriber(context: Context) {
         val (code, body) = httpPostJson(endpoint, payload, headers)
         if (code !in 200..299 || code == 202) {
             val msg = if (code == 202) "HTTP 202: async response still pending" else "HTTP $code: ${extractErrorMessage(body)}"
-            return ProviderRawOutcome(false, "", msg, code, actualModel = model)
+            return ProviderRawOutcome(ok = false, text = "", error = msg, httpCode = code, actualModel = model)
         }
         // Never leak raw chain-of-thought reasoning_content as transcript text.
-        val text = extractOpenAiChatText(body, allowReasoningFallback = false)
+        val text = extractOpenAiChatText(body)
         if (text.isBlank()) {
-            return ProviderRawOutcome(false, "", "Empty transcript response", code, actualModel = model)
+            return ProviderRawOutcome(ok = false, text = "", error = "Empty transcript response", httpCode = code, actualModel = model)
         }
-        return ProviderRawOutcome(true, text, "", code, actualModel = model)
+        return ProviderRawOutcome(ok = true, text = text, error = "", httpCode = code, actualModel = model)
     }
 
     private suspend fun callHuggingFaceAsr(
@@ -1817,10 +1835,10 @@ class MultiProviderTranscriber(context: Context) {
             body = retry.second
         }
         if (code !in 200..299) {
-            return ProviderRawOutcome(false, "", "HTTP $code: ${extractErrorMessage(body)}", code, actualModel = model)
+            return ProviderRawOutcome(ok = false, text = "", error = "HTTP $code: ${extractErrorMessage(body)}", httpCode = code, actualModel = model)
         }
         val text = extractHuggingFaceText(body)
-        return ProviderRawOutcome(true, text, "", code, actualModel = model)
+        return ProviderRawOutcome(ok = true, text = text, error = "", httpCode = code, actualModel = model)
     }
 
     private suspend fun callTextFusionJudge(
@@ -1871,7 +1889,7 @@ class MultiProviderTranscriber(context: Context) {
                         }.toString()
                     }
 
-                    var activeModel = resolvedGeminiModelOverrides[configuredModel] ?: configuredModel
+                    val activeModel = resolvedGeminiModelOverrides[configuredModel] ?: configuredModel
                     var (code, body) = httpPostJson(
                         urlStr = "$base/v1beta/models/$activeModel:generateContent",
                         jsonBody = buildJudgePayload(activeModel),
@@ -1889,12 +1907,10 @@ class MultiProviderTranscriber(context: Context) {
                             )
                             if (fbCode in 200..299 && fbCode != 202) {
                                 resolvedGeminiModelOverrides[configuredModel] = fallbackModel
-                                activeModel = fallbackModel
                                 code = fbCode
                                 body = fbBody
                                 break
                             } else if (fbCode != 404 && fbCode != 410) {
-                                activeModel = fallbackModel
                                 code = fbCode
                                 body = fbBody
                                 break
@@ -1985,7 +2001,7 @@ class MultiProviderTranscriber(context: Context) {
                         val okResp = code in 200..299 && code != 202
                         recordProviderOutcome(id, ok = okResp, httpCode = code)
                         if (okResp) {
-                            val parsed = extractOpenAiChatText(body, allowReasoningFallback = false)
+                            val parsed = extractOpenAiChatText(body)
                             if (parsed.isNotBlank()) return true to parsed
                             lastErr = "Empty fusion output"
                         } else {
@@ -2272,9 +2288,9 @@ class MultiProviderTranscriber(context: Context) {
                 ?.optJSONObject("content")
                 ?.optJSONArray("parts")
             buildString {
-                if (parts != null) {
-                    for (i in 0 until parts.length()) {
-                        val part = parts.optJSONObject(i) ?: continue
+                parts?.let {
+                    for (i in 0 until it.length()) {
+                        val part = it.optJSONObject(i) ?: continue
                         if (part.optBoolean("thought", false)) continue
                         val t = part.optString("text").orEmpty()
                         if (t.isNotBlank()) {
@@ -2289,14 +2305,13 @@ class MultiProviderTranscriber(context: Context) {
 
     private fun extractOpenAiChatText(
         responseText: String,
-        allowReasoningFallback: Boolean = false,
     ): String {
         return runCatching {
             val msg = JSONObject(responseText)
                 .optJSONArray("choices")
                 ?.optJSONObject(0)
                 ?.optJSONObject("message") ?: return@runCatching ""
-            val contentText = when (val contentObj = msg.opt("content")) {
+            when (val contentObj = msg.opt("content")) {
                 is String -> contentObj.trim()
                 is JSONArray -> buildString {
                     for (i in 0 until contentObj.length()) {
@@ -2311,13 +2326,6 @@ class MultiProviderTranscriber(context: Context) {
                 is JSONObject -> contentObj.toString().trim()
                 null -> ""
                 else -> contentObj.toString().trim()
-            }
-            if (contentText.isNotBlank()) {
-                contentText
-            } else if (allowReasoningFallback) {
-                msg.optString("reasoning_content", "").trim()
-            } else {
-                ""
             }
         }.getOrDefault("")
     }
@@ -2437,7 +2445,45 @@ class MultiProviderTranscriber(context: Context) {
         val recentContext: List<String>,
         val vadPeakProb: Float = 1.0f,
         val durationSec: Float = 0f,
-    )
+    ) {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (javaClass != other?.javaClass) return false
+            other as PreparedAudioClip
+            return cleanAsrWav.contentEquals(other.cleanAsrWav) &&
+                enhancedWavBase64 == other.enhancedWavBase64 &&
+                rmsDb == other.rmsDb &&
+                languageMode == other.languageMode &&
+                audioSystemPrompt == other.audioSystemPrompt &&
+                geminiSystemPrompt == other.geminiSystemPrompt &&
+                audioPrompt == other.audioPrompt &&
+                audioPromptNoContext == other.audioPromptNoContext &&
+                whisperPrompt == other.whisperPrompt &&
+                adaptiveHints == other.adaptiveHints &&
+                vocabularyKeywords == other.vocabularyKeywords &&
+                recentContext == other.recentContext &&
+                vadPeakProb == other.vadPeakProb &&
+                durationSec == other.durationSec
+        }
+
+        override fun hashCode(): Int {
+            var result = cleanAsrWav.contentHashCode()
+            result = 31 * result + enhancedWavBase64.hashCode()
+            result = 31 * result + rmsDb.hashCode()
+            result = 31 * result + languageMode.hashCode()
+            result = 31 * result + audioSystemPrompt.hashCode()
+            result = 31 * result + geminiSystemPrompt.hashCode()
+            result = 31 * result + audioPrompt.hashCode()
+            result = 31 * result + audioPromptNoContext.hashCode()
+            result = 31 * result + whisperPrompt.hashCode()
+            result = 31 * result + adaptiveHints.hashCode()
+            result = 31 * result + vocabularyKeywords.hashCode()
+            result = 31 * result + recentContext.hashCode()
+            result = 31 * result + vadPeakProb.hashCode()
+            result = 31 * result + durationSec.hashCode()
+            return result
+        }
+    }
 
     private data class ProviderRawOutcome(
         val ok: Boolean,
@@ -2466,8 +2512,6 @@ class MultiProviderTranscriber(context: Context) {
         private const val LEGACY_PREFS = "remote_monitor_transcriber"
         private const val LEGACY_KEY_GEMINI = "gemini_api_key"
         private const val GEMINI_TRANSCRIBE_MODEL = "gemini-3.5-transcribe"
-        private const val NVIDIA_NVCF_PARAKEET_REST_URL =
-            "https://1598d209-5e27-4d3c-8079-4751568b1081.invocation.api.nvcf.nvidia.com/v1/audio/transcriptions"
         // Bengali-capable Omni multimodal engine on the hosted NIM — routed by callNvidiaAudio
         // when Bengali-mode or Original-mode audio hits the English-only hosted parakeet.
         private const val NVIDIA_OMNI_MODEL = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
@@ -2519,12 +2563,12 @@ class MultiProviderTranscriber(context: Context) {
             "bho",
         )
 
-        private fun isWhisperLangAllowed(detectedLang: String, allowed: Set<String>): Boolean {
+        private fun isWhisperLangAllowed(detectedLang: String): Boolean {
             val norm = detectedLang.trim().lowercase()
-            if (norm in allowed) return true
+            if (norm in WHISPER_ALLOWED_BENGALI_ENGLISH_LANGS) return true
             // Strip region suffix like `bn-in` -> `bn`, `bengali-india` -> `bengali`
             val base = norm.split("-", "_").firstOrNull()?.trim().orEmpty()
-            return base in allowed || allowed.any { it.isNotBlank() && norm.startsWith(it) }
+            return base in WHISPER_ALLOWED_BENGALI_ENGLISH_LANGS || WHISPER_ALLOWED_BENGALI_ENGLISH_LANGS.any { it.isNotBlank() && norm.startsWith(it) }
             // Prefix match for variants like `bengali` vs `bengali (india)`
         }
 
@@ -2547,7 +2591,7 @@ class MultiProviderTranscriber(context: Context) {
                 suggested,
                 "gemini-2.5-flash",
                 "gemini-3.5-flash-lite",
-            ).distinct().filter { !it.equals(requestedModel.trim(), ignoreCase = true) }
+            ).asSequence().distinct().filter { !it.equals(requestedModel.trim(), ignoreCase = true) }.toList()
         }
 
         internal fun isThinkingControlModel(model: String): Boolean {
@@ -2609,7 +2653,7 @@ class MultiProviderTranscriber(context: Context) {
             clipRmsDb: Float,
         ): String {
             val detectedLang = detectedLanguage.trim().lowercase()
-            val langAllowed = isWhisperLangAllowed(detectedLang, WHISPER_ALLOWED_BENGALI_ENGLISH_LANGS)
+            val langAllowed = isWhisperLangAllowed(detectedLang)
 
             if (segments.isNotEmpty()) {
                 val keptTexts = ArrayList<String>(segments.size)
@@ -2750,14 +2794,14 @@ class MultiProviderTranscriber(context: Context) {
 
         /**
          * Cleans a raw LLM translation reply into a single-line parenthetical-safe
-         * English subline; blank when the reply is unusable (empty, [NO_SPEECH],
+         * English subline; blank when the reply is unusable (empty, "NO_SPEECH",
          * quoted wrapper only, or contains no Latin letters).
          */
         internal fun cleanEnglishTranslation(raw: String): String {
             var t = raw.trim()
             if (t.isEmpty() || t.contains("[NO_SPEECH]", ignoreCase = true)) return ""
             // Keep the first non-empty line; judges sometimes append explanations below.
-            t = t.lines().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+            t = t.lines().asSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
             if ((t.startsWith("\"") && t.endsWith("\"")) || (t.startsWith("'") && t.endsWith("'"))) {
                 if (t.length >= 2) t = t.substring(1, t.length - 1).trim()
             }
@@ -2909,7 +2953,7 @@ class MultiProviderTranscriber(context: Context) {
 
             if (ordered.size <= 1 || cooldownUntilMs.isEmpty()) return ordered
             val nonCooled = ordered.filter { (cooldownUntilMs[it] ?: 0L) <= nowMs }
-            return if (nonCooled.isNotEmpty()) nonCooled else ordered
+            return nonCooled.ifEmpty { ordered }
         }
     }
 }

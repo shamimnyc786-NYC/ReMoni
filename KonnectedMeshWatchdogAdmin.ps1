@@ -1,8 +1,9 @@
 <#
 .SYNOPSIS
-    Konnected Mesh Watchdog v3.4 (Gold Standard - Port 8765 Only)
+    Konnected Mesh Watchdog v3.5 (Gold Standard - Port 8765 Only + Auto TCP/5555 + scrcpy 4.0+)
     Elevated Self-Healing ADB / Tailscale Watchdog with Sole-Host Enforcement
-    (100.80.120.118), Tailscale-Only IPv4 Routing, Deploy Lockouts, and StrictMode Safety.
+    (100.80.120.118), Dynamic Wireless-ADB -> :5555 Promotion, Tailscale-Only IPv4 Routing,
+    Deploy Lockouts, scrcpy 4.0+ Mirroring, and StrictMode Safety.
 #>
 #Requires -Version 5.1
 [CmdletBinding()]
@@ -108,7 +109,7 @@ try {
 if (-not $script:MutexOwned) {
     if (-not $Headless.IsPresent) {
         Add-Type -AssemblyName System.Windows.Forms
-        [System.Windows.Forms.MessageBox]::Show("Konnected Mesh Watchdog v3.4 (Admin) is already running.", "Already Running", "OK", "Information") | Out-Null
+        [System.Windows.Forms.MessageBox]::Show("Konnected Mesh Watchdog v3.5 (Admin) is already running.", "Already Running", "OK", "Information") | Out-Null
     }
     if ($script:AppMutex) { try { $script:AppMutex.Dispose() } catch {} }
     if ($isInteractivePaste) { return } else { exit 0 }
@@ -146,14 +147,15 @@ $DiagJson = Join-Path $DiagDir "AGENT_LIVE_DIAGNOSTICS.json"
 $LockFile = Join-Path $env:TEMP "adb_deploy.lock"
 
 function Get-ToolPath([string]$name, [string[]]$fallbacks) {
+    foreach ($f in $fallbacks) { if (Test-Path $f) { return $f } }
     $cmd = Get-Command $name -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
-    foreach ($f in $fallbacks) { if (Test-Path $f) { return $f } }
     return $null
 }
 
-$TsExe  = Get-ToolPath "tailscale" @("C:\Program Files\Tailscale\tailscale.exe", "C:\Program Files (x86)\Tailscale\tailscale.exe")
-$AdbExe = Get-ToolPath "adb" @("$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe", "C:\platform-tools\adb.exe")
+$TsExe     = Get-ToolPath "tailscale" @("C:\Program Files\Tailscale\tailscale.exe", "C:\Program Files (x86)\Tailscale\tailscale.exe")
+$AdbExe    = Get-ToolPath "adb" @("$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe", "C:\platform-tools\adb.exe", "C:\Tools\scrcpy\adb.exe")
+$ScrcpyExe = Get-ToolPath "scrcpy" @("C:\Tools\scrcpy\scrcpy.exe", "C:\scrcpy\scrcpy.exe")
 
 function Save-Config([string]$root) {
     try {
@@ -189,6 +191,7 @@ $sync = [hashtable]::Synchronized(@{
     Headless              = $Headless.IsPresent
     TsExe                 = $TsExe
     AdbExe                = $AdbExe
+    ScrcpyExe             = $ScrcpyExe
     DiagMd                = $DiagMd
     DiagJson              = $DiagJson
     AdminLogFile          = $AdminLogFile
@@ -458,59 +461,118 @@ $WorkerBlock = {
         return @{ Active = $false; Reason = "Clear" }
     }
 
+    function Get-ActiveAdbSerials {
+        $list = New-Object System.Collections.Generic.List[string]
+        $res = Invoke-Cmd $sync.AdbExe @("devices", "-l") 5000
+        if ($res.Ok -and $res.StdOut) {
+            foreach ($line in ($res.StdOut -split "`r?`n")) {
+                if ($line -match '^\s*(\S+)\s+device(\s|$)') {
+                    $list.Add($Matches[1].Trim())
+                }
+            }
+        }
+        return $list.ToArray()
+    }
+
     function Test-AdbTargetState([string]$target) {
         $res   = Invoke-Cmd $sync.AdbExe @("-s", $target, "get-state") 3000
         $state = $res.StdOut.Trim()
         return @{ Healthy = ($res.Ok -and $state -eq "device"); State = if ($state) { $state } else { $res.Out } }
     }
 
-    function Repair-PrimaryTarget([string]$target, [string[]]$candidateIps, [bool]$allowHeal, [bool]$deployLocked) {
-        $probe = Test-AdbTargetState $target
-        if ($probe.Healthy) { return @{ Target = $target; Healthy = $true; Action = "OK"; Note = "get-state=device" } }
-        if (-not $allowHeal) { return @{ Target = $target; Healthy = $false; Action = "MonitorOnly"; Note = "Probe failed ($($probe.State)); self-heal paused" } }
-        if ($deployLocked) { return @{ Target = $target; Healthy = $false; Action = "DeferredLockout"; Note = "Probe failed ($($probe.State)); paused by deploy lock" } }
+    function Promote-DynamicSerialTo5555([string]$dynamicSerial, [string]$baseIp, [int]$targetPort = 5555) {
+        $canonical = "${baseIp}:${targetPort}"
+        Write-StructuredLog "HEAL" "AdbTcp5555" "Promoting dynamic ADB endpoint $dynamicSerial -> $canonical (adb tcpip $targetPort)..."
+        $rTcp = Invoke-Cmd $sync.AdbExe @("-s", $dynamicSerial, "tcpip", "$targetPort") 5000
+        if (-not $rTcp.Ok) {
+            Write-StructuredLog "WARN" "AdbTcp5555" "adb -s $dynamicSerial tcpip $targetPort failed: $($rTcp.Out)"
+            return $false
+        }
 
-        $targetParts = $target -split ":"
-        $baseIp = $targetParts[0]; $portStr = if ($targetParts.Count -gt 1) { $targetParts[1] } else { "5555" }
-        $endpointsToTry = New-Object System.Collections.Generic.List[string]
-        $endpointsToTry.Add($target)
-        foreach ($cip in $candidateIps) {
-            if (Test-Ipv4Literal $cip) {
-                $candEndpoint = "${cip}:$portStr"
-                if (-not $endpointsToTry.Contains($candEndpoint)) { $endpointsToTry.Add($candEndpoint) }
+        Start-Sleep -Milliseconds 2200
+        for ($i = 1; $i -le 3; $i++) {
+            [void](Invoke-Cmd $sync.AdbExe @("connect", $canonical) 3500)
+            Start-Sleep -Milliseconds 800
+            if ((Test-AdbTargetState $canonical).Healthy) {
+                # Only drop the old dynamic transport AFTER :5555 is confirmed healthy
+                [void](Invoke-Cmd $sync.AdbExe @("disconnect", $dynamicSerial) 2500)
+                Write-StructuredLog "HEAL" "AdbTcp5555" "Promoted $dynamicSerial -> $canonical and disconnected stale dynamic port."
+                return $true
             }
         }
 
-        $backoffs = @(2, 5)
-        for ($attempt = 1; $attempt -le $backoffs.Count; $attempt++) {
-            Write-StructuredLog "WARN" "AdbHeal" "Target $target failed get-state ('$($probe.State)'). Backoff attempt $attempt/2..."
-            foreach ($ep in $endpointsToTry) { [void](Invoke-Cmd $sync.AdbExe @("connect", $ep) 3000) }
-            Start-Sleep -Seconds $backoffs[$attempt - 1]
-            if ((Get-DeploymentLockStatus).Active) { return @{ Target = $target; Healthy = $false; Action = "DeferredLockout"; Note = "Paused mid-recovery by deploy lock" } }
-            foreach ($ep in $endpointsToTry) {
-                if ((Test-AdbTargetState $ep).Healthy) {
-                    $sync.HealCount++
-                    Write-StructuredLog "HEAL" "AdbHeal" "Recovered via $ep on connect attempt $attempt."
-                    return @{ Target = $target; Healthy = $true; Action = "ConnectAttempt$attempt"; Note = "Recovered via $ep (#$attempt)" }
+        Write-StructuredLog "WARN" "AdbTcp5555" "Could not verify $canonical after tcpip $targetPort; preserving $dynamicSerial."
+        return $false
+    }
+
+    function Repair-PrimaryTarget([string]$target, [string[]]$attachedSerials, [bool]$allowHeal, [bool]$deployLocked) {
+        $targetParts = $target -split ":"
+        $baseIp  = $targetParts[0]
+        $portInt = if ($targetParts.Count -gt 1 -and ($targetParts[1] -as [int])) { [int]$targetParts[1] } else { 5555 }
+        $canonical = "${baseIp}:${portInt}"
+
+        # 1. Already healthy on canonical :5555
+        $probe = Test-AdbTargetState $canonical
+        if ($probe.Healthy) {
+            # Clean up any leftover dynamic port for the SAME IP if :5555 is already active
+            if ($allowHeal -and (-not $deployLocked)) {
+                $sameIpDynamics = @($attachedSerials | Where-Object { $_ -like "${baseIp}:*" -and $_ -ne $canonical })
+                foreach ($dyn in $sameIpDynamics) {
+                    [void](Invoke-Cmd $sync.AdbExe @("disconnect", $dyn) 2500)
+                    Write-StructuredLog "HEAL" "AdbTcp5555" "Pruned duplicate dynamic endpoint $dyn (already healthy on $canonical)."
                 }
             }
+            return @{ Target = $canonical; ActiveSerial = $canonical; Healthy = $true; Action = "OK"; Note = "get-state=device" }
         }
 
-        if ((Get-DeploymentLockStatus).Active) { return @{ Target = $target; Healthy = $false; Action = "DeferredLockout"; Note = "Paused before disconnect by deploy lock" } }
-        Write-StructuredLog "WARN" "AdbHeal" "All connect attempts failed for $baseIp. Issuing adb disconnect + reconnect..."
-        foreach ($ep in $endpointsToTry) { [void](Invoke-Cmd $sync.AdbExe @("disconnect", $ep) 3000) }
-        Start-Sleep -Milliseconds 1000
-        foreach ($ep in $endpointsToTry) { [void](Invoke-Cmd $sync.AdbExe @("connect", $ep) 3000) }
-        Start-Sleep -Milliseconds 1500
-        foreach ($ep in $endpointsToTry) {
-            if ((Test-AdbTargetState $ep).Healthy) {
-                $sync.HealCount++
-                Write-StructuredLog "HEAL" "AdbHeal" "Recovered via $ep after disconnect + reconnect."
-                return @{ Target = $target; Healthy = $true; Action = "DisconnectReconnect"; Note = "Recovered via $ep (disconnect+reconnect)" }
+        # 2. Check if THIS EXACT IP is already attached on a dynamic Wireless Debugging port (e.g. :39743 / :38169)
+        $dynamicForSameIp = @($attachedSerials | Where-Object { $_ -like "${baseIp}:*" -and $_ -ne $canonical } | Select-Object -First 1)
+        if ($dynamicForSameIp.Count -gt 0) {
+            $dynSerial = $dynamicForSameIp[0]
+            if ($allowHeal -and (-not $deployLocked) -and (Can-Heal "tcpip5555_$baseIp") -and (Test-CooldownReady "tcpip5555_cd_$baseIp" 45)) {
+                $promoted = Promote-DynamicSerialTo5555 -dynamicSerial $dynSerial -baseIp $baseIp -targetPort $portInt
+                Record-HealResult "tcpip5555_$baseIp" $promoted
+                if ($promoted) {
+                    return @{ Target = $canonical; ActiveSerial = $canonical; Healthy = $true; Action = "PromotedTcp5555"; Note = "Switched $dynSerial -> $canonical" }
+                }
+            }
+            # Even if promotion is paused/cooling down, recognize the live dynamic transport instead of triggering a disconnect storm
+            if ((Test-AdbTargetState $dynSerial).Healthy) {
+                return @{ Target = $canonical; ActiveSerial = $dynSerial; Healthy = $true; Action = "DynamicPortActive"; Note = "Attached on $dynSerial (pending :$portInt switch)" }
             }
         }
-        Write-StructuredLog "ERROR" "AdbHeal" "Target $target still unreachable after disconnect + reconnect."
-        return @{ Target = $target; Healthy = $false; Action = "Failed"; Note = "Unreachable" }
+
+        if (-not $allowHeal) { return @{ Target = $canonical; ActiveSerial = $null; Healthy = $false; Action = "MonitorOnly"; Note = "Probe failed ($($probe.State)); self-heal paused" } }
+        if ($deployLocked)   { return @{ Target = $canonical; ActiveSerial = $null; Healthy = $false; Action = "DeferredLockout"; Note = "Probe failed ($($probe.State)); paused by deploy lock" } }
+
+        # 3. Strictly target ONLY this device's IP — NEVER try other peers (e.g. emulator 100.124.29.114)
+        $backoffs = @(2, 5)
+        for ($attempt = 1; $attempt -le $backoffs.Count; $attempt++) {
+            Write-StructuredLog "WARN" "AdbHeal" "Target $canonical failed get-state ('$($probe.State)'). Backoff attempt $attempt/2..."
+            [void](Invoke-Cmd $sync.AdbExe @("connect", $canonical) 3000)
+            Start-Sleep -Seconds $backoffs[$attempt - 1]
+            if ((Get-DeploymentLockStatus).Active) { return @{ Target = $canonical; ActiveSerial = $null; Healthy = $false; Action = "DeferredLockout"; Note = "Paused mid-recovery by deploy lock" } }
+            if ((Test-AdbTargetState $canonical).Healthy) {
+                $sync.HealCount++
+                Write-StructuredLog "HEAL" "AdbHeal" "Recovered $canonical on connect attempt $attempt."
+                return @{ Target = $canonical; ActiveSerial = $canonical; Healthy = $true; Action = "ConnectAttempt$attempt"; Note = "Recovered $canonical (#$attempt)" }
+            }
+        }
+
+        if ((Get-DeploymentLockStatus).Active) { return @{ Target = $canonical; ActiveSerial = $null; Healthy = $false; Action = "DeferredLockout"; Note = "Paused before disconnect by deploy lock" } }
+        Write-StructuredLog "WARN" "AdbHeal" "Connect attempts failed for $canonical. Issuing adb disconnect + reconnect..."
+        [void](Invoke-Cmd $sync.AdbExe @("disconnect", $canonical) 3000)
+        Start-Sleep -Milliseconds 1000
+        [void](Invoke-Cmd $sync.AdbExe @("connect", $canonical) 3000)
+        Start-Sleep -Milliseconds 1500
+        if ((Test-AdbTargetState $canonical).Healthy) {
+            $sync.HealCount++
+            Write-StructuredLog "HEAL" "AdbHeal" "Recovered $canonical after disconnect + reconnect."
+            return @{ Target = $canonical; ActiveSerial = $canonical; Healthy = $true; Action = "DisconnectReconnect"; Note = "Recovered $canonical (disconnect+reconnect)" }
+        }
+
+        Write-StructuredLog "ERROR" "AdbHeal" "Target $canonical still unreachable (rebooted without Wireless Debugging / :5555 closed)."
+        return @{ Target = $canonical; ActiveSerial = $null; Healthy = $false; Action = "Failed"; Note = "Unreachable" }
     }
 
     function Get-IdeHealth {
@@ -549,7 +611,6 @@ $WorkerBlock = {
         if (-not $sync.FirewallReady) { [void](Ensure-TailscaleFirewallRules) }
 
         $tsSelfIp = "N/A"; $magicDns = "Unknown"; $onlinePeerCount = 0; $totalPeerCount = 0
-        $allIpv4Candidates  = New-Object System.Collections.Generic.List[string]
         $soleHostPeerOnline = $false
         $soleHost8765       = $false
 
@@ -590,7 +651,6 @@ $WorkerBlock = {
                         $peerRelay = [string](Get-SafeProp $peer "Relay" "direct")
                         $peerIpv4s = @((Get-SafeProp $peer "TailscaleIPs" @()) | Where-Object { Test-Ipv4Literal $_ })
                         $ip4       = if ($peerIpv4s.Count -gt 0) { $peerIpv4s[0] } else { $null }
-                        foreach ($cand in $peerIpv4s) { if (-not $allIpv4Candidates.Contains($cand)) { $allIpv4Candidates.Add($cand) } }
 
                         $online = [bool](Get-SafeProp $peer "Online" $false)
                         if ($online) { $onlinePeerCount++ }
@@ -623,13 +683,14 @@ $WorkerBlock = {
         }
 
         if ($sync.AdbExe) {
+            $attachedSnapshot = Get-ActiveAdbSerials
             $primaryFailCount = 0
             $primaryTotal     = @($sync.PrimaryTargets).Count
 
             foreach ($t in @($sync.PrimaryTargets)) {
-                $tr = Repair-PrimaryTarget -target $t -candidateIps $allIpv4Candidates.ToArray() -allowHeal $allowHeal -deployLocked $lock.Active
+                $tr = Repair-PrimaryTarget -target $t -attachedSerials $attachedSnapshot -allowHeal $allowHeal -deployLocked $lock.Active
                 if (-not $tr.Healthy) { $primaryFailCount++; $issues.Add("Primary ADB target $t unhealthy: $($tr.Note)") }
-                elseif ($tr.Action -ne "OK") { $heals.Add("Recovered $t ($($tr.Action))") }
+                elseif ($tr.Action -ne "OK") { $heals.Add("Target $t -> $($tr.Note)") }
             }
 
             if ($primaryTotal -gt 0 -and $primaryFailCount -eq $primaryTotal) {
@@ -677,9 +738,8 @@ $WorkerBlock = {
                     $ipOut   = (Invoke-Cmd $sync.AdbExe @("-s", $serial, "shell", "ip -4 -o addr show dev tun0 2>/dev/null || ip -4 -o addr show | grep -E 'tun[0-9]|tailscale'") 3500).StdOut
                     $tsMatch = [regex]::Match($ipOut, '100\.\d+\.\d+\.\d+')
                     $devIp   = if ($tsMatch.Success) { $tsMatch.Value } elseif ($isEmu) { "10.0.2.16 (Emu)" } else { "No Tailscale IP" }
-                    if ($tsMatch.Success -and (-not $allIpv4Candidates.Contains($tsMatch.Value))) { $allIpv4Candidates.Add($tsMatch.Value) }
 
-                    $isDesignatedSoleHost = ($serial -eq "$soleHost`:5555") -or ($ipOut -match [regex]::Escape($soleHost))
+                    $isDesignatedSoleHost = ($serial -like "${soleHost}:*") -or ($ipOut -match [regex]::Escape($soleHost))
 
                     $sockOut = (Invoke-Cmd $sync.AdbExe @("-s", $serial, "shell", "ss -tln 2>/dev/null || netstat -tln 2>/dev/null") 3500).StdOut
                     $has8765 = ($sockOut -match ":8765\b") -or ($isDesignatedSoleHost -and (Test-TcpFast $soleHost 8765 500))
@@ -688,6 +748,7 @@ $WorkerBlock = {
                     $psLines     = @($psOut -split "`r?`n" | Where-Object { $_.Trim() -ne "" })
                     $procCount   = $psLines.Count
                     $hostRunning = @($psLines | Where-Object { $_ -match "(^|\s)$([regex]::Escape($hostPkg))($|\s)" }).Count -gt 0
+                    $adbPortTag  = if ($serial -match ":5555$") { "TCP:5555" } elseif ($serial -match ":(\d+)$") { "TCP:$($Matches[1])" } else { "USB/EMU" }
                     $adbNote     = if ($isDesignatedSoleHost) { "SOLE-HOST | Procs=$procCount" } else { "NON-HOST | Procs=$procCount" }
 
                     if ($isEmu -and $serial -like "emulator-*") {
@@ -743,7 +804,7 @@ $WorkerBlock = {
                     }
 
                     $adbs.Add([PSCustomObject]@{ Serial = $serial; Model = $model; IsEmu = $isEmu; IsSoleHost = $isDesignatedSoleHost; IP = $devIp; Listening8765 = $has8765; Procs = $procCount; Note = $adbNote })
-                    $rows.Add(@("$model ($serial)", "ADB", $devIp, "ATTACHED", $(if ($has8765) { "LISTENING" } else { "none" }), "USB/TCP", $adbNote))
+                    $rows.Add(@("$model ($serial)", "ADB", $devIp, "ATTACHED", $(if ($has8765) { "LISTENING" } else { "none" }), $adbPortTag, $adbNote))
                 }
             }
         }
@@ -775,7 +836,7 @@ $WorkerBlock = {
         $sync.KpiIdeColor  = if ($ideOk) { "Green" } else { "Amber" }
 
         $sb = New-Object System.Text.StringBuilder
-        [void]$sb.AppendLine("# Konnected / RemoteMonitor - Live AI Agent Diagnostics (v3.4 Admin Sole-Host / Port 8765 Only)")
+        [void]$sb.AppendLine("# Konnected / RemoteMonitor - Live AI Agent Diagnostics (v3.5 Admin Sole-Host / Auto TCP:5555 / Port 8765 Only)")
         [void]$sb.AppendLine(('- **Generated:** {0}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')))
         [void]$sb.AppendLine(('- **Sole Host Policy:** Enforced (`{0}` is the sole host; Port 8765 only; Port 8766 disabled)' -f $soleHost))
         [void]$sb.AppendLine(('- **Sole Host Port 8765:** `8765={0}` (PeerOnline={1})' -f $soleHost8765, $soleHostPeerOnline))
@@ -783,6 +844,7 @@ $WorkerBlock = {
         [void]$sb.AppendLine(('- **Tailscale Firewall (5555/8765 + P2P 41641):** `{0}` (Interface: `{1}`)' -f $sync.FirewallReady, $sync.TailscaleInterface))
         [void]$sb.AppendLine(('- **Workstation Tailscale IP:** `{0}` | **MagicDNS:** `{1}`' -f $tsSelfIp, $magicDns))
         [void]$sb.AppendLine(('- **Primary ADB Targets:** `{0}` (Dual-Fail Streak: {1}/3)' -f ($sync.PrimaryTargets -join ', '), $sync.BothTargetsFailStreak))
+        [void]$sb.AppendLine(('- **scrcpy Binary:** `{0}`' -f $(if ($sync.ScrcpyExe) { $sync.ScrcpyExe } else { "Not Found" })))
         [void]$sb.AppendLine(('- **Self-Heal Actions This Cycle:** {0} (Session Total: {1})' -f $heals.Count, $sync.HealCount))
         [void]$sb.AppendLine("")
         [void]$sb.AppendLine("## 1. Tailscale Mesh Peers")
@@ -805,7 +867,7 @@ $WorkerBlock = {
             generated = (Get-Date -Format "o"); elevated = $true; soleHostEnforced = $true; soleHostIp = $soleHost
             soleHostPort8765Open = $soleHost8765; deployLockActive = $sync.DeployLockActive; deployLockReason = $sync.DeployLockReason
             firewallReady = $sync.FirewallReady; tailscaleInterface = $sync.TailscaleInterface; primaryTargets = $sync.PrimaryTargets
-            workstationIp = $tsSelfIp; magicDns = $magicDns; peers = $peers; adb = $adbs; ide = $ide; issues = $issues; totalHeals = $sync.HealCount
+            workstationIp = $tsSelfIp; magicDns = $magicDns; scrcpyExe = $sync.ScrcpyExe; peers = $peers; adb = $adbs; ide = $ide; issues = $issues; totalHeals = $sync.HealCount
         } | ConvertTo-Json -Depth 5
         Write-AtomicFile $sync.DiagJson $jsonObj
 
@@ -842,7 +904,9 @@ $WorkerBlock = {
                 if (Test-TcpFast $ipOnly 5555 500) { [void](Invoke-Cmd $sync.AdbExe @("connect", $t) 3000) }
             }
             $devOut  = (Invoke-Cmd $sync.AdbExe @("devices") 5000).StdOut
-            $serials = @($devOut -split "`r?`n" | Where-Object { $_ -match "\tdevice$" } | ForEach-Object { ($_ -split "\t")[0].Trim() })
+            # Prefer canonical :5555 or emulator-* transports before dynamic ports
+            $serials = @($devOut -split "`r?`n" | Where-Object { $_ -match "\tdevice$" } | ForEach-Object { ($_ -split "\t")[0].Trim() } |
+                Sort-Object { if ($_ -match ":5555$" -or $_ -like "emulator-*") { 0 } else { 1 } })
             $doneHw  = New-Object System.Collections.Generic.HashSet[string]
 
             foreach ($s in $serials) {
@@ -851,7 +915,7 @@ $WorkerBlock = {
                 if ([string]::IsNullOrWhiteSpace($hwId)) { $hwId = $s }
                 if ($doneHw.Contains($hwId)) { continue }
                 $ipOut      = Invoke-Cmd $sync.AdbExe @("-s", $s, "shell", "ip -4 -o addr show dev tun0 2>/dev/null || ip -4 -o addr show | grep -E 'tun[0-9]|tailscale'") 3000
-                $isSoleHost = ($s -eq "$soleHost`:5555") -or ($ipOut.StdOut -match [regex]::Escape($soleHost))
+                $isSoleHost = ($s -like "${soleHost}:*") -or ($ipOut.StdOut -match [regex]::Escape($soleHost))
 
                 if (-not $isEmu -and $isSoleHost) {
                     if ($hostApk) {
@@ -879,6 +943,21 @@ $WorkerBlock = {
         Run-ScanAndHeal $sync.SelfHealEnabled
     }
 
+    function Run-PromoteTcp5555([string]$requestedSerial) {
+        if (-not $sync.AdbExe) { Write-StructuredLog "ERROR" "AdbTcp5555" "adb.exe not found."; return }
+        $attached = Get-ActiveAdbSerials
+        if (-not [string]::IsNullOrWhiteSpace($requestedSerial) -and $requestedSerial -match '^(\d+\.\d+\.\d+\.\d+):(\d+)$' -and $Matches[2] -ne "5555") {
+            [void](Promote-DynamicSerialTo5555 -dynamicSerial $requestedSerial -baseIp $Matches[1] -targetPort 5555)
+        } else {
+            foreach ($s in $attached) {
+                if ($s -match '^(\d+\.\d+\.\d+\.\d+):(\d+)$' -and $Matches[2] -ne "5555") {
+                    [void](Promote-DynamicSerialTo5555 -dynamicSerial $s -baseIp $Matches[1] -targetPort 5555)
+                }
+            }
+        }
+        Run-ScanAndHeal $sync.SelfHealEnabled
+    }
+
     function Run-CrossPing {
         foreach ($p in @($sync.DetectedPeers | Where-Object { $_.Online -and $_.IP })) {
             if ($sync.TsExe) {
@@ -895,10 +974,11 @@ $WorkerBlock = {
 
     try {
         switch ($Action) {
-            "Scan"      { Run-ScanAndHeal $sync.SelfHealEnabled }
-            "ForceHeal" { $sync.CircuitBreaker.Clear(); $sync.Cooldowns.Clear(); $sync.FirewallReady = $false; Run-ScanAndHeal $true }
-            "Deploy"    { Run-Deploy $ExtraParam }
-            "CrossPing" { Run-CrossPing }
+            "Scan"           { Run-ScanAndHeal $sync.SelfHealEnabled }
+            "ForceHeal"      { $sync.CircuitBreaker.Clear(); $sync.Cooldowns.Clear(); $sync.FirewallReady = $false; Run-ScanAndHeal $true }
+            "Deploy"         { Run-Deploy $ExtraParam }
+            "CrossPing"      { Run-CrossPing }
+            "PromoteTcp5555" { Run-PromoteTcp5555 ([string]$ExtraParam) }
         }
     } catch {
         Write-StructuredLog "ERROR" "Worker" "Worker exception (line $($_.InvocationInfo.ScriptLineNumber)): $($_.Exception.Message)"
@@ -929,6 +1009,32 @@ function Start-Worker([string]$action, $extra = $null) {
     $script:CurrentPS = $ps; $script:CurrentAR = $ps.BeginInvoke()
 }
 
+function Launch-ScrcpyForSerial([string]$serial, [string]$label) {
+    if (-not $sync.ScrcpyExe -or (-not (Test-Path $sync.ScrcpyExe))) {
+        [System.Windows.Forms.MessageBox]::Show("scrcpy.exe not found (expected C:\Tools\scrcpy\scrcpy.exe or in PATH).", "scrcpy Missing", "OK", "Warning") | Out-Null
+        return
+    }
+    if ([string]::IsNullOrWhiteSpace($serial)) {
+        [System.Windows.Forms.MessageBox]::Show("No attached ADB device found to mirror.", "No ADB Device", "OK", "Information") | Out-Null
+        return
+    }
+    $title = if ($label) { "scrcpy 4.0+ | $label ($serial)" } else { "scrcpy 4.0+ | $serial" }
+    $scrcpyArgs = @(
+        "-s", $serial,
+        "--max-size=1080",
+        "--max-fps=30",
+        "--video-bit-rate=4M",
+        "--keep-active",
+        "--window-title=`"$title`""
+    )
+    try {
+        Start-Process -FilePath $sync.ScrcpyExe -ArgumentList $scrcpyArgs -WorkingDirectory (Split-Path -Parent $sync.ScrcpyExe) | Out-Null
+        $sync.StatusText = "Launched scrcpy 4.0+ for $serial"
+    } catch {
+        [System.Windows.Forms.MessageBox]::Show("Failed to launch scrcpy: $($_.Exception.Message)", "scrcpy Error", "OK", "Error") | Out-Null
+    }
+}
+
 #region WinForms UI
 $bgMain  = [System.Drawing.Color]::FromArgb(15, 18, 24); $bgPanel = [System.Drawing.Color]::FromArgb(24, 28, 37)
 $bgCard  = [System.Drawing.Color]::FromArgb(30, 35, 46); $bgInput = [System.Drawing.Color]::FromArgb(19, 22, 30)
@@ -944,13 +1050,13 @@ $fontKpi   = New-Object System.Drawing.Font("Segoe UI", 10.5, [System.Drawing.Fo
 $fontMono  = New-Object System.Drawing.Font("Cascadia Mono", 9)
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "Konnected Mesh Watchdog v3.4 [ADMIN] - Sole Host $SoleHostIp (Port 8765 Only)"
-$form.Size = New-Object System.Drawing.Size(1300, 800); $form.MinimumSize = New-Object System.Drawing.Size(1020, 620)
+$form.Text = "Konnected Mesh Watchdog v3.5 [ADMIN] - Sole Host $SoleHostIp (Port 8765 Only)"
+$form.Size = New-Object System.Drawing.Size(1340, 810); $form.MinimumSize = New-Object System.Drawing.Size(1080, 620)
 $form.StartPosition = "CenterScreen"; $form.BackColor = $bgMain; $form.ForeColor = $fgText; $form.Font = $fontUI
 
 $header = New-Object System.Windows.Forms.Panel; $header.Dock = "Top"; $header.Height = 52; $header.BackColor = $bgPanel; $form.Controls.Add($header)
-$lblTitle = New-Object System.Windows.Forms.Label; $lblTitle.Text = "KONNECTED MESH WATCHDOG v3.4 [ADMIN]  |  Sole Host: $SoleHostIp (Port 8765)"; $lblTitle.Font = $fontTitle; $lblTitle.ForeColor = $fgText; $lblTitle.AutoSize = $true; $lblTitle.Location = New-Object System.Drawing.Point(14, 14); $header.Controls.Add($lblTitle)
-$lblStatus = New-Object System.Windows.Forms.Label; $lblStatus.Text = "Starting..."; $lblStatus.Font = $fontBold; $lblStatus.ForeColor = [System.Drawing.Color]::FromArgb(88, 166, 255); $lblStatus.AutoSize = $true; $lblStatus.Anchor = "Top, Right"; $lblStatus.Location = New-Object System.Drawing.Point(820, 18); $header.Controls.Add($lblStatus)
+$lblTitle = New-Object System.Windows.Forms.Label; $lblTitle.UseMnemonic = $false; $lblTitle.Text = "KONNECTED MESH WATCHDOG v3.5 [ADMIN]  |  Sole Host: $SoleHostIp (Port 8765)"; $lblTitle.Font = $fontTitle; $lblTitle.ForeColor = $fgText; $lblTitle.AutoSize = $true; $lblTitle.Location = New-Object System.Drawing.Point(14, 14); $header.Controls.Add($lblTitle)
+$lblStatus = New-Object System.Windows.Forms.Label; $lblStatus.UseMnemonic = $false; $lblStatus.Text = "Starting..."; $lblStatus.Font = $fontBold; $lblStatus.ForeColor = [System.Drawing.Color]::FromArgb(88, 166, 255); $lblStatus.AutoSize = $false; $lblStatus.TextAlign = "MiddleRight"; $lblStatus.Width = 520; $lblStatus.Height = 24; $lblStatus.Anchor = "Top, Right"; $lblStatus.Location = New-Object System.Drawing.Point(($form.ClientSize.Width - 534), 14); $header.Controls.Add($lblStatus)
 
 $kpiPanel = New-Object System.Windows.Forms.TableLayoutPanel; $kpiPanel.Dock = "Top"; $kpiPanel.Height = 64; $kpiPanel.ColumnCount = 6; $kpiPanel.RowCount = 1; $kpiPanel.BackColor = $bgMain; $kpiPanel.Padding = New-Object System.Windows.Forms.Padding(12, 6, 12, 4)
 for ($i = 0; $i -lt 6; $i++) { [void]$kpiPanel.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::Percent, 16.66))) }
@@ -958,8 +1064,8 @@ $form.Controls.Add($kpiPanel)
 
 function New-KpiCard($title) {
     $p = New-Object System.Windows.Forms.Panel; $p.Dock = "Fill"; $p.BackColor = $bgCard; $p.Margin = New-Object System.Windows.Forms.Padding(4, 0, 4, 0)
-    $t = New-Object System.Windows.Forms.Label; $t.Text = $title; $t.ForeColor = $fgMuted; $t.Font = New-Object System.Drawing.Font("Segoe UI", 8, [System.Drawing.FontStyle]::Bold); $t.Location = New-Object System.Drawing.Point(10, 6); $t.AutoSize = $true
-    $v = New-Object System.Windows.Forms.Label; $v.Text = "..."; $v.ForeColor = $fgText; $v.Font = $fontKpi; $v.Location = New-Object System.Drawing.Point(10, 24); $v.AutoSize = $true
+    $t = New-Object System.Windows.Forms.Label; $t.UseMnemonic = $false; $t.Text = $title; $t.ForeColor = $fgMuted; $t.Font = New-Object System.Drawing.Font("Segoe UI", 8, [System.Drawing.FontStyle]::Bold); $t.Location = New-Object System.Drawing.Point(10, 6); $t.AutoSize = $true
+    $v = New-Object System.Windows.Forms.Label; $v.UseMnemonic = $false; $v.Text = "..."; $v.ForeColor = $fgText; $v.Font = $fontKpi; $v.Location = New-Object System.Drawing.Point(10, 24); $v.AutoSize = $true
     $p.Controls.AddRange(@($t, $v)); return @{ Panel = $p; Value = $v }
 }
 
@@ -970,13 +1076,14 @@ $kpiPanel.Controls.Add($cardLock.Panel, 3, 0); $kpiPanel.Controls.Add($cardIde.P
 
 $toolbar = New-Object System.Windows.Forms.FlowLayoutPanel; $toolbar.Dock = "Top"; $toolbar.Height = 46; $toolbar.BackColor = $bgMain; $toolbar.Padding = New-Object System.Windows.Forms.Padding(12, 6, 12, 6); $form.Controls.Add($toolbar)
 function New-Btn($text, $color, $w = 130) {
-    $b = New-Object System.Windows.Forms.Button; $b.Text = $text; $b.Width = $w; $b.Height = 32; $b.FlatStyle = "Flat"; $b.FlatAppearance.BorderSize = 0
+    $b = New-Object System.Windows.Forms.Button; $b.UseMnemonic = $false; $b.Text = $text; $b.Width = $w; $b.Height = 32; $b.FlatStyle = "Flat"; $b.FlatAppearance.BorderSize = 0
     $b.BackColor = $color; $b.ForeColor = [System.Drawing.Color]::White; $b.Font = $fontBold; $b.Cursor = "Hand"; $b.Margin = New-Object System.Windows.Forms.Padding(0, 0, 7, 0); return $b
 }
-$btnScan = New-Btn "Scan Now" $cBlue 96; $btnSelfHeal = New-Btn ("Self-Heal: ON ({0}s)" -f $IntervalSeconds) $cGreen 148; $btnForceHeal = New-Btn "Force Heal All" $cAmber 114
-$btnToggleLck = New-Btn "Toggle Deploy Lock" $cAmber 142; $btnDeploy = New-Btn "Deploy APKs" $cTeal 108; $btnCrossPing = New-Btn "Cross-Ping" $cAmber 96
-$btnCopyAgent = New-Btn "Copy AI Prompt" $cPurp 126; $btnOpenLogs = New-Btn "Admin Logs" $bgPanel 98; $btnTray = New-Btn "Hide to Tray" $bgPanel 102
-$toolbar.Controls.AddRange(@($btnScan, $btnSelfHeal, $btnForceHeal, $btnToggleLck, $btnDeploy, $btnCrossPing, $btnCopyAgent, $btnOpenLogs, $btnTray))
+$btnScan = New-Btn "Scan Now" $cBlue 90; $btnSelfHeal = New-Btn ("Self-Heal: ON ({0}s)" -f $IntervalSeconds) $cGreen 142; $btnForceHeal = New-Btn "Force Heal All" $cAmber 108
+$btnPromote5555 = New-Btn "Lock TCP:5555" $cBlue 112; $btnMirror = New-Btn "Mirror (scrcpy)" $cTeal 116
+$btnToggleLck = New-Btn "Deploy Lock" $cAmber 98; $btnDeploy = New-Btn "Deploy APKs" $cTeal 102; $btnCrossPing = New-Btn "Cross-Ping" $cAmber 90
+$btnCopyAgent = New-Btn "Copy AI Prompt" $cPurp 118; $btnOpenLogs = New-Btn "Admin Logs" $bgPanel 92; $btnTray = New-Btn "Tray" $bgPanel 64
+$toolbar.Controls.AddRange(@($btnScan, $btnSelfHeal, $btnForceHeal, $btnPromote5555, $btnMirror, $btnToggleLck, $btnDeploy, $btnCrossPing, $btnCopyAgent, $btnOpenLogs, $btnTray))
 
 $split = New-Object System.Windows.Forms.SplitContainer; $split.Dock = "Fill"; $split.Orientation = "Horizontal"; $split.SplitterDistance = 260; $split.BackColor = $bgMain; $form.Controls.Add($split); $split.BringToFront()
 
@@ -985,8 +1092,48 @@ $grid.EnableHeadersVisualStyles = $false; $grid.ColumnHeadersDefaultCellStyle.Ba
 $grid.DefaultCellStyle.BackColor = $bgInput; $grid.DefaultCellStyle.ForeColor = $fgText; $grid.DefaultCellStyle.SelectionBackColor = [System.Drawing.Color]::FromArgb(40, 70, 115)
 $grid.RowHeadersVisible = $false; $grid.AllowUserToAddRows = $false; $grid.ReadOnly = $true; $grid.SelectionMode = "FullRowSelect"; $grid.AutoSizeColumnsMode = "Fill"
 try { $dblProp = $grid.GetType().GetProperty("DoubleBuffered", [System.Reflection.BindingFlags]::Instance -bor [System.Reflection.BindingFlags]::NonPublic); if ($dblProp) { $dblProp.SetValue($grid, $true, $null) } } catch {}
-@("Device / Node", "Source", "Tailscale IP", "Online", "Port 8765 (Host)", "ADB 5555", "Notes / Issues") | ForEach-Object { [void]$grid.Columns.Add($_, $_) }
+@("Device / Node", "Source", "Tailscale IP", "Online", "Port 8765 (Host)", "ADB Port", "Notes / Issues") | ForEach-Object { [void]$grid.Columns.Add($_, $_) }
 $split.Panel1.Controls.Add($grid)
+
+function Resolve-SelectedAdbSerial {
+    $selectedIp = $null; $selectedSerial = $null; $selectedLabel = $null
+    if ($grid.SelectedRows.Count -gt 0) {
+        $row = $grid.SelectedRows[0]
+        $nodeText = [string]$row.Cells[0].Value
+        $srcText  = [string]$row.Cells[1].Value
+        $ipText   = [string]$row.Cells[2].Value
+        if ($srcText -eq "ADB" -and $nodeText -match '\(([^)]+)\)$') {
+            $selectedSerial = $Matches[1]
+            $selectedLabel  = ($nodeText -replace '\s*\([^)]+\)$', '').Trim()
+        } elseif ($ipText -match '^100\.\d+\.\d+\.\d+$') {
+            $selectedIp = $ipText
+            $selectedLabel = $nodeText
+        }
+    }
+    if (-not $selectedSerial) {
+        $targetIp = if ($selectedIp) { $selectedIp } else { $SoleHostIp }
+        $matchAdb = @($sync.DetectedAdb | Where-Object { $_.IP -eq $targetIp -or $_.Serial -like "${targetIp}:*" } | Select-Object -First 1)
+        if ($matchAdb.Count -gt 0) {
+            $selectedSerial = $matchAdb[0].Serial
+            $selectedLabel  = $matchAdb[0].Model
+        } elseif (@($sync.DetectedAdb).Count -gt 0) {
+            $selectedSerial = $sync.DetectedAdb[0].Serial
+            $selectedLabel  = $sync.DetectedAdb[0].Model
+        }
+    }
+    return @{ Serial = $selectedSerial; Label = $selectedLabel }
+}
+
+$gridMenu = New-Object System.Windows.Forms.ContextMenuStrip
+[void]$gridMenu.Items.Add("Mirror Selected Device (scrcpy 4.0+)", $null, {
+    $sel = Resolve-SelectedAdbSerial
+    Launch-ScrcpyForSerial -serial $sel.Serial -label $sel.Label
+})
+[void]$gridMenu.Items.Add("Promote Selected to TCP :5555", $null, {
+    $sel = Resolve-SelectedAdbSerial
+    Start-Worker "PromoteTcp5555" $sel.Serial
+})
+$grid.ContextMenuStrip = $gridMenu
 
 $tabs = New-Object System.Windows.Forms.TabControl; $tabs.Dock = "Fill"; $split.Panel2.Controls.Add($tabs)
 $tabLog = New-Object System.Windows.Forms.TabPage; $tabLog.Text = "Live Self-Heal & Admin Watchdog Log"; $tabLog.BackColor = $bgInput
@@ -998,9 +1145,10 @@ $tabs.TabPages.AddRange(@($tabLog, $tabAgent))
 $trayMenu = New-Object System.Windows.Forms.ContextMenuStrip
 [void]$trayMenu.Items.Add("Open Watchdog", $null, { $form.Show(); $form.WindowState = "Normal"; $form.Activate() })
 [void]$trayMenu.Items.Add("Scan Now", $null, { Start-Worker "Scan" })
+[void]$trayMenu.Items.Add("Lock All Dynamic Ports -> :5555", $null, { Start-Worker "PromoteTcp5555" "" })
 [void]$trayMenu.Items.Add("Exit", $null, { $form.Close() })
 $tray = New-Object System.Windows.Forms.NotifyIcon; $tray.Icon = [System.Drawing.SystemIcons]::Shield
-$tray.Text = ("Konnected Watchdog v3.4 [ADMIN] - $SoleHostIp").Substring(0, [Math]::Min(63, ("Konnected Watchdog v3.4 [ADMIN] - $SoleHostIp").Length))
+$tray.Text = ("Konnected Watchdog v3.5 [ADMIN] - $SoleHostIp").Substring(0, [Math]::Min(63, ("Konnected Watchdog v3.5 [ADMIN] - $SoleHostIp").Length))
 $tray.ContextMenuStrip = $trayMenu; $tray.Visible = $true
 $tray.Add_DoubleClick({ $form.Show(); $form.WindowState = "Normal"; $form.Activate() })
 
@@ -1025,6 +1173,8 @@ $uiTimer.Add_Tick({
             $idx = $grid.Rows.Add($r)
             if ($r[4] -in @("OPEN", "LISTENING")) { $grid.Rows[$idx].Cells[4].Style.ForeColor = [System.Drawing.Color]::LightGreen }
             elseif ($r[4] -eq "CLOSED" -and $r[3] -eq "ONLINE") { $grid.Rows[$idx].Cells[4].Style.ForeColor = [System.Drawing.Color]::Salmon }
+            if ($r[5] -eq "TCP:5555" -or $r[5] -eq "OPEN") { $grid.Rows[$idx].Cells[5].Style.ForeColor = [System.Drawing.Color]::LightGreen }
+            elseif ($r[5] -like "TCP:*") { $grid.Rows[$idx].Cells[5].Style.ForeColor = [System.Drawing.Color]::Khaki }
             if ($r[3] -eq "OFFLINE") { $grid.Rows[$idx].Cells[3].Style.ForeColor = [System.Drawing.Color]::Salmon }
         }
         $grid.ResumeLayout()
@@ -1040,7 +1190,11 @@ $uiTimer.Add_Tick({
 $uiTimer.Start()
 
 $watchTimer = New-Object System.Windows.Forms.Timer; $watchTimer.Interval = ($IntervalSeconds * 1000); $watchTimer.Add_Tick({ Start-Worker "Scan" }); $watchTimer.Start()
-$btnScan.Add_Click({ Start-Worker "Scan" }); $btnForceHeal.Add_Click({ Start-Worker "ForceHeal" }); $btnCrossPing.Add_Click({ Start-Worker "CrossPing" })
+$btnScan.Add_Click({ Start-Worker "Scan" })
+$btnForceHeal.Add_Click({ Start-Worker "ForceHeal" })
+$btnPromote5555.Add_Click({ Start-Worker "PromoteTcp5555" "" })
+$btnMirror.Add_Click({ $sel = Resolve-SelectedAdbSerial; Launch-ScrcpyForSerial -serial $sel.Serial -label $sel.Label })
+$btnCrossPing.Add_Click({ Start-Worker "CrossPing" })
 $btnToggleLck.Add_Click({
     if (Test-Path $sync.LockFile) { Remove-Item -Path $sync.LockFile -Force -ErrorAction SilentlyContinue; $sync.StatusText = "Cleared manual deploy lockfile." }
     else { [System.IO.File]::WriteAllText($sync.LockFile, "ManualLock $(Get-Date -Format 'o')", (New-Object System.Text.UTF8Encoding($false))); $sync.StatusText = "Created manual deploy lockfile (180s TTL)." }
@@ -1073,8 +1227,8 @@ $form.Add_FormClosing({
 # SIG # Begin signature block
 # MIIFsAYJKoZIhvcNAQcCoIIFoTCCBZ0CAQExDzANBglghkgBZQMEAgEFADB5Bgor
 # BgEEAYI3AgEEoGswaTA0BgorBgEEAYI3AgEeMCYCAwEAAAQQH8w7YFlLCE63JNLG
-# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCCK/MLspj1Gj4WJ
-# kH1u9Tpj8h3jeqiMxKPPztA6RONoGKCCAxwwggMYMIICAKADAgECAhAX0RPNTP1X
+# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCDxcxTEZhfWMjSl
+# KjvQ/jeNpxj9O5UrokbPKt3MYZob/KCCAxwwggMYMIICAKADAgECAhAX0RPNTP1X
 # iEFMlYaJNqsqMA0GCSqGSIb3DQEBCwUAMCQxIjAgBgNVBAMMGVNoYW1pbSBMb2Nh
 # bCBDb2RlIFNpZ25pbmcwHhcNMjYxMTI3MDcyNjA1WhcNMzYxMTI3MDczNjA1WjAk
 # MSIwIAYDVQQDDBlTaGFtaW0gTG9jYWwgQ29kZSBTaWduaW5nMIIBIjANBgkqhkiG
@@ -1095,11 +1249,11 @@ $form.Add_FormClosing({
 # ZSBTaWduaW5nAhAX0RPNTP1XiEFMlYaJNqsqMA0GCWCGSAFlAwQCAQUAoIGEMBgG
 # CisGAQQBgjcCAQwxCjAIoAKAAKECgAAwGQYJKoZIhvcNAQkDMQwGCisGAQQBgjcC
 # AQQwHAYKKwYBBAGCNwIBCzEOMAwGCisGAQQBgjcCARUwLwYJKoZIhvcNAQkEMSIE
-# IBH9J7LE/cgzHSaL5+ydIoD9RVXbD5tMG6lcj/G9jPTRMA0GCSqGSIb3DQEBAQUA
-# BIIBAA/oelipe13EX06HwPwznZ9dEJjE1oIdUF/OzzNl6zckXDef6iTAsnHj1B7N
-# SI921RocHzEs9OMhs7xn+NoaqZgmvNoo57gutGiRa/PZhVpIF4hoG7toEVqrbK0H
-# lDOj2XA/lxRZoDGqH8LIlOLkR5Q8dEgmXG1F6PeUbkor8vWU00wld/AqkODU3Hdx
-# h2VVFtjlxqy61UcEtZqUpTGnP5eqwS0d4LlvmL7OFQXJGlx2uKZe+tnlzPtZeVtj
-# cf8cO4Bfaohb7Ob73+4UYV5XI++bXDI4EsWY2PV2UdCC1vs/uU6RyHf2fwtjL74a
-# gFEgFybOGOJJT3svgFnk5jmeOJg=
+# IMNRawJwZe11mNeKRm5Z6epKdCtffOYOj/BgwlcTpy79MA0GCSqGSIb3DQEBAQUA
+# BIIBAE+b1QKpCWH5Rldsf9eqOo2OizXcg522KE7zHLpdA/R9jFVJ3W19VvVOB63V
+# yksLHO0yuJbRKS9yaXS6u+jSfmNEP3qAlwUvB8z9G4k83BTGzku/eg7kRSpooXlH
+# c56RB0KahfeW7b6RV6n2zzojiZI910yCxvUFN2vEkyPQwbPY+P9Vgp1Xo74+iUvO
+# mhqknJojLo16V8VSO7zTcrtrBU44DAPsWrAC/CSH3iwrspwKRx2qKjBujpto4mBL
+# 3oOnEhjxkx68GY5tq8vfV76P+MLNyb55XvBpejJz+TeNXcKK9aKPwrsmxa1bWSV8
+# uPDvo9ljfWWf7YUWGUR6Nj0HU8I=
 # SIG # End signature block

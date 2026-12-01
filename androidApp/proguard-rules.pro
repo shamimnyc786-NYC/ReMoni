@@ -28,4 +28,8 @@
 # Keep Android service/activity entrypoints referenced from manifest
 -keep class com.shamim.remotemonitor.App { *; }
 -keep class com.shamim.remotemonitor.MainActivity { *; }
--keep class com.shamim.remotemonitor.host.HostForegroundService { *; }
+-keep class com.shamim.remotemonitor.host.HostMonitorService { *; }
+-keep class com.shamim.remotemonitor.host.KonnectedKeepAliveAccessibilityService { *; }
+-keep class com.shamim.remotemonitor.host.KonnectedDeviceAdminReceiver { *; }
+-keep class com.shamim.remotemonitor.host.BootCompletedReceiver { *; }
+-keep class com.shamim.remotemonitor.host.PowerBroadcastReceiver { *; }
