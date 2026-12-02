@@ -218,6 +218,7 @@ class SceneVisionAnalyzer(appContext: Context? = null) {
     fun analyzeEglFrame(
         inputImage: InputImage,
         bitmap: Bitmap,
+        isMoving: Boolean = false,
         encoderWidth: Int,
         encoderHeight: Int,
         onComplete: () -> Unit,
@@ -227,7 +228,7 @@ class SceneVisionAnalyzer(appContext: Context? = null) {
         try {
             exec.execute {
                 try {
-                    processBitmap(bitmap, isMoving = false, elapsedNowMs = elapsedNowMs, encoderWidth = encoderWidth, encoderHeight = encoderHeight)
+                    processBitmap(bitmap, isMoving = isMoving, elapsedNowMs = elapsedNowMs, encoderWidth = encoderWidth, encoderHeight = encoderHeight)
                 } catch (e: Throwable) {
                     Log.w(TAG, "EGL Vision frame error: ${e.message}")
                 } finally {
@@ -335,6 +336,16 @@ class SceneVisionAnalyzer(appContext: Context? = null) {
         encoderHeight: Int = bitmap.height,
     ) {
         val t0Ms = android.os.SystemClock.elapsedRealtime()
+
+        // Gate neural vision passes on static scenes: reuse existing tracks/snapshot
+        if (!isMoving) {
+            val existingSnap = latestSnapshot
+            if (existingSnap != null && (elapsedNowMs - existingSnap.timestampMs <= 10_000L)) {
+                latestSnapshot = existingSnap.copy(timestampMs = elapsedNowMs)
+                return
+            }
+        }
+
         ensureClients()
         val tPrefilterMs = android.os.SystemClock.elapsedRealtime()
         val captureToBitmapMs = tPrefilterMs - t0Ms

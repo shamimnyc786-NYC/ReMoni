@@ -20,7 +20,11 @@ sqldelight {
 kotlin {
     android {
         namespace = "com.shamim.remotemonitor.shared"
-        compileSdk = providers.gradleProperty("sdk.compileSdk").get().toInt()
+        compileSdk {
+            version = release(37) {
+                minorApiLevel = 1
+            }
+        }
         minSdk = providers.gradleProperty("sdk.minSdk").get().toInt()
 
         compilerOptions {

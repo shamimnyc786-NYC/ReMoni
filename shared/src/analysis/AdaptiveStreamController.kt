@@ -155,7 +155,7 @@ class AdaptiveStreamController(
     private val warmTempC: Float = 39.0f,
     private val hotTempC: Float = 42.0f,
     private val criticalTempC: Float = 45.0f,
-    private val thermalHysteresisC: Float = 1.5f,
+    private val thermalHysteresisC: Float = 2.5f,
     private val lowBatteryPercent: Int = 20,
     private val criticalBatteryPercent: Int = 10,
     private val thermalRecoveryHoldMs: Long = 15_000L,

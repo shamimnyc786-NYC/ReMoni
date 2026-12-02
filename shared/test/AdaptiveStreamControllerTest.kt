@@ -421,4 +421,102 @@ class AdaptiveStreamControllerTest {
         )
         assertEquals(StreamQuality.MEDIUM.cameraMaxWidth, manualChange.cameraMaxWidth)
     }
+
+    @Test
+    fun chargingBypassesBatteryCapsAndMaintainsFullQuality() {
+        val controller = AdaptiveStreamController()
+
+        // Critical battery level (5%) but charging == true
+        val chargingProfile = controller.evaluate(
+            AdaptiveStreamInputs(
+                requestedQuality = StreamQuality.HIGH,
+                rttMs = 20L,
+                transport = TransportKind.WIFI,
+                batteryTempC = 32f,
+                batteryPercent = 5,
+                isCharging = true,
+                nowMs = 1_000L,
+            ),
+        )
+        assertFalse(chargingProfile.audioPriorityOnly)
+        assertFalse(chargingProfile.skipHeavyVisionPasses)
+        assertEquals(30, chargingProfile.h264Fps)
+        assertEquals(StreamQuality.HIGH.cameraMaxWidth, chargingProfile.cameraMaxWidth)
+    }
+
+    @Test
+    fun samsungSiopThermalStageHysteresisTransitionsWithoutCameraRestart() {
+        val controller = AdaptiveStreamController(
+            warmTempC = 39.0f,
+            hotTempC = 42.0f,
+            criticalTempC = 45.0f,
+            thermalHysteresisC = 2.5f,
+            thermalRecoveryHoldMs = 15_000L,
+        )
+
+        // SIOP S1: headroom >= 0.75 or LIGHT status -> sheds ML passes and preview draw, video quality untouched
+        val s1 = controller.evaluate(
+            AdaptiveStreamInputs(
+                requestedQuality = StreamQuality.HIGH,
+                thermalHeadroom = 0.76f,
+                thermalStatus = "LIGHT",
+                batteryTempC = 36f,
+                nowMs = 1_000L,
+            ),
+        )
+        assertEquals(1, s1.thermalStage)
+        assertTrue(s1.skipHeavyVisionPasses)
+        assertFalse(s1.previewEnabled)
+        assertEquals(30, s1.h264Fps) // Video FPS intact in S1
+
+        // SIOP S2: MODERATE status -> in-place bitrate scaling & FPS cap 20
+        val s2 = controller.evaluate(
+            AdaptiveStreamInputs(
+                requestedQuality = StreamQuality.HIGH,
+                thermalHeadroom = 0.86f,
+                thermalStatus = "MODERATE",
+                batteryTempC = 38f,
+                nowMs = 2_000L,
+            ),
+        )
+        assertEquals(2, s2.thermalStage)
+        assertTrue(s2.h264Fps <= 20)
+
+        // SIOP S3: SEVERE status -> frame pacing cap 15
+        val s3 = controller.evaluate(
+            AdaptiveStreamInputs(
+                requestedQuality = StreamQuality.HIGH,
+                thermalHeadroom = 0.96f,
+                thermalStatus = "SEVERE",
+                batteryTempC = 41f,
+                nowMs = 3_000L,
+            ),
+        )
+        assertEquals(3, s3.thermalStage)
+        assertTrue(s3.h264Fps <= 15)
+
+        // Headroom drops slightly into hysteresis band before hold window elapses -> stage held
+        val heldS3 = controller.evaluate(
+            AdaptiveStreamInputs(
+                requestedQuality = StreamQuality.HIGH,
+                thermalHeadroom = 0.88f,
+                thermalStatus = "LIGHT",
+                batteryTempC = 38f,
+                nowMs = 5_000L,
+            ),
+        )
+        assertEquals(3, heldS3.thermalStage)
+
+        // After thermalRecoveryHoldMs (15s), stage steps down smoothly S3 -> S2 -> S1
+        val steppedDown = controller.evaluate(
+            AdaptiveStreamInputs(
+                requestedQuality = StreamQuality.HIGH,
+                thermalHeadroom = 0.70f,
+                thermalStatus = "NONE",
+                batteryTempC = 34f,
+                nowMs = 20_000L,
+            ),
+        )
+        assertEquals(2, steppedDown.thermalStage)
+    }
 }

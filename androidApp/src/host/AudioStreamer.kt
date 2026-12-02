@@ -75,6 +75,13 @@ class AudioStreamer(
     var lastFrameElapsedMs: Long = 0L
         private set
 
+    @Volatile
+    private var activeViewersCount: Int = 0
+
+    fun setActiveViewers(count: Int) {
+        activeViewersCount = count.coerceAtLeast(0)
+    }
+
     fun snapshotPreRollPcm(): ShortArray = prePostRingBuffer.snapshotPreRoll()
 
     fun start(): Pair<Boolean, String> {

@@ -730,4 +730,47 @@ class HostServerAndTelemetryTest {
             server.stop()
         }
     }
+
+    @Test
+    fun hostServerTriggersKeyFrameRequestOnClientConnected() {
+        val startedLatch = CountDownLatch(1)
+        val keyFrameLatch = CountDownLatch(1)
+        val boundPort = AtomicInteger(-1)
+
+        val server = HostServer(
+            onClientConnected = {},
+            onClientDisconnected = {},
+            onCommandReceived = { cmd -> WireMessage.CommandAck(cmd.id, cmd.action, true, "ok", 0L) },
+            onInitialSnapshot = { null },
+            onKeyFrameRequested = { keyFrameLatch.countDown() },
+            pairingTokenProvider = { "123456" },
+        )
+
+        try {
+            server.start(preferredPort = 0, onStarted = { port ->
+                boundPort.set(port)
+                startedLatch.countDown()
+            })
+            assertTrue(startedLatch.await(5, TimeUnit.SECONDS))
+
+            Socket("127.0.0.1", boundPort.get()).use { client ->
+                client.soTimeout = 5_000
+                val input = DataInputStream(BufferedInputStream(client.getInputStream()))
+                val output = DataOutputStream(BufferedOutputStream(client.getOutputStream()))
+
+                val challengeFrame = assertNotNull(FrameSocket.readFrame(input))
+                val challenge = assertIs<WireMessage.AuthChallenge>(WireCodec.decodeMessage(challengeFrame.payload))
+                val hmac = AuthHandshake.computeHmacHex("123456", challenge.nonce)
+                FrameSocket.writeMessage(output, WireMessage.AuthResponse(hmac))
+
+                val authFrame = assertNotNull(FrameSocket.readFrame(input))
+                val authResult = assertIs<WireMessage.AuthResult>(WireCodec.decodeMessage(authFrame.payload))
+                assertTrue(authResult.authenticated)
+
+                assertTrue(keyFrameLatch.await(3, TimeUnit.SECONDS), "Expected keyframe request on viewer attach")
+            }
+        } finally {
+            server.stop()
+        }
+    }
 }

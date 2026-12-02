@@ -58,7 +58,7 @@ object HardwareCodecSelector {
             if (lowLatencyNameHint) score += 50
             if (hwAccel) score += 40
             if (adaptive) score += 10
-            if (lowerName.startsWith("c2.qti.") || lowerName.startsWith("c2.exynos.") || lowerName.startsWith("c2.sec.")) {
+            if (lowerName.startsWith("c2.qti.") || lowerName.startsWith("c2.exynos.") || lowerName.startsWith("c2.sec.") || lowerName.startsWith("omx.exynos.")) {
                 score += 20
             }
 
@@ -72,6 +72,9 @@ object HardwareCodecSelector {
         }
 
         val winner = candidates.maxByOrNull { it.first }?.second
+        if (winner == null) {
+            Log.w(TAG, "No hardware decoder found for mime=$mimeType")
+        }
         Log.i(
             TAG,
             "Decoder selection mime=$mimeType winner=${winner?.codecName ?: "NONE"} " +
@@ -109,7 +112,9 @@ object HardwareCodecSelector {
             if (supportsIntraRefresh) score += 50
             if (preferredProfile != null) score += 30
             if (supportsCbr) score += 15
-            if (lowerName.startsWith("c2.exynos.") || lowerName.startsWith("c2.sec.") || lowerName.startsWith("c2.qti.")) {
+            if (lowerName.startsWith("c2.exynos.") || lowerName.startsWith("omx.exynos.")) {
+                score += 40
+            } else if (lowerName.startsWith("c2.sec.") || lowerName.startsWith("c2.qti.")) {
                 score += 20
             }
 
@@ -124,6 +129,13 @@ object HardwareCodecSelector {
         }
 
         val winner = candidates.maxByOrNull { it.first }?.second
+        if (winner == null) {
+            Log.w(TAG, "WARNING: No hardware encoder found for mime=$mimeType; VPU acceleration unavailable")
+        } else if (!winner.isHardwareAccelerated) {
+            Log.w(TAG, "WARNING: Software encoder fallback selected for mime=$mimeType: ${winner.codecName}")
+        } else {
+            Log.i(TAG, "Hardware encoder selected for mime=$mimeType: ${winner.codecName} (Exynos/HwAccel)")
+        }
         Log.i(
             TAG,
             "Encoder selection mime=$mimeType winner=${winner?.codecName ?: "NONE"} " +

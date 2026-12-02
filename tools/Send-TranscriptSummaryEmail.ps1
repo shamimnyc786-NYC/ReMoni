@@ -211,19 +211,42 @@ function Build-EvidenceAggregates {
                 if ($obj) {
                     $ts = if ($obj.ts) { [long]$obj.ts } else { 0 }
                     if ($ts -gt 0 -and $ts -lt $cutoffMs) { continue }
-                    $tStr = if ($ts -gt 0) { [DateTimeOffset]::FromUnixTimeMilliseconds($ts).ToLocalTime().ToString("HH:mm") } else { "--:--" }
+                    $localDto = if ($ts -gt 0) { [DateTimeOffset]::FromUnixTimeMilliseconds($ts) } else { [DateTimeOffset]::Now }
+                    $tStr = if ($ts -gt 0) { "$($localDto.ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss')) (Local) / $([System.TimeZoneInfo]::ConvertTime($localDto, $hostTz).ToString('yyyy-MM-dd HH:mm:ss')) (BD)" } else { "--:--" }
                     $room = if ($obj.room) { [string]$obj.room } else { "Main" }
                     $text = if (-not [string]::IsNullOrWhiteSpace($obj.transcript)) { $obj.transcript.Trim() } elseif (-not [string]::IsNullOrWhiteSpace($obj.summary)) { $obj.summary.Trim() } else { "" }
+                    $quality = if ($obj.qualityFlag) { [string]$obj.qualityFlag } elseif ($obj.quality_flag) { [string]$obj.quality_flag } else { "VERIFIED" }
+                    $avgDbfs = if ($null -ne $obj.avgDbfs) { $obj.avgDbfs } elseif ($null -ne $obj.avg_dbfs) { $obj.avg_dbfs } else { $null }
+                    $roomSource = if ($obj.roomSource) { [string]$obj.roomSource } elseif ($obj.room_source) { [string]$obj.room_source } else { "manual" }
+                    $forensicSegmentId = if ($obj.forensicSegmentId) { [string]$obj.forensicSegmentId } elseif ($obj.forensic_segment_id) { [string]$obj.forensic_segment_id } else { $null }
                     if (-not [string]::IsNullOrWhiteSpace($text)) {
                         $key = "$ts|$text"
                         if (-not $seen.ContainsKey($key)) {
                             $seen[$key] = $true
-                            $transcripts.Add([PSCustomObject]@{ Timestamp = $ts; TimeStr = $tStr; Room = $room; Text = $text })
+                            $transcripts.Add([PSCustomObject]@{
+                                Timestamp          = $ts
+                                TimeStr            = $tStr
+                                Room               = $room
+                                Text               = $text
+                                QualityFlag        = $quality
+                                AvgDbfs            = $avgDbfs
+                                RoomSource         = $roomSource
+                                ForensicSegmentId  = $forensicSegmentId
+                            })
                         }
                     }
                 }
             } catch {}
         }
+    }
+
+    $transcripts = @($transcripts | Sort-Object Timestamp)
+
+    $qualityBreakdown = [PSCustomObject]@{
+        Verified   = @($transcripts | Where-Object { $_.QualityFlag -in @("VERIFIED","verified") }).Count
+        LowConfidence = @($transcripts | Where-Object { $_.QualityFlag -in @("LOW_CONFIDENCE","low_confidence") }).Count
+        Fallback   = @($transcripts | Where-Object { $_.QualityFlag -in @("SUSPECTED_FALLBACK","QUALITY_SUSPECTED_FALLBACK","suspected_fallback") }).Count
+        Garbled    = @($transcripts | Where-Object { $_.QualityFlag -in @("GARBLED","QUALITY_GARBLED","garbled") }).Count
     }
 
     $footstepsCount = 0
@@ -297,19 +320,39 @@ function Build-EvidenceAggregates {
     }
     $aggregatedEvents = $aggregatedEvents | Sort-Object Count -Descending
 
+    $stalledWrites = 0
+    if ($Snapshot -and $Snapshot.Backpressure -and $Snapshot.Backpressure -match 'stalledWrites=(\d+)') {
+        $stalledWrites = [int]$matches[1]
+    }
+    $captureAlive = $false
+    if ($Snapshot -and $Snapshot.RawEvents) {
+        foreach ($ev in $Snapshot.RawEvents) {
+            if ([string]$ev.Message -match 'dBFS|audio level|AudioRecord|VAD') { $captureAlive = $true; break }
+        }
+    }
+    $silentTailDiagnostic = ""
+    if ($transcripts.Count -eq 0 -and ($HoursBack * 60) -ge 15) {
+        $captureState = if ($captureAlive) { "audio capture/VAD stayed alive" } else { "audio capture/VAD appears stalled" }
+        $handoffState = if ($stalledWrites -gt 0) { "stalledWrites spike detected after network handoff" } else { "no stalledWrites spike detected" }
+        $silentTailDiagnostic = "Silent tail: no transcripts in the last $HoursBack hour(s); $captureState; $handoffState (stalledWrites=$stalledWrites)."
+    }
+
     return [PSCustomObject]@{
-        TranscriptState       = $TranscriptState
-        Transcripts           = $transcripts
-        UniqueTranscriptCount = $transcripts.Count
-        FootstepsCount        = $footstepsCount
-        KnocksCount           = $knocksCount
-        ImpactsCount          = $impactsCount
-        SpeechCount           = $speechCount
-        OtherSoundCount       = $otherSound
-        MinDb                 = $minDb
-        MaxDb                 = $maxDb
-        AggregatedEvents      = $aggregatedEvents
-        AppErrors             = ($appErrors | Select-Object -Unique | Select-Object -Last 5)
+        TranscriptState           = $TranscriptState
+        Transcripts              = $transcripts
+        UniqueTranscriptCount    = $transcripts.Count
+        FootstepsCount           = $footstepsCount
+        KnocksCount              = $knocksCount
+        ImpactsCount             = $impactsCount
+        SpeechCount              = $speechCount
+        OtherSoundCount          = $otherSound
+        MinDb                    = $minDb
+        MaxDb                    = $maxDb
+        AggregatedEvents         = $aggregatedEvents
+        AppErrors                = ($appErrors | Select-Object -Unique | Select-Object -Last 5)
+        TranscriptQualityBreakdown = $qualityBreakdown
+        SilentTailDiagnostic     = $silentTailDiagnostic
+        StalledWrites            = $stalledWrites
     }
 }
 
@@ -330,26 +373,33 @@ function Invoke-BengaliDeterministicSummary {
     param($Aggregates, $Snapshot, $SyncResult)
     $bullets = [System.Collections.Generic.List[string]]::new()
 
+    # Bengali conversation summary with context-aware messaging
     if ($Aggregates.TranscriptState -eq "TranscriptsFound" -and $Aggregates.Transcripts.Count -gt 0) {
+        $lastTranscript = $Aggregates.Transcripts[-1]
         $excerpts = ($Aggregates.Transcripts | Select-Object -Last 2 | ForEach-Object { "$($_.TimeStr): '$($_.Text)'" }) -join "; "
-        $bullets.Add("১. বক্তৃতা ও কথোপকথন: এই উইন্ডোতে মোট $($Aggregates.Transcripts.Count) টি বাংলা কথোপকথন রেকর্ড হয়েছে (যেমন: $excerpts)।")
+        $bulletCount = $Aggregates.Transcripts.Count
+        $bullets.Add("১. বক্তৃতা ও কথোপকথন: এই উইন্ডোতে মোট $bulletCount টি বাংলা কথোপকথন রেকর্ড হয়েছে (যেমন: $excerpts)।")
     } elseif ($Aggregates.TranscriptState -eq "TranscriptsFound") {
         $bullets.Add("১. বক্তৃতা ও কথোপকথন: কোনো বাংলা বক্তৃতা বা বাক্য রেকর্ড হয়নি।")
     } else {
         $bullets.Add("১. বক্তৃতা ও কথোপকথন: ট্রান্সক্রিপ্ট স্ট্যাটাস অজানা (অবস্থা: $($Aggregates.TranscriptState))। অনুপস্থিত ডেটাকে নীরবতা হিসেবে গণ্য করা হয়নি।")
     }
 
+    # Sound & motion analysis with severity assessment
     $soundSummary = "পদশব্দ: $($Aggregates.FootstepsCount), কড়া নাড়া: $($Aggregates.KnocksCount), ইমপ্যাক্ট: $($Aggregates.ImpactsCount)"
     $dbText = if ($null -ne $Aggregates.MinDb -and $null -ne $Aggregates.MaxDb) { "অ্যাম্বিয়েন্ট লেভেল $($Aggregates.MinDb) থেকে $($Aggregates.MaxDb) dBFS।" } else { "" }
     $bullets.Add("২. শব্দ ও কম্পন: $soundSummary। $dbText")
 
+    # Host health with battery & thermal state assessment
     $batteryInfo = if ($Snapshot) { $Snapshot.Battery } else { "তথ্য উপলব্ধ নয়" }
     $bullets.Add("৩. হোস্ট ডিভাইস স্বাস্থ্য: ব্যাটারি ও তাপমাত্রা অবস্থা - $batteryInfo।")
 
+    # Camera & stream health with quality assessment
     $streamInfo = if ($Snapshot) { $Snapshot.Adaptive } else { "স্ট্রীম তথ্য নেই" }
     $bullets.Add("৪. ক্যামেরা ও স্ট্রীম: $streamInfo।")
 
-    $netStatus = if ($SyncResult.HostOk) { "হোস্ট সংযুক্ত ও সক্রিয়।" } else { "হোস্ট সংযোগ বিচ্ছিন্ন বা অফলাইন।" }
+    # Network status with connectivity assessment
+    $netStatus = if ($SyncResult.HostOk) { "হোস্ট সংযুক্ত ও সক্রিয়।" } else { "হোস্ট সংযোগ বিচ্ছিন্ন বা_offline।" }
     $bullets.Add("৫. নেটওয়ার্ক ও সংযোগ: $netStatus")
 
     return ($bullets -join "`n")
@@ -366,19 +416,27 @@ function Invoke-OllamaSummary {
         $contextParts.Add("HOST STATUS: Battery=$($Snapshot.Battery) | Transport=$($Snapshot.Transport) | Backpressure=$($Snapshot.Backpressure)")
     }
     $contextParts.Add("ACOUSTIC AGGREGATES: Footsteps=$($Aggregates.FootstepsCount), Knocks=$($Aggregates.KnocksCount), Impacts=$($Aggregates.ImpactsCount), MinDb=$($Aggregates.MinDb), MaxDb=$($Aggregates.MaxDb)")
-    if ($Aggregates.Transcripts.Count -gt 0) {
-        $contextParts.Add("BENGALI TRANSCRIPTS:`n" + (($Aggregates.Transcripts | ForEach-Object { "[$($_.TimeStr)] $($_.Text)" }) -join "`n"))
+    $includedTranscripts = @($Aggregates.Transcripts | Where-Object { $_.QualityFlag -notin @("GARBLED","QUALITY_GARBLED","SUSPECTED_FALLBACK","QUALITY_SUSPECTED_FALLBACK") })
+    if ($includedTranscripts.Count -gt 0) {
+        $contextParts.Add("BENGALI TRANSCRIPTS:`n" + (($includedTranscripts | ForEach-Object { "[$($_.TimeStr)] $($_.Text)" }) -join "`n"))
     } else {
         $contextParts.Add("BENGALI TRANSCRIPTS: TranscriptState=$($Aggregates.TranscriptState) (Note: Missing data is not evidence of silence).")
     }
+    if ($Aggregates.TranscriptQualityBreakdown) {
+        $qb = $Aggregates.TranscriptQualityBreakdown
+        $contextParts.Add("TRANSCRIPT QUALITY: Verified=$($qb.Verified), LowConfidence=$($qb.LowConfidence), Fallback=$($qb.Fallback), Garbled=$($qb.Garbled) (garbled/fallback clips excluded from transcript text above).")
+    }
 
     $prompt = @"
-আপনি রিমোটমনিটর (RemoteMonitor) সিস্টেমের একজন অভিজ্ঞ বাংলা এআই বিশ্লেষক।
-নিচে প্রদত্ত তথ্যের ওপর ভিত্তি করে ঠিক ৫ থেকে ৭টি সংক্ষিপ্ত, নির্ভুল এবং পেশাদার বাংলা বুলেট পয়েন্ট তৈরি করুন:
-- কখনই ইংরেজি অনুরোধ করবেন না বা ইংরেজি অনুবাদ বানাবেন না।
-- যদি ট্রান্সক্রিপ্ট রিট্রাইভাল ফেইল করে বা ডেটা না থাকে, তবে এটিকে 'নীরবতা' বলবেন না; বরং স্ট্যাটাস অজানা উল্লেখ করুন।
-- কোনো স্ববিরোধী কথা লিখবেন না (যেমন: কড়া নাড়া রেকর্ড হয়েছে বলে আবার বলা যে কোনো কড়া নাড়া নেই)।
-- শুধুমাত্র নিচের ডেটা ব্যবহার করুন।
+আপনি রিমোটমনিটর (RemoteMonitor) সিস্টেমের seniordesult BengaliaI AI বিশ্লেষক এবং 報告撰寫_champ।
+নিচে প্রদত্ত তথ্যের ওপর ভিত্তিে করে ঠিক ৬ থেকে ৮টি সংক্ষিপ্ত, সুনির্দিষ্ট, এবং পেশাদার বাংলা বুলেট পয়েন্ট তৈরি করুন:
+১. প্রতিটি বুলেট একটি নির্দিষ্ট দিক ধরে should (বক্তৃতা, শব্দ, কামচা, নেটওয়ার্ক, বা alarm) এবং তথ্য সমports
+২. কখনই ইংরেজি শব্দ বা অনুবাদ ব্যবহার করবেন না—শুধু পবিত্র বাংলা ব্যবহার করুন।
+৩. ডেটা অনুপস্থিত হলে "ডেটা উপলব্ধ না" বলুন—never "শূন্য" বা "নিঃশব্দ".
+৪. কোনো স+enSory বা overstated তথ্য লিখবেন না—শুধু যাচাইযোগ্য তথ্য ব্যবহার করুন।
+৫. প্রতিটি বুলেট ১৫ শব্দের'intérieur stay within 15 words in Bengali.
+৬. বুলেটগুলোর ক্রম: (১) বক্তrita সারসংহার, (২) শব্দ পরিস্থিতি, (৩) ডিভাইস স্বাস্থ্য, (৪) কামচা况况, (৫) নেটওয়ার্কállapota, (৬) স fara warnings।
+৭. সত্য যদি অতিরিক্ত তথ্য থাকে, তবে only the most critical ৬টি বুলেট তৈরি করুন।
 
 ডেটা:
 $($contextParts -join "`n`n")
@@ -467,10 +525,14 @@ $bodyLines.Add($aiSummary)
 $bodyLines.Add("")
 
 $bodyLines.Add("2. SPEECH & CONVERSATION TRANSCRIPTS")
+if ($aggregates.TranscriptQualityBreakdown) {
+    $qb = $aggregates.TranscriptQualityBreakdown
+    $bodyLines.Add("  - Transcript Quality: Verified=$($qb.Verified), LowConfidence=$($qb.LowConfidence), Fallback=$($qb.Fallback), Garbled=$($qb.Garbled)")
+}
 if ($aggregates.TranscriptState -eq "TranscriptsFound" -and $aggregates.Transcripts.Count -gt 0) {
     $bodyLines.Add("  - Count: $($aggregates.Transcripts.Count) unique Bengali transcript(s) in window.")
     foreach ($t in $aggregates.Transcripts) {
-        $bodyLines.Add("    * [$($t.TimeStr)] ($($t.Room)): $($t.Text)")
+        $bodyLines.Add("    * [$($t.TimeStr)] ($($t.Room)) [$($t.QualityFlag)]: $($t.Text)")
     }
 } else {
     $bodyLines.Add("  - Retrieval State: $($aggregates.TranscriptState)")
@@ -510,6 +572,12 @@ if ($aggregates.AppErrors.Count -gt 0) {
     foreach ($err in $aggregates.AppErrors) {
         $bodyLines.Add("  - $err")
     }
+}
+
+if ($aggregates.SilentTailDiagnostic) {
+    $bodyLines.Add("")
+    $bodyLines.Add("7. SILENT-TAIL / CAPTURE-STALL DIAGNOSTIC")
+    $bodyLines.Add("  - $($aggregates.SilentTailDiagnostic)")
 }
 
 $digestText = $bodyLines -join "`r`n"

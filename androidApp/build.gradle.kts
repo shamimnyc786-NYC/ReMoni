@@ -122,7 +122,11 @@ tasks.matching { it.name.startsWith("install") && !it.name.contains("Test") }.co
 
 android {
     namespace = "com.shamim.remotemonitor"
-    compileSdk = providers.gradleProperty("sdk.compileSdk").get().toInt()
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "com.shamim.remotemonitor"

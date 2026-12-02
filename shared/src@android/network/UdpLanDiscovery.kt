@@ -112,11 +112,13 @@ class UdpHostAdvertiser(context: Context) {
                     }
                 }
 
-                // Periodic LAN broadcast beacon
+                // Periodic LAN broadcast beacon with exponential backoff
                 onEvent("UDP LAN beacon active on :${UdpDiscoveryConfig.DISCOVERY_PORT}")
+                var beaconDelayMs = 2000L
                 while (isActive && !sock.isClosed) {
                     sendBroadcast(sock, payloadBytes)
-                    delay(2000L)
+                    delay(beaconDelayMs)
+                    beaconDelayMs = (beaconDelayMs * 2L).coerceAtMost(30_000L)
                 }
             } finally {
                 synchronized(stateLock) {
@@ -264,6 +266,7 @@ class UdpHostScanner(context: Context) {
                         launch { listenLoop(sock, onHostDiscovered) }
 
                         val probeBytes = UdpDiscoveryConfig.PROBE_PREFIX.encodeToByteArray()
+                        var probeDelayMs = 2500L
                         while (isActive && !sock.isClosed) {
                             val targets = buildSet {
                                 runCatching { add(InetAddress.getByName("255.255.255.255")) }
@@ -283,7 +286,8 @@ class UdpHostScanner(context: Context) {
                                     )
                                 }
                             }
-                            delay(2500L)
+                            delay(probeDelayMs)
+                            probeDelayMs = (probeDelayMs * 2L).coerceAtMost(30_000L)
                         }
                     } finally {
                         synchronized(stateLock) {

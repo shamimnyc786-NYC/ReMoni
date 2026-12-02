@@ -50,6 +50,13 @@ class HostTelemetryCollector(
 
     private var job: Job? = null
 
+    @Volatile
+    private var activeViewersCount = 0
+
+    fun setActiveViewers(count: Int) {
+        activeViewersCount = count.coerceAtLeast(0)
+    }
+
     // Mutable fields to avoid allocations in SensorEventListener
     @Volatile private var latestAccelPeakG = 0f
     @Volatile private var latestProximityNear: Boolean? = null
@@ -115,8 +122,8 @@ class HostTelemetryCollector(
 
         proximitySensor = sensorManager?.getDefaultSensor(Sensor.TYPE_PROXIMITY)
 
-        accelSensor?.let { sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
-        proximitySensor?.let { sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        accelSensor?.let { sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL, 1_000_000) }
+        proximitySensor?.let { sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL, 1_000_000) }
 
         val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
         val sticky = appContext.registerReceiver(batteryReceiver, filter)
@@ -127,7 +134,8 @@ class HostTelemetryCollector(
         job = coroutineScope.launch(Dispatchers.Default) {
             while (isActive) {
                 tickAndTransmit()
-                delay(1000L)
+                val delayMs = if (activeViewersCount > 0) 1500L else 12_000L
+                delay(delayMs)
             }
         }
     }
