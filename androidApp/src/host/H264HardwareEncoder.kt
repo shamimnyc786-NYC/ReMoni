@@ -565,7 +565,7 @@ class HardwareVideoEncoder(
         private const val INITIAL_DEQUEUE_TIMEOUT_US = 25_000L
         private const val STEADY_DEQUEUE_TIMEOUT_US = 12_000L
         private const val MAX_DRAIN_ITERATIONS = 8
-        const val KEY_FRAME_INTERVAL_SEC = 1
+        const val KEY_FRAME_INTERVAL_SEC = 4
 
         fun bitrateForQuality(quality: StreamQuality): Int = when (quality) {
             StreamQuality.LOW -> 2_500_000

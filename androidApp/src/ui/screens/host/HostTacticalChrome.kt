@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -63,12 +62,12 @@ enum class HostTacticalTab(val label: String) {
 
 internal fun HostUiState.resolveTailscaleAddress(): String {
     val tunIp = runCatching {
-        java.net.NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+        java.net.NetworkInterface.getNetworkInterfaces()?.asSequence().orEmpty()
             .filter { iface ->
                 val n = iface.name.lowercase()
                 iface.isUp && (n.startsWith("tun") || n.contains("tailscale") || n.startsWith("utun"))
             }
-            .flatMap { it.inetAddresses.toList() }
+            .flatMap { it.inetAddresses.asSequence() }
             .filterIsInstance<java.net.Inet4Address>()
             .mapNotNull { it.hostAddress }
             .firstOrNull { it.startsWith("100.") }
@@ -83,12 +82,12 @@ internal fun HostUiState.resolveTailscaleAddress(): String {
 
 internal fun HostUiState.resolveLanAddress(): String {
     val wifiIp = runCatching {
-        java.net.NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+        java.net.NetworkInterface.getNetworkInterfaces()?.asSequence().orEmpty()
             .filter { iface ->
                 val n = iface.name.lowercase()
                 iface.isUp && (n.startsWith("wlan") || n.startsWith("eth") || n.startsWith("ap"))
             }
-            .flatMap { it.inetAddresses.toList() }
+            .flatMap { it.inetAddresses.asSequence() }
             .filterIsInstance<java.net.Inet4Address>()
             .mapNotNull { it.hostAddress }
             .firstOrNull { !it.startsWith("127.") }
@@ -99,14 +98,12 @@ internal fun HostUiState.resolveLanAddress(): String {
     return if (lan != null) "$lan:$port" else "0.0.0.0:$port"
 }
 
+@Suppress("UsePropertyAccessSyntax")
 internal fun copyHostTextToClipboard(context: Context, label: String, value: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-    if (cm != null) {
-        cm.primaryClip = ClipData.newPlainText(label, value)
-    }
+    cm?.setPrimaryClip(ClipData.newPlainText(label, value))
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HostTacticalTopBar(
     title: String,
@@ -116,7 +113,7 @@ fun HostTacticalTopBar(
     onOpenSurvivalSheet: () -> Unit,
     onOpenStreamHub: () -> Unit,
 ) {
-    val isWarm = (thermalTempC ?: 0f) >= 40f || survivalActive
+    val isWarm = ((thermalTempC ?: 0f) >= 40f) || survivalActive
     TopAppBar(
         title = {
             Column {
@@ -181,8 +178,8 @@ fun TacticalIconButton(
         modifier = modifier
             .size(48.dp)
             .semantics {
-                this.contentDescription = contentDescription
                 role = Role.Button
+                this.contentDescription = contentDescription
             },
         shape = CircleShape,
         color = containerColor,
@@ -236,7 +233,7 @@ fun HostTacticalBottomBar(
                             .semantics {
                                 role = Role.Tab
                                 selected = isSelected
-                                contentDescription = "${tab.label} tab"
+                                this.contentDescription = "${tab.label} tab"
                             }
                             .clickable { onSelectTab(tab) }
                             .padding(vertical = 4.dp),
@@ -250,7 +247,7 @@ fun HostTacticalBottomBar(
                                 .clip(CircleShape)
                                 .background(
                                     if (isSelected) MaterialTheme.colorScheme.tacticalPrimary.copy(
-                                        alpha = 0.18f
+                                        alpha = 0.18f,
                                     ) else Color.Transparent,
                                 ),
                             contentAlignment = Alignment.Center,

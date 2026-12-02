@@ -235,6 +235,9 @@ class HostController private constructor(context: Context) {
     val audioPermissionPromptRequests: SharedFlow<Unit> = _audioPermissionPromptRequests.asSharedFlow()
 
     private val telemetryCollector = TelemetryCollector(appContext)
+    @Volatile
+    private var activeHostMonitorService: HostMonitorService? = null
+
     private val hostTelemetryCollector = HostTelemetryCollector(appContext, scope) { telemetry ->
         cameraStreamer.updateThermalState(
             telemetry.thermalHeadroom,
@@ -554,6 +557,9 @@ class HostController private constructor(context: Context) {
         onClientDisconnected = { remote ->
             addLog("Viewer Disconnected", remote)
         },
+        onKeyFrameRequested = {
+            cameraStreamer.requestKeyFrame()
+        },
         onCommandReceived = { cmd ->
             // Keep routine telemetry/probe commands quiet in normal operation; record compactly in ring buffer.
             if (cmd.action != CommandAction.PING && cmd.action != CommandAction.UPDATE_LINK_METRICS) {
@@ -589,6 +595,10 @@ class HostController private constructor(context: Context) {
         scope.launch {
             hostServer.connectedClients.collect { count ->
                 _uiState.update { it.copy(connectedViewers = count) }
+                cameraStreamer.updateActiveViewers(count, forensicActive = forensicArchiver.enabled)
+                activeHostMonitorService?.updateActiveViewers(count)
+                hostTelemetryCollector.setActiveViewers(count)
+                audioStreamer.setActiveViewers(count)
             }
         }
 
@@ -686,7 +696,10 @@ class HostController private constructor(context: Context) {
     }
 
     fun attachServiceLifecycle(owner: LifecycleOwner?, hasCameraFgs: Boolean) {
+        val service = owner as? HostMonitorService
+        activeHostMonitorService = service
         cameraStreamer.attachServiceLifecycle(owner, hasCameraFgs)
+        service?.updateActiveViewers(hostServer.connectedClients.value)
     }
 
     /** Phase 2: recognize analyzed faces, broadcast reports, adapt on strong re-match. */
@@ -1051,10 +1064,7 @@ class HostController private constructor(context: Context) {
                     )
                 }
                 addLog("Server Started", "Listening on :$boundPort ($ifaceSummary)")
-
-                udpAdvertiser.start(boundPort) { msg ->
-                    addLog("LAN Discovery", msg)
-                }
+                addLog("Tailscale VPN", "Host operating in Tailscale VPN-only mode (LAN broadcast discovery disabled)")
                 startTelemetryLoop()
             },
             onError = { err ->

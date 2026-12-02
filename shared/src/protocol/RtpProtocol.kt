@@ -4,7 +4,7 @@ import java.nio.ByteBuffer
 
 object RtpProtocol {
     const val RTP_HEADER_SIZE: Int = 12
-    const val MAX_UDP_PAYLOAD_BYTES: Int = 1150 // Tailscale WireGuard safe MTU (<= 1280)
+    const val MAX_UDP_PAYLOAD_BYTES: Int = RtpAeadCipher.MAX_TAILSCALE_UDP_DATAGRAM_BYTES // 1150B Tailscale WireGuard safe MTU
     const val PT_AVC: Int = 96
     const val PT_HEVC: Int = 97
 

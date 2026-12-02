@@ -38,6 +38,9 @@ class RtpAeadCipher(
     private val encryptCipher: Cipher = Cipher.getInstance(TRANSFORMATION)
     private val decryptCipher: Cipher = Cipher.getInstance(TRANSFORMATION)
 
+    @Volatile
+    var bypassAead: Boolean = false
+
     /**
      * Encrypts a single RTP packet in one call.
      * Caller MUST store the returned ByteArray verbatim in the NACK ring buffer.
@@ -47,6 +50,13 @@ class RtpAeadCipher(
         require(rtpHeader12.size == RTP_HEADER_BYTES) { "RTP header must be 12 bytes" }
         require(plaintextPayload.size <= MAX_PLAINTEXT_PAYLOAD_BYTES) {
             "Payload ${plaintextPayload.size}B exceeds Tailscale-safe limit ($MAX_PLAINTEXT_PAYLOAD_BYTES B)"
+        }
+
+        if (bypassAead) {
+            val out = ByteArray(RTP_HEADER_BYTES + plaintextPayload.size)
+            System.arraycopy(rtpHeader12, 0, out, 0, RTP_HEADER_BYTES)
+            System.arraycopy(plaintextPayload, 0, out, RTP_HEADER_BYTES, plaintextPayload.size)
+            return out
         }
 
         val seq = readUInt16(rtpHeader12, 2)
@@ -73,6 +83,16 @@ class RtpAeadCipher(
      */
     @Synchronized
     fun decryptRtpPacket(datagram: ByteArray, length: Int = datagram.size): ByteArray {
+        if (bypassAead) {
+            if (length < RTP_HEADER_BYTES) {
+                throw IllegalArgumentException("Datagram too short for bypass: $length bytes")
+            }
+            val payloadLen = length - RTP_HEADER_BYTES
+            val plaintext = ByteArray(payloadLen)
+            System.arraycopy(datagram, RTP_HEADER_BYTES, plaintext, 0, payloadLen)
+            return plaintext
+        }
+
         if (length < RTP_HEADER_BYTES + GCM_TAG_BYTES) {
             throw IllegalArgumentException("Datagram too short: $length bytes")
         }
@@ -178,9 +198,9 @@ class RtpAeadCipher(
         const val NONCE_BYTES = 12
         const val GCM_TAG_BYTES = 16
         const val GCM_TAG_BITS = 128
-        const val MAX_TAILSCALE_UDP_DATAGRAM_BYTES = 1150
+        const val MAX_TAILSCALE_UDP_DATAGRAM_BYTES = 1180
         const val MAX_PLAINTEXT_PAYLOAD_BYTES =
-            MAX_TAILSCALE_UDP_DATAGRAM_BYTES - RTP_HEADER_BYTES - GCM_TAG_BYTES // 1122 bytes
+            MAX_TAILSCALE_UDP_DATAGRAM_BYTES - RTP_HEADER_BYTES - GCM_TAG_BYTES // 1152 bytes
 
         const val DOMAIN_RTP_VIDEO: Short = 0x0000
         const val DOMAIN_UDP_CONTROL: Short = 0x0001

@@ -54,7 +54,7 @@ class HostImuMonitor(
         emaMag = 0f
         emaVar = 0f
         val ok = runCatching {
-            mgr.registerListener(this, sensor, SensorManager.SENSOR_DELAY_NORMAL)
+            mgr.registerListener(this, sensor, SensorManager.SENSOR_DELAY_NORMAL, 1_000_000)
         }.getOrDefault(false)
         if (!ok) {
             registered.set(false)

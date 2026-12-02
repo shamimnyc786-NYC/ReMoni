@@ -381,6 +381,7 @@ class HostServer(
             runCatching { onClientConnected(session.remoteLabel) }.onFailure { e ->
                 Log.w(TAG, "onClientConnected failed for ${session.remoteLabel}: ${e.message}")
             }
+            runCatching { onKeyFrameRequested() }
 
             // Start the dedicated single writer coroutine for this client so all frames
             // (especially PCM audio chunks) are written in strict FIFO order without

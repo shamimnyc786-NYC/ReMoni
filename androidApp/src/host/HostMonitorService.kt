@@ -26,7 +26,6 @@ import androidx.lifecycle.LifecycleRegistry
 import com.shamim.remotemonitor.MainActivity
 import com.shamim.remotemonitor.R
 import com.shamim.remotemonitor.host.direct.DirectServer
-import java.net.ServerSocket
 import java.io.IOException
 
 class HostMonitorService : Service(), LifecycleOwner {
@@ -55,7 +54,11 @@ class HostMonitorService : Service(), LifecycleOwner {
                 wasExplicitlyStopped = false
                 isServiceRunning = true
                 lifecycleRegistry.currentState = Lifecycle.State.RESUMED
-                acquireWifiLock()
+                if (controller.uiState.value.connectedViewers > 0) {
+                    acquireWifiLock()
+                } else {
+                    releaseWifiLock()
+                }
                 val cameraFgsActive = promoteForeground(
                     withMediaProjection = controller.uiState.value.screenStreaming,
                 )
@@ -149,7 +152,11 @@ class HostMonitorService : Service(), LifecycleOwner {
                 wasExplicitlyStopped = false
                 isServiceRunning = true
                 lifecycleRegistry.currentState = Lifecycle.State.RESUMED
-                acquireWifiLock()
+                if (controller.uiState.value.connectedViewers > 0) {
+                    acquireWifiLock()
+                } else {
+                    releaseWifiLock()
+                }
                 val cameraFgsActive = promoteForeground(withMediaProjection = false)
                 controller.attachServiceLifecycle(this, cameraFgsActive)
                 controller.startServer()
@@ -216,6 +223,14 @@ class HostMonitorService : Service(), LifecycleOwner {
         }
     }
 
+    fun updateActiveViewers(count: Int) {
+        if (count > 0) {
+            acquireWifiLock()
+        } else {
+            releaseWifiLock()
+        }
+    }
+
     private fun acquireWifiLock() {
         runCatching {
             if (wifiLock?.isHeld == true) return
@@ -233,7 +248,7 @@ class HostMonitorService : Service(), LifecycleOwner {
         }
     }
 
-        private fun releaseWifiLock() {
+    private fun releaseWifiLock() {
         if (wifiLock?.isHeld == true) wifiLock?.release()
         wifiLock = null
     }

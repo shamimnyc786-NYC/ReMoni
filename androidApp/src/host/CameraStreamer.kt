@@ -181,6 +181,7 @@ class CameraStreamer(
                 sceneVisionAnalyzer.analyzeEglFrame(
                     inputImage = inputImage,
                     bitmap = bitmap,
+                    isMoving = lastMotionDetected,
                     encoderWidth = curEncoderW,
                     encoderHeight = curEncoderH,
                 ) {}
@@ -299,6 +300,18 @@ class CameraStreamer(
     private var initWakeLock: PowerManager.WakeLock? = null
 
     @Volatile
+    private var activeViewersCount: Int = 0
+
+    @Volatile
+    private var isForensicActive: Boolean = false
+
+    @Volatile
+    private var staticSceneStartTimeMs: Long = 0L
+
+    @Volatile
+    private var isStaticSceneDampened: Boolean = false
+
+    @Volatile
     private var brightnessMode: CameraBrightnessMode = CameraBrightnessMode.AUTO
 
     @Volatile
@@ -379,6 +392,44 @@ class CameraStreamer(
         applyProfileToPipeline(eglPipeline, profile)
     }
 
+    fun updateActiveViewers(count: Int, forensicActive: Boolean = false) {
+        val prevCount = activeViewersCount
+        val prevForensic = isForensicActive
+        activeViewersCount = count.coerceAtLeast(0)
+        isForensicActive = forensicActive
+
+        val needsEncoder = activeViewersCount > 0 || isForensicActive
+        val previouslyNeeded = prevCount > 0 || prevForensic
+
+        if (needsEncoder && !previouslyNeeded) {
+            mainExecutor.execute {
+                synchronized(eglPipelineLock) {
+                    val p = eglPipeline?.takeIf { !it.isReleased }
+                    if (p != null && videoCodecMode == VideoCodecMode.H264) {
+                        val diag = h264Encoder.getDiagnostics()
+                        val w = if (diag.configuredWidth > 0) diag.configuredWidth else 1280
+                        val h = if (diag.configuredHeight > 0) diag.configuredHeight else 720
+                        val surface = h264Encoder.prepareSurfaceInput(w, h, adaptiveProfile.h264BitrateBps, adaptiveProfile.h264Fps)
+                        if (surface != null && surface.isValid) {
+                            p.swapEncoderSurface(surface, w, h)
+                        }
+                    }
+                    applyProfileToPipeline(eglPipeline, adaptiveProfile)
+                }
+                h264Encoder.requestKeyFrame()
+            }
+            Log.i(TAG, "Viewer attached ($activeViewersCount viewers); resumed H.264 encoder & requested IDR keyframe")
+        } else if (!needsEncoder && previouslyNeeded) {
+            mainExecutor.execute {
+                synchronized(eglPipelineLock) {
+                    eglPipeline?.takeIf { !it.isReleased }?.swapEncoderSurface(null, 0, 0)
+                    eglPipeline?.takeIf { !it.isReleased }?.setAnalysisIntervalMs(400L)
+                }
+            }
+            Log.i(TAG, "Zero active viewers; paused H.264 MediaCodec rendering while keeping Camera2 session warm")
+        }
+    }
+
     private fun applyProfileToPipeline(
         pipeline: CameraEglPipeline?,
         profile: AdaptiveStreamProfile,
@@ -387,8 +438,11 @@ class CameraStreamer(
         p.setEncoderTargetFps(profile.h264Fps)
         p.setPreviewDrawEnabled(profile.previewEnabled)
         val baseAnalysisIntervalMs = 250L
-        val intervalMs =
+        val intervalMs = if (activeViewersCount == 0 && !isForensicActive) {
+            400L // 2.5 FPS luma probe when idle
+        } else {
             (baseAnalysisIntervalMs * profile.visionIntervalMultiplier).toLong().coerceAtLeast(250L)
+        }
         p.setAnalysisIntervalMs(intervalMs)
     }
 
@@ -951,14 +1005,19 @@ class CameraStreamer(
 
                         val targetW = adaptiveProfile.cameraMaxWidth.coerceIn(640, 1920) and -2
                         val targetH = (((targetW * 9) / 16) and -2).coerceAtLeast(360)
+                        val needsEncoder = activeViewersCount > 0 || isForensicActive
                         val encSurf = if (videoCodecMode == VideoCodecMode.H264) {
                             h264Encoder.prepareSurfaceInput(targetW, targetH, adaptiveProfile.h264BitrateBps, adaptiveProfile.h264Fps)
                         } else null
 
-                        val camera = if (encSurf != null) {
+                        val camera = if (videoCodecMode == VideoCodecMode.H264) {
                             val inputSurf = synchronized(eglPipelineLock) {
                                 val pipeline = getOrCreateEglPipelineLocked(targetW, targetH)
-                                pipeline.swapEncoderSurface(encSurf, targetW, targetH)
+                                if (needsEncoder && encSurf != null) {
+                                    pipeline.swapEncoderSurface(encSurf, targetW, targetH)
+                                } else {
+                                    pipeline.swapEncoderSurface(null, 0, 0)
+                                }
                                 pipeline.eglInputSurface
                             }
                             camera2ActiveSurface = inputSurf
@@ -1182,7 +1241,12 @@ class CameraStreamer(
                     mirror = !entry.isBack,
                     rotationDeg = entry.sensorOrientation,
                 )
-                pipeline.swapEncoderSurface(encSurf, encW, encH)
+                val needsEncoder = activeViewersCount > 0 || isForensicActive
+                if (needsEncoder) {
+                    pipeline.swapEncoderSurface(encSurf, encW, encH)
+                } else {
+                    pipeline.swapEncoderSurface(null, 0, 0)
+                }
                 pipeline.eglInputSurface
             }
         } else {
@@ -1481,7 +1545,12 @@ class CameraStreamer(
             val req = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                 addTarget(surface)
                 set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+                val afMode = if (isStaticSceneDampened) {
+                    CaptureRequest.CONTROL_AF_MODE_AUTO
+                } else {
+                    CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+                }
+                set(CaptureRequest.CONTROL_AF_MODE, afMode)
                 if ((Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) &&
                     camera2LowLightBoostSupported &&
                     (mode != CameraBrightnessMode.NORMAL)
@@ -1838,8 +1907,29 @@ class CameraStreamer(
             val emitMotionEvents = (presence == null) || presence.presenceConfirmed
 
             lastMotionDetected = result.moving && emitMotionEvents
+            if (result.moving) {
+                if (isStaticSceneDampened) {
+                    isStaticSceneDampened = false
+                    mainExecutor.execute { refreshCamera2RepeatingRequest() }
+                }
+                staticSceneStartTimeMs = 0L
+            } else {
+                if (staticSceneStartTimeMs == 0L) {
+                    staticSceneStartTimeMs = elapsedNowMs
+                } else if (!isStaticSceneDampened && (elapsedNowMs - staticSceneStartTimeMs >= 5000L)) {
+                    isStaticSceneDampened = true
+                    mainExecutor.execute { refreshCamera2RepeatingRequest() }
+                }
+            }
             onMotionState(result)
         }
+    }
+
+    private fun refreshCamera2RepeatingRequest() {
+        val dev = camera2Device ?: return
+        val sess = camera2Session ?: return
+        val surf = camera2ActiveSurface ?: return
+        applyCamera2RepeatingRequest(dev, sess, surf)
     }
 
     private fun runMotionAnalysis(bitmap: Bitmap, elapsedNowMs: Long) {
