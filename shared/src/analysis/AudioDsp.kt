@@ -31,6 +31,16 @@ object AudioDsp {
     const val AMBIENT_ALERT_DB: Float = -38f
     const val QUIET_SPEECH_GATE_DB: Float = -68f
 
+    internal fun validateSampleRate(sampleRate: Int) {
+        require(sampleRate in 1_000..192_000) { "sampleRate must be in 1000..192000 Hz" }
+    }
+
+    // Preserve the calibrated 16 kHz response while keeping the time constant rate-independent.
+    internal fun onePoleCoefficient(coefficientAt16k: Float, sampleRate: Int): Float {
+        validateSampleRate(sampleRate)
+        return (1.0 - (1.0 - coefficientAt16k).pow(16_000.0 / sampleRate)).toFloat()
+    }
+
     fun pcm16LeBytesToShorts(bytes: ByteArray, length: Int = bytes.size): ShortArray {
         val safeLength = length.coerceIn(0, bytes.size)
         val sampleCount = safeLength / 2
@@ -45,6 +55,7 @@ object AudioDsp {
 
     fun shortsToPcm16LeBytes(samples: ShortArray, count: Int = samples.size): ByteArray {
         val safeCount = count.coerceIn(0, samples.size)
+        require(safeCount <= Int.MAX_VALUE / 2) { "PCM exceeds byte allocation limit" }
         val out = ByteArray(safeCount * 2)
         for (i in 0 until safeCount) {
             val v = samples[i].toInt()
@@ -83,25 +94,23 @@ object AudioDsp {
         count: Int = samples.size,
         sampleRate: Int = 16_000,
     ): Float {
+        validateSampleRate(sampleRate)
         if (samples.isEmpty()) return SILENCE_DB
         val n = count.coerceIn(0, samples.size)
         if (n == 0) return SILENCE_DB
-        var lp1 = try {
-            samples[0] / 32768f
-        } catch (e: Exception) {
-            return SILENCE_DB
-        }
+        var lp1 = samples[0] / 32768f
         var lp2 = 0f
+        val humCoefficient = onePoleCoefficient(0.044f, sampleRate)
         val lpf1 = BiquadLowPass(sampleRate = sampleRate, cutoffHz = 4_000.0)
         val lpf2 = BiquadLowPass(sampleRate = sampleRate, cutoffHz = 4_000.0)
         var sumSq = 0.0
         for (i in 0 until n) {
             val x = samples[i] / 32768f
             if (!x.isFinite()) continue
-            lp1 += 0.044f * (x - lp1)
+            lp1 += humCoefficient * (x - lp1)
             if (!lp1.isFinite()) lp1 = 0f
             val hp1 = x - lp1
-            lp2 += 0.044f * (hp1 - lp2)
+            lp2 += humCoefficient * (hp1 - lp2)
             if (!lp2.isFinite()) lp2 = 0f
             val hp2 = hp1 - lp2
             if (!hp2.isFinite()) continue
@@ -126,6 +135,7 @@ object AudioDsp {
     }
 
     fun dbToMeterFraction(db: Float): Float {
+        require(db.isFinite()) { "dBFS must be finite" }
         return ((db + 72f) / 66f).coerceIn(0f, 1f)
     }
 
@@ -134,6 +144,8 @@ object AudioDsp {
         sampleRate: Int = 16_000,
         applyAmbientEnhancement: Boolean = true,
     ): ByteArray {
+        validateSampleRate(sampleRate)
+        require(samples.size <= (Int.MAX_VALUE - 44) / 2) { "PCM exceeds WAV allocation limit" }
         val outLength = samples.size
         val dataBytes = outLength * 2
         val wav = ByteArray(44 + dataBytes)
@@ -183,17 +195,19 @@ object AudioDsp {
         var lp1 = samples[0] / 32768f
         var lp2 = 0f
         var lpHi = 0f
+        val humCoefficient = onePoleCoefficient(0.044f, sampleRate)
+        val highCoefficient = onePoleCoefficient(0.78f, sampleRate)
         val absSamples = FloatArray((outLength + 3) / 4)
         var absCount = 0
         var sumSq = 0.0
 
         for (i in 0 until outLength) {
             val x = samples[i] / 32768f
-            lp1 += 0.044f * (x - lp1)
+            lp1 += humCoefficient * (x - lp1)
             val hp1 = x - lp1
-            lp2 += 0.044f * (hp1 - lp2)
+            lp2 += humCoefficient * (hp1 - lp2)
             val hp2 = hp1 - lp2
-            lpHi += 0.78f * (hp2 - lpHi)
+            lpHi += highCoefficient * (hp2 - lpHi)
             val y = lpHi.coerceIn(-1f, 1f)
             filtered[i] = y
             sumSq += y.toDouble() * y.toDouble()
@@ -222,7 +236,7 @@ object AudioDsp {
             var foundBin = bins
             for (b in 0..bins) {
                 cumulative += hist[b]
-                if (cumulative >= targetRank) {
+                if (cumulative > targetRank) {
                     foundBin = b
                     break
                 }
@@ -275,6 +289,7 @@ object AudioDsp {
         samples: ShortArray,
         sampleRate: Int = 16_000,
     ): ShortArray {
+        validateSampleRate(sampleRate)
         val n = samples.size
         if (n == 0) return ShortArray(0)
 
@@ -368,7 +383,9 @@ object AudioDsp {
         private var z2: Double = 0.0
 
         init {
-            val sr = sampleRate.coerceAtLeast(1_000).toDouble()
+            validateSampleRate(sampleRate)
+            require(cutoffHz.isFinite() && cutoffHz > 0.0) { "cutoffHz must be finite and positive" }
+            val sr = sampleRate.toDouble()
             val w0 = 2.0 * PI * cutoffHz.coerceIn(10.0, sr * 0.45) / sr
             val cosW0 = cos(w0)
             val alpha = sin(w0) / sqrt(2.0) // Butterworth Q = 1 / sqrt(2)
@@ -386,6 +403,7 @@ object AudioDsp {
         }
 
         fun processSample(x: Float): Float {
+            require(x.isFinite()) { "Filter input must be finite" }
             val xd = x.toDouble()
             val y = b0 * xd + z1
             z1 = b1 * xd - a1 * y + z2
@@ -412,7 +430,9 @@ object AudioDsp {
         private var z2: Double = 0.0
 
         init {
-            val sr = sampleRate.coerceAtLeast(1_000).toDouble()
+            validateSampleRate(sampleRate)
+            require(cutoffHz.isFinite() && cutoffHz > 0.0) { "cutoffHz must be finite and positive" }
+            val sr = sampleRate.toDouble()
             val w0 = 2.0 * PI * cutoffHz.coerceIn(200.0, sr * 0.45) / sr
             val cosW0 = cos(w0)
             val alpha = sin(w0) / sqrt(2.0) // Butterworth Q = 1 / sqrt(2)
@@ -430,6 +450,7 @@ object AudioDsp {
         }
 
         fun process(x: Double): Double {
+            require(x.isFinite()) { "Filter input must be finite" }
             val y = b0 * x + z1
             z1 = b1 * x - a1 * y + z2
             z2 = b2 * x - a2 * y
@@ -448,6 +469,12 @@ object AudioDsp {
 class AmbientAudioProcessor(
     sampleRate: Int = 16_000,
 ) {
+    init {
+        AudioDsp.validateSampleRate(sampleRate)
+    }
+
+    private val humCoefficient = AudioDsp.onePoleCoefficient(0.044f, sampleRate)
+    private val highCoefficient = AudioDsp.onePoleCoefficient(0.78f, sampleRate)
     private val attackCoeff = exp(-1.0 / (0.003 * sampleRate)).toFloat()
     private val releaseCoeff = exp(-1.0 / (0.250 * sampleRate)).toFloat()
 
@@ -497,11 +524,11 @@ class AmbientAudioProcessor(
             var x = samples[i] / 32768f
 
             if (humFilterEnabled) {
-                lp1 += 0.044f * (x - lp1)
+                lp1 += humCoefficient * (x - lp1)
                 val hp1 = x - lp1
-                lp2 += 0.044f * (hp1 - lp2)
+                lp2 += humCoefficient * (hp1 - lp2)
                 val hp2 = hp1 - lp2
-                lpHi += 0.78f * (hp2 - lpHi)
+                lpHi += highCoefficient * (hp2 - lpHi)
                 x = lpHi
             }
 

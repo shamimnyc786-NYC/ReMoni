@@ -43,13 +43,22 @@ class HysteresisSpeechVad(
     val speechPadMs: Int = DEFAULT_SPEECH_PAD_MS,
     val maxUtteranceMs: Int = DEFAULT_MAX_UTTERANCE_MS,
 ) {
+    init {
+        AudioDsp.validateSampleRate(sampleRate)
+        require(startThreshold in 0f..1f && endThreshold in 0f..startThreshold)
+        require(minSpeechDurationMs > 0 && minSilenceDurationMs > 0 && speechPadMs >= 0)
+        require(maxUtteranceMs in minSpeechDurationMs..120_000 && speechPadMs <= maxUtteranceMs)
+    }
     private val frameSamples = 512 // 32 ms at 16 kHz (power-of-2 for FFT)
-    private val frameMs = ((frameSamples * 1000f) / sampleRate.toFloat())
-    private val preRollFrames = maxOf(1, (speechPadMs / frameMs).toInt())
-    private val minSpeechFrames = maxOf(1, (minSpeechDurationMs / frameMs).toInt())
-    private val minSilenceFrames = maxOf(1, (minSilenceDurationMs / frameMs).toInt())
-    private val postRollFrames = maxOf(1, (speechPadMs / frameMs).toInt())
-    private val maxUtteranceFrames = maxOf(minSpeechFrames + 4, (maxUtteranceMs / frameMs).toInt())
+    private fun durationFrames(ms: Int): Int =
+        ((ms.toLong() * sampleRate + frameSamples * 1000L - 1) / (frameSamples * 1000L)).toInt()
+    private val preRollFrames = durationFrames(speechPadMs)
+    private val minSilenceFrames = durationFrames(minSilenceDurationMs)
+    private val postRollFrames = durationFrames(speechPadMs)
+    private val maxUtteranceFrames = durationFrames(maxUtteranceMs)
+    private var timelineStartUtcMs: Long? = null
+    private var processedSamples = 0L
+    private var speechSamples = 0L
 
     // Stateful 80 Hz HPF + cascaded 4.0 kHz LPF so VAD energy, ZCR, and adaptive noise floor
     // track true speech (80–4000 Hz) and stay blind to 4.2–8 kHz outdoor cricket chirping.
@@ -66,7 +75,6 @@ class HysteresisSpeechVad(
     // Active utterance accumulator
     private var inSpeech = false
     private var activeRawFrames = ArrayList<ShortArray>()
-    private var speechFrameCount = 0
     private var trailingSilenceFrames = 0
     private var peakProbInUtterance = 0f
     private var utteranceStartUtcMs = 0L
@@ -100,10 +108,12 @@ class HysteresisSpeechVad(
         lpf4kStage1.reset()
         lpf4kStage2.reset()
         residualLen = 0
+        timelineStartUtcMs = null
+        processedSamples = 0L
+        speechSamples = 0L
         preRollQueue.clear()
         inSpeech = false
         activeRawFrames.clear()
-        speechFrameCount = 0
         trailingSilenceFrames = 0
         peakProbInUtterance = 0f
         utteranceStartUtcMs = 0L
@@ -117,6 +127,7 @@ class HysteresisSpeechVad(
 
     /**
      * Feeds raw Path A PCM16 samples and returns zero or more completed [VadUtterance]s.
+     * [nowUtcMs] is the chunk end. The first chunk anchors a sample clock until reset/flush.
      */
     @Synchronized
     fun processRawPcm(
@@ -126,6 +137,7 @@ class HysteresisSpeechVad(
     ): List<VadUtterance> {
         val safeCount = count.coerceIn(0, rawSamples.size)
         if (safeCount == 0) return emptyList()
+        if (timelineStartUtcMs == null) timelineStartUtcMs = nowUtcMs - safeCount * 1000L / sampleRate
 
         val emitted = ArrayList<VadUtterance>()
         var offset = 0
@@ -140,7 +152,7 @@ class HysteresisSpeechVad(
             if (residualLen == frameSamples) {
                 val frame = residualRaw.copyOf()
                 residualLen = 0
-                val utterance = processFrame(frame, nowUtcMs)
+                val utterance = processFrame(frame)
                 if (utterance != null) {
                     emitted.add(utterance)
                 }
@@ -151,21 +163,25 @@ class HysteresisSpeechVad(
 
     /**
      * Flushes any in-progress valid speech utterance (e.g., when stopping continuous transcription).
+     * [nowUtcMs] is retained for compatibility; the end timestamp comes from retained PCM samples.
      */
     @Synchronized
     fun flush(nowUtcMs: Long = System.currentTimeMillis()): VadUtterance? {
-        if (!inSpeech || speechFrameCount < minSpeechFrames) {
-            inSpeech = false
-            preRollQueue.clear()
-            activeRawFrames.clear()
-            speechFrameCount = 0
-            trailingSilenceFrames = 0
-            peakProbInUtterance = 0f
-            isSpeechActive = false
-            return null
-        }
-        return finalizeUtterance(nowUtcMs)
+        val completed = if (residualLen > 0) {
+            val residual = residualRaw.copyOf(residualLen)
+            residualLen = 0
+            processFrame(residual)
+        } else null
+        val result = completed ?: if (inSpeech && hasMinimumSpeech()) finalizeUtterance() else null
+        discardCurrent()
+        residualLen = 0
+        timelineStartUtcMs = null
+        processedSamples = 0L
+        return result
     }
+
+    private fun hasMinimumSpeech(): Boolean =
+        speechSamples * 1000L >= minSpeechDurationMs.toLong() * sampleRate
 
     /**
      * Computes a calibrated speech probability in `[0f, 1f]` for a single 512-sample frame.
@@ -174,7 +190,7 @@ class HysteresisSpeechVad(
         var sumSq = 0.0
         var crossings = 0
         var prevSign = 0
-        for (i in 0 until frameSamples) {
+        for (i in rawFrame.indices) {
             val hp = hpf80.processSample(rawFrame[i] / 32768f)
             val speechSample = lpf4kStage2.processSample(lpf4kStage1.processSample(hp))
             val d = speechSample.toDouble()
@@ -186,8 +202,12 @@ class HysteresisSpeechVad(
             if (prevSign != 0 && sign != prevSign) crossings++
             prevSign = sign
         }
+        for (i in rawFrame.size until frameSamples) {
+            fftRe[i] = 0.0
+            fftIm[i] = 0.0
+        }
 
-        val rms = sqrt(sumSq / frameSamples)
+        val rms = sqrt(sumSq / rawFrame.size)
         val frameDb = (20.0 * log10(maxOf(rms, 0.000015849)))
             .coerceIn(AudioDsp.SILENCE_DB.toDouble(), 0.0)
             .toFloat()
@@ -225,7 +245,7 @@ class HysteresisSpeechVad(
             0f
         }
         val isPureHighBandChirp = highBandPower > speechBandPower * 4.0 && frameDb < -44f
-        val zcr = crossings.toFloat() / (frameSamples - 1).toFloat()
+        val zcr = crossings.toFloat() / maxOf(1, rawFrame.size - 1)
 
         // Speech ZCR is typically 0.02..0.42; steady low hum has ZCR < 0.015, high hiss > 0.55
         val zcrScore = when {
@@ -269,7 +289,8 @@ class HysteresisSpeechVad(
         return smoothedProb.coerceIn(0f, 1f)
     }
 
-    private fun processFrame(rawFrame: ShortArray, nowUtcMs: Long): VadUtterance? {
+    private fun processFrame(rawFrame: ShortArray): VadUtterance? {
+        processedSamples += rawFrame.size
         val prob = scoreFrameProbability(rawFrame)
         lastFrameProbability = prob
 
@@ -284,16 +305,16 @@ class HysteresisSpeechVad(
                 }
                 preRollQueue.clear()
                 activeRawFrames.add(rawFrame)
-                speechFrameCount = 1
+                speechSamples = rawFrame.size.toLong()
                 trailingSilenceFrames = 0
                 peakProbInUtterance = prob
-                val preRollMs = (activeRawFrames.size * frameMs).toLong()
-                utteranceStartUtcMs = (nowUtcMs - preRollMs).coerceAtLeast(0L)
+                utteranceStartUtcMs = requireNotNull(timelineStartUtcMs) +
+                    (processedSamples - activeRawFrames.sumOf { it.size }) * 1000L / sampleRate
             } else {
-                if (preRollQueue.size >= preRollFrames) {
-                    preRollQueue.removeFirst()
+                if (preRollFrames > 0) {
+                    if (preRollQueue.size >= preRollFrames) preRollQueue.removeFirst()
+                    preRollQueue.addLast(rawFrame)
                 }
-                preRollQueue.addLast(rawFrame)
             }
             return null
         }
@@ -305,7 +326,7 @@ class HysteresisSpeechVad(
         }
 
         if (prob >= endThreshold) {
-            speechFrameCount++
+            speechSamples += rawFrame.size
             trailingSilenceFrames = 0
         } else {
             trailingSilenceFrames++
@@ -313,8 +334,8 @@ class HysteresisSpeechVad(
 
         // Enforce max utterance ceiling
         if (activeRawFrames.size >= maxUtteranceFrames) {
-            return if (speechFrameCount >= minSpeechFrames) {
-                finalizeUtterance(nowUtcMs)
+            return if (hasMinimumSpeech()) {
+                finalizeUtterance()
             } else {
                 discardCurrent()
                 null
@@ -323,14 +344,14 @@ class HysteresisSpeechVad(
 
         // End of utterance once silence exceeds minSilenceDurationMs
         if (trailingSilenceFrames >= minSilenceFrames) {
-            return if (speechFrameCount >= minSpeechFrames) {
+            return if (hasMinimumSpeech()) {
                 // Trim excess trailing silence beyond postRollFrames (400ms)
                 val excessSilence = (trailingSilenceFrames - postRollFrames).coerceAtLeast(0)
                 if (excessSilence > 0 && activeRawFrames.size > excessSilence) {
                     val keepCount = activeRawFrames.size - excessSilence
                     activeRawFrames = ArrayList(activeRawFrames.subList(0, keepCount))
                 }
-                finalizeUtterance(nowUtcMs)
+                finalizeUtterance()
             } else {
                 discardCurrent()
                 null
@@ -340,8 +361,8 @@ class HysteresisSpeechVad(
         return null
     }
 
-    private fun finalizeUtterance(endUtcMs: Long): VadUtterance {
-        val totalSamples = activeRawFrames.size * frameSamples
+    private fun finalizeUtterance(): VadUtterance {
+        val totalSamples = activeRawFrames.sumOf { it.size }
         val rawPathA = ShortArray(totalSamples)
         var pos = 0
         for (frame in activeRawFrames) {
@@ -352,6 +373,7 @@ class HysteresisSpeechVad(
         val rawRmsDb = AudioDsp.computeRmsDb(rawPathA)
         val peakProb = peakProbInUtterance
         val startMs = utteranceStartUtcMs
+        val endUtcMs = startMs + totalSamples * 1000L / sampleRate
 
         val snrOverFloor = peakProb - endThreshold
         onVadTelemetry?.invoke(startMs, endUtcMs, peakProb, snrOverFloor, rejectedCount)
@@ -370,14 +392,14 @@ class HysteresisSpeechVad(
     }
 
     private fun discardCurrent() {
-        if (inSpeech && speechFrameCount < minSpeechFrames) {
+        if (inSpeech && !hasMinimumSpeech()) {
             rejectedCount++
         }
         inSpeech = false
         isSpeechActive = false
         preRollQueue.clear()
         activeRawFrames.clear()
-        speechFrameCount = 0
+        speechSamples = 0L
         trailingSilenceFrames = 0
         peakProbInUtterance = 0f
     }

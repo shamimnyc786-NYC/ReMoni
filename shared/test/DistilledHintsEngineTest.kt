@@ -180,21 +180,17 @@ class DistilledHintsEngineTest {
     }
 
     @Test
-    fun refinementSchemaAcceptsMinimalFields() {
+    fun refinementSchemaRejectsMissingFields() {
         val json = """{"origin":"FOREGROUND_SPEECH"}"""
         val seg = DistilledHintsEngine.parseAndValidateRefinement(json)
-        assertNotNull(seg)
-        assertEquals("UNKNOWN", seg.speakerHint)
-        assertNull(seg.bnVerbatim)
-        assertNull(seg.enTranslation)
+        assertNull(seg)
     }
 
     @Test
-    fun refinementSchemaClampsConfidenceToRange() {
-        val json = """{"origin":"FOREGROUND_SPEECH","speaker_hint":"UNKNOWN","bn_verbatim":"না কি","en_translation":"what not","confidence":1.5}"""
+    fun refinementSchemaRejectsConfidenceOutsideRange() {
+        val json = """{"origin":"FOREGROUND_SPEECH","speaker_hint":"UNKNOWN","bn_verbatim":"না কি","en_translation":"what not","confidence":1.5,"ambiguity_note":null}"""
         val seg = DistilledHintsEngine.parseAndValidateRefinement(json)
-        assertNotNull(seg)
-        assertEquals(1.0f, seg.confidence, 0.001f)
+        assertNull(seg)
     }
 
     @Test

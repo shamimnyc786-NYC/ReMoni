@@ -12,17 +12,22 @@ import kotlin.math.roundToInt
  */
 object LowLightEnhancer {
 
-    fun classifyLighting(meanLuma: Float): String = when {
-        meanLuma < 22f -> "Pitch Dark"
-        meanLuma < 48f -> "Very Dim"
-        meanLuma < 82f -> "Low Light"
-        meanLuma < 132f -> "Indoor"
-        meanLuma < 185f -> "Well Lit"
-        else -> "Bright"
+    fun classifyLighting(meanLuma: Float): String {
+        require(meanLuma.isFinite()) { "meanLuma must be finite" }
+        return when {
+            meanLuma < 22f -> "Pitch Dark"
+            meanLuma < 48f -> "Very Dim"
+            meanLuma < 82f -> "Low Light"
+            meanLuma < 132f -> "Indoor"
+            meanLuma < 185f -> "Well Lit"
+            else -> "Bright"
+        }
     }
 
-    fun lumaToPercent(meanLuma: Float): Int =
-        ((meanLuma / 255f) * 100f).roundToInt().coerceIn(0, 100)
+    fun lumaToPercent(meanLuma: Float): Int {
+        require(meanLuma.isFinite()) { "meanLuma must be finite" }
+        return ((meanLuma.coerceIn(0f, 255f) / 255f) * 100f).roundToInt()
+    }
 
     fun measureMeanLumaArgb(pixels: IntArray, stride: Int = 8): Float {
         if (pixels.isEmpty()) return 0f
@@ -37,6 +42,7 @@ object LowLightEnhancer {
             val b = px and 0xFF
             sum += ((r * 77 + g * 150 + b * 29) ushr 8)
             count++
+            if (step >= pixels.size - i) break
             i += step
         }
         return if (count > 0) sum.toFloat() / count.toFloat() else 0f
@@ -47,6 +53,7 @@ object LowLightEnhancer {
      * Returns null when enhancement is unnecessary (identity curve).
      */
     fun buildToneLut(meanLuma: Float, mode: CameraBrightnessMode): IntArray? {
+        require(meanLuma.isFinite()) { "meanLuma must be finite" }
         if (mode == CameraBrightnessMode.NORMAL) return null
 
         val clampedMean = meanLuma.coerceIn(0f, 255f)
@@ -96,17 +103,19 @@ object LowLightEnhancer {
 
     /**
      * Enhances ARGB_8888 [pixels] in place using an adaptive shadow-lift LUT with subtle chroma
-     * preservation. Returns the measured raw scene luma (0..255) and whether enhancement ran.
+     * preservation. Returns the effective pre-enhancement scene luma (0..255), smoothed when
+     * supplied, and whether enhancement ran.
      */
     fun enhanceArgbInPlace(
         pixels: IntArray,
         mode: CameraBrightnessMode,
         smoothedMeanLuma: Float? = null,
     ): Pair<Float, Boolean> {
+        require(smoothedMeanLuma == null || smoothedMeanLuma.isFinite()) { "smoothedMeanLuma must be finite" }
         val rawMean = measureMeanLumaArgb(pixels)
         if (mode == CameraBrightnessMode.NORMAL) return rawMean to false
         val effectiveMean = if (smoothedMeanLuma != null && smoothedMeanLuma > 0f) {
-            (smoothedMeanLuma * 0.78f) + (rawMean * 0.22f)
+            (smoothedMeanLuma.coerceIn(0f, 255f) * 0.78f) + (rawMean * 0.22f)
         } else {
             rawMean
         }

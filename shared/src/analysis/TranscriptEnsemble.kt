@@ -237,6 +237,7 @@ object AudioSpeechGate {
         sampleRate: Int = 16_000,
         trimSilence: Boolean = true,
     ): TrimmedSpeechClip {
+        AudioDsp.validateSampleRate(sampleRate)
         if (samples.isEmpty()) {
             return TrimmedSpeechClip(
                 samples = ShortArray(0),
@@ -252,7 +253,7 @@ object AudioSpeechGate {
 
         val overallDb = AudioDsp.computeRmsDb(samples)
         val frameSize = maxOf(1, (sampleRate * FRAME_MS) / 1000)
-        val frameCount = (samples.size + frameSize - 1) / frameSize
+        val frameCount = (samples.size - 1) / frameSize + 1
         val frameDbs = FloatArray(frameCount)
         val frameZcrs = FloatArray(frameCount)
 
@@ -261,6 +262,7 @@ object AudioSpeechGate {
         // 4.2–8 kHz outdoor crickets can blind VAD, inflate speech-band RMS, or trigger hallucinations.
         var lp1 = samples[0] / 32768f
         var lp2 = 0f
+        val humCoefficient = AudioDsp.onePoleCoefficient(0.044f, sampleRate)
         val lpf1 = AudioDsp.BiquadLowPass(sampleRate = sampleRate, cutoffHz = 4_000.0)
         val lpf2 = AudioDsp.BiquadLowPass(sampleRate = sampleRate, cutoffHz = 4_000.0)
         var totalHpSumSq = 0.0
@@ -278,9 +280,9 @@ object AudioSpeechGate {
             var crossings = 0
             for (i in start until end) {
                 val x = samples[i] / 32768f
-                lp1 += 0.044f * (x - lp1)
+                lp1 += humCoefficient * (x - lp1)
                 val hp1 = x - lp1
-                lp2 += 0.044f * (hp1 - lp2)
+                lp2 += humCoefficient * (hp1 - lp2)
                 val hp2 = hp1 - lp2
                 totalHpSumSq += hp2.toDouble() * hp2.toDouble()
                 val rawSign = if (hp2 >= 0f) 1 else -1
@@ -1361,12 +1363,17 @@ object TranscriptConsensus {
 
     /**
      * ROVER merge (Fiscus 1997): aligns every hypothesis to the pivot (highest average
-     * similarity) with Needleman–Wunsch, then majority-votes each slot. Insertions are
-     * accepted only when at least 2 engines (or majority) support them. Returns the merged
+     * similarity) with Needleman–Wunsch, then majority-votes each slot. Non-pivot
+     * insertions are not voted. Bounded to 16 hypotheses and 512 tokens each. Returns the merged
      * text and average slot support in [0,1] (used as agreement floor).
      */
     fun roverMerge(texts: List<String>): Pair<String, Double> {
-        val tokenLists = texts.filter { it.isNotBlank() }.map { tokenize(normalizeForComparison(it)) }
+        require(texts.size <= 16) { "ROVER accepts at most 16 hypotheses" }
+        val tokenLists = texts.filter { it.isNotBlank() }.map {
+            tokenize(normalizeForComparison(it)).also { tokens ->
+                require(tokens.size <= 512) { "ROVER accepts at most 512 tokens per hypothesis" }
+            }
+        }
             .filter { it.isNotEmpty() }
         if (tokenLists.isEmpty()) return "" to 0.0
         if (tokenLists.size == 1) return tokenLists[0].joinToString(" ") to 1.0

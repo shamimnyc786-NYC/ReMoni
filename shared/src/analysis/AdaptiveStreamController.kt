@@ -160,6 +160,13 @@ class AdaptiveStreamController(
     private val criticalBatteryPercent: Int = 10,
     private val thermalRecoveryHoldMs: Long = 15_000L,
 ) {
+    init {
+        require(recoveryHoldMs >= 0 && resolutionRecoveryHoldMs >= 0 && thermalRecoveryHoldMs >= 0)
+        require(warmTempC.isFinite() && hotTempC.isFinite() && criticalTempC.isFinite() &&
+            warmTempC < hotTempC && hotTempC < criticalTempC) { "Thermal thresholds must increase" }
+        require(thermalHysteresisC.isFinite() && thermalHysteresisC >= 0f)
+        require(criticalBatteryPercent in 0..100 && lowBatteryPercent in criticalBatteryPercent..100)
+    }
     private var thermalTier: ThermalTier = ThermalTier.NOMINAL
     private var thermalStage: Int = 0
     private var lastThermalPressureMs: Long = Long.MIN_VALUE / 4
@@ -212,8 +219,8 @@ class AdaptiveStreamController(
         // 2. Compute frame-drop / write-stall deltas since last tick.
         val dropDelta = (inputs.backpressure.droppedVideoFrames - lastDroppedVideoFrames).coerceAtLeast(0L)
         val stallDelta = (inputs.backpressure.stalledWrites - lastStalledWrites).coerceAtLeast(0L)
-        lastDroppedVideoFrames = inputs.backpressure.droppedVideoFrames
-        lastStalledWrites = inputs.backpressure.stalledWrites
+        lastDroppedVideoFrames = inputs.backpressure.droppedVideoFrames.coerceAtLeast(0L)
+        lastStalledWrites = inputs.backpressure.stalledWrites.coerceAtLeast(0L)
 
         val instantCongestion = computeInstantCongestion(
             currentLevel = congestionLevel,
@@ -254,8 +261,8 @@ class AdaptiveStreamController(
         }
 
         // 4. Evaluate battery policy (only throttles when not charging).
-        val lowBattery = !inputs.isCharging && inputs.batteryPercent in 1..lowBatteryPercent
-        val criticalBattery = !inputs.isCharging && inputs.batteryPercent in 1..criticalBatteryPercent
+        val lowBattery = !inputs.isCharging && inputs.batteryPercent in 0..lowBatteryPercent
+        val criticalBattery = !inputs.isCharging && inputs.batteryPercent in 0..criticalBatteryPercent
 
         // 5. Start from user-requested baseline quality parameters.
         var bitrateBps = baseBitrateFor(inputs.requestedQuality)
@@ -305,7 +312,7 @@ class AdaptiveStreamController(
         when (congestionLevel) {
             1 -> {
                 bitrateBps = (bitrateBps * 0.78f).roundToInt()
-                targetFps = (targetFps * 0.80f).roundToInt().coerceAtLeast(15)
+                targetFps = minOf(targetFps, (targetFps * 0.80f).roundToInt().coerceAtLeast(15))
                 jpegQuality = (jpegQuality - 8).coerceAtLeast(42)
                 reasons.add("RTT/Backpressure L1")
             }
@@ -404,7 +411,7 @@ class AdaptiveStreamController(
         }
 
         // Clamp final bounds safely and apply resolution upgrade hold to prevent MediaCodec thrash.
-        val finalFps = targetFps.coerceIn(MIN_FPS, MAX_FPS)
+        val finalFps = targetFps.coerceAtMost(inputs.transport.maxFpsCap).coerceIn(MIN_FPS, MAX_FPS)
         val finalBitrate = bitrateBps.coerceIn(MIN_H264_BITRATE_BPS, MAX_H264_BITRATE_BPS)
         val rawWidth = maxWidth.coerceIn(MIN_CAMERA_WIDTH, MAX_CAMERA_WIDTH)
         val finalWidth = stabilizeCameraWidth(
@@ -413,7 +420,7 @@ class AdaptiveStreamController(
             nowMs = inputs.nowMs,
         )
         val finalJpegQuality = jpegQuality.coerceIn(32, 85)
-        val cameraIntervalMs = (1000L / finalFps.toLong()).coerceIn(33L, 1_500L)
+        val cameraIntervalMs = ((1000L + finalFps - 1) / finalFps).coerceIn(33L, 1_500L)
 
         val effectiveQuality = when {
             finalBitrate <= 1_500_000 || finalWidth <= StreamQuality.LOW.cameraMaxWidth -> StreamQuality.LOW
@@ -510,6 +517,11 @@ class AdaptiveStreamController(
      * `enter - THERMAL_HEADROOM_HYSTERESIS`, so the encoder never oscillates around a threshold.
      */
     private fun classifyThermalStage(headroom: Float?, status: String?, current: Int): Int {
+        val validHeadroom = headroom != null && headroom.isFinite() && headroom >= 0f
+        val validStatus = status?.trim()?.uppercase() in setOf(
+            "NONE", "NOMINAL", "LIGHT", "MODERATE", "SEVERE", "CRITICAL", "EMERGENCY", "SHUTDOWN",
+        )
+        if (!validHeadroom && !validStatus) return current
         var stage = when (status?.trim()?.uppercase()) {
             "LIGHT" -> 1
             "MODERATE" -> 2

@@ -68,6 +68,11 @@ class LinkQualityEstimator(
     private val hysteresisMarginMs: Long = 40L,
     private val holdDownMs: Long = 10_000L,
 ) {
+    init {
+        require(enterRttMs > 0 && hysteresisMarginMs in 0 until enterRttMs && holdDownMs >= 0) {
+            "Invalid link hysteresis thresholds"
+        }
+    }
     private val exitRttMs: Long = (enterRttMs - hysteresisMarginMs).coerceAtLeast(1L)
 
     private var current: LinkQualityProfile = LinkQualityProfile.DIRECT_LAN
@@ -75,10 +80,13 @@ class LinkQualityEstimator(
     private var goodSinceMs: Long? = null
     private var transitionCount: Int = 0
 
+    @Synchronized
     fun current(): LinkQualityProfile = current
 
+    @Synchronized
     fun transitionCount(): Int = transitionCount
 
+    @Synchronized
     fun reset() {
         current = LinkQualityProfile.DIRECT_LAN
         lastPressureMs = Long.MIN_VALUE / 4
@@ -94,6 +102,7 @@ class LinkQualityEstimator(
      * @param isLocalAreaNetwork true when the peer address is on the same LAN subnet.
      * @param nowMs monotonic clock reading for this observation.
      */
+    @Synchronized
     fun observe(
         rttMs: Long?,
         isTailscale: Boolean,
@@ -102,15 +111,22 @@ class LinkQualityEstimator(
     ): LinkQualityProfile {
         val next = when {
             // A LAN peer never traverses a relay, regardless of a momentary scheduling spike.
-            isLocalAreaNetwork -> LinkQualityProfile.DIRECT_LAN
+            isLocalAreaNetwork -> {
+                goodSinceMs = null
+                LinkQualityProfile.DIRECT_LAN
+            }
 
             // Unknown latency: fall back to topology so a cold session is not throttled.
-            rttMs == null -> if (isTailscale) LinkQualityProfile.DIRECT_TAILSCALE else LinkQualityProfile.DIRECT_LAN
+            rttMs == null || rttMs < 0L -> {
+                goodSinceMs = null
+                if (current == LinkQualityProfile.DERP_RELAY) current
+                else if (isTailscale) LinkQualityProfile.DIRECT_TAILSCALE else LinkQualityProfile.DIRECT_LAN
+            }
 
             // Escalate immediately on any sample past the enter threshold.
             (current == LinkQualityProfile.DERP_RELAY) -> {
                 if (rttMs <= exitRttMs) {
-                    val since = goodSinceMs ?: nowMs.also { goodSinceMs = it }
+                    val since = goodSinceMs?.takeIf { it <= nowMs } ?: nowMs.also { goodSinceMs = it }
                     if (nowMs - since >= holdDownMs) {
                         goodSinceMs = null
                         if (isTailscale) LinkQualityProfile.DIRECT_TAILSCALE else LinkQualityProfile.DIRECT_LAN
@@ -139,6 +155,7 @@ class LinkQualityEstimator(
     }
 
     /** Milliseconds since the estimator last saw degraded-link pressure. */
+    @Synchronized
     fun msSinceLastPressure(nowMs: Long): Long =
         if (lastPressureMs == Long.MIN_VALUE / 4) Long.MAX_VALUE else (nowMs - lastPressureMs).coerceAtLeast(0L)
 }

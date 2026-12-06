@@ -239,6 +239,10 @@ class EdgeAcousticPreFilter(
     private val sampleRate: Int = MonitorProtocol.AUDIO_SAMPLE_RATE,
     private val cooldownMs: Long = 12_000L,
 ) {
+    init {
+        require(sampleRate in 16_000..192_000) { "Acoustic probes require sampleRate >= 16000 Hz" }
+        require(cooldownMs >= 0)
+    }
     // Rolling adaptive noise floor in dBFS so quiet rooms and noisy rooms both calibrate cleanly.
     private var noiseFloorDb: Float = -55f
     private var alarmStreakMs: Long = 0L
@@ -294,6 +298,10 @@ class EdgeAcousticPreFilter(
     ): EdgeAcousticEvent? {
         val n = count.coerceIn(0, samples.size)
         if (n < 160) return null
+        if (lastFrameMs > 0L && timestampMs <= lastFrameMs) {
+            if (timestampMs == lastFrameMs) return null
+            reset()
+        }
 
         val frameDurationMs = ((n.toLong() * 1000L) / sampleRate).coerceAtLeast(10L)
         if (lastFrameMs > 0L && timestampMs - lastFrameMs > 2_000L) {
@@ -439,8 +447,8 @@ class EdgeAcousticPreFilter(
         timestampMs: Long,
         summary: String,
     ): EdgeAcousticEvent? {
-        val last = lastEmitMsByKind[kind] ?: Long.MIN_VALUE / 2
-        if (timestampMs - last < cooldownMs) return null
+        val last = lastEmitMsByKind[kind]
+        if (last != null && (timestampMs < last || timestampMs - last < cooldownMs)) return null
         lastEmitMsByKind[kind] = timestampMs
         return EdgeAcousticEvent(
             kind = kind,
@@ -513,18 +521,7 @@ class EdgeAcousticPreFilter(
         }
 
         private fun normalizeWords(input: String): String {
-            val sb = StringBuilder(input.length)
-            var pendingSpace = false
-            for (ch in input) {
-                if (ch.isLetterOrDigit()) {
-                    if (pendingSpace && sb.isNotEmpty()) sb.append(' ')
-                    pendingSpace = false
-                    sb.append(ch.lowercaseChar())
-                } else {
-                    pendingSpace = true
-                }
-            }
-            return sb.toString()
+            return TranscriptConsensus.tokenize(input).joinToString(" ")
         }
 
         private fun goertzelCoeff(freqHz: Double, sampleRate: Int): Double =

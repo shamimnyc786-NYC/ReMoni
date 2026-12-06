@@ -172,7 +172,7 @@ class MotionAnalyzer(
         sceneLabels: List<String> = emptyList(),
         newSceneLabels: List<String> = emptyList(),
     ): MotionFrameResult {
-        if ((width < 4) || (height < 4) || (currentLuma.size < (width * height))) {
+        if ((width < 4) || (height < 4) || (currentLuma.size.toLong() < width.toLong() * height)) {
             return MotionFrameResult(
                 valid = false,
                 moving = false,
@@ -191,6 +191,26 @@ class MotionAnalyzer(
         val meanLuma = lumaSum.toFloat() / total.toFloat()
         val brightnessPct = LowLightEnhancer.lumaToPercent(meanLuma)
         val lightingCond = LowLightEnhancer.classifyLighting(meanLuma)
+
+        val lastFrameMs = lastTimestampMs
+        val interruptedEvents = if (lastFrameMs != null && boutStartMs != null &&
+            (prevWidth != width || prevHeight != height || nowMs < lastFrameMs || nowMs - lastFrameMs > maxGapMs)) {
+            updateDebouncerAndNarrator(
+                rawMoving = false, score = 0f, location = "", nowMs = nowMs,
+                illuminationShift = 0f, isCameraShake = false, subjectPhrase = "",
+                direction = "", speed = "", newSceneLabels = emptyList(), trackCount = 0,
+            ).filter { it.phase == "interrupted" }
+        } else emptyList()
+        if (prevWidth != width || prevHeight != height ||
+            (lastFrameMs != null && (nowMs < lastFrameMs || nowMs - lastFrameMs > maxGapMs))
+        ) {
+            reset()
+        }
+        val validDetections = semanticDetections.filter {
+            it.confidence in 0f..1f &&
+                it.left in 0f..1f && it.top in 0f..1f && it.right in 0f..1f && it.bottom in 0f..1f &&
+                it.right > it.left && it.bottom > it.top
+        }.sortedByDescending { it.confidence }.distinctBy { it.id }
 
         val prev = previousLuma
         val bg = bgMean
@@ -216,7 +236,7 @@ class MotionAnalyzer(
                 score = 0f,
                 illuminationShift = 0f,
                 location = "",
-                events = emptyList(),
+                events = interruptedEvents,
                 sceneBrightnessPercent = brightnessPct,
                 lightingCondition = lightingCond,
                 activitySummary = summary.activitySummary,
@@ -231,7 +251,7 @@ class MotionAnalyzer(
 
         // 1. Estimate global illumination shift (median frame delta & median background delta)
         val sampleStep = max(1, total / 256)
-        val sampleCap = (total + sampleStep - 1) / sampleStep
+        val sampleCap = (total - 1) / sampleStep + 1
         val frameDeltas = IntArray(sampleCap)
         val bgDeltas = IntArray(sampleCap)
         var deltaCount = 0
@@ -340,13 +360,13 @@ class MotionAnalyzer(
         }
 
         // 5. Update persistent multi-target tracks + fuse ML semantic detections
-        updateTracks(blobs, semanticDetections, nowMs, dtSec)
+        updateTracks(blobs, validDetections, nowMs, dtSec)
 
         val rawMoving = !isCameraShake && (changedPixels >= 4) && (changedFraction >= fractionThreshold)
         val location = locateGridChange(cells, changedPixels)
 
         // 6. Fuse regions for display (active motion tracks + stationary ML faces/objects)
-        val mergedRegions = buildMergedRegions(semanticDetections, nowMs)
+        val mergedRegions = buildMergedRegions(validDetections, nowMs)
         val primaryTrack = tracks
             .filter { (nowMs - it.lastSeenMs) <= 450L }
             .maxByOrNull { it.areaPercent }
@@ -549,6 +569,7 @@ class MotionAnalyzer(
         nowMs: Long,
         dtSec: Float,
     ) {
+        tracks.removeAll { nowMs < it.lastSeenMs || nowMs - it.lastSeenMs > 1400L }
         val matchedTrackIds = mutableSetOf<Int>()
         val unmatchedBlobs = mutableListOf<DetectedBlob>()
 
@@ -617,6 +638,9 @@ class MotionAnalyzer(
 
         // Fuse ML semantic detections onto overlapping motion tracks
         for (track in tracks) {
+            track.semanticKind = "motion"
+            track.semanticLabel = ""
+            track.semanticConfidence = 0f
             var bestDet: SemanticDetection? = null
             var bestOverlap = 0.08f
             for (det in semanticDetections) {
@@ -653,7 +677,6 @@ class MotionAnalyzer(
         val out = mutableListOf<TrackedRegion>()
 
         // 1. Always show fresh ML detections (faces/objects) with crisp native boxes
-        val usedSemantics = mutableSetOf<Int>()
         for (det in semanticDetections.take(4)) {
             val matchingTrack = tracks
                 .filter { (nowMs - it.lastSeenMs) <= 600L }
@@ -670,9 +693,10 @@ class MotionAnalyzer(
                 )
             } ?: 0f
             val linkedTrack = if (overlap > 0.08f) matchingTrack else null
-            usedSemantics += det.id
+            val regionId = if (det.id > 0) det.id else (linkedTrack?.id ?: 0)
+            if (out.any { it.id == regionId }) continue
             out += TrackedRegion(
-                id = if (det.id > 0) det.id else (linkedTrack?.id ?: 0),
+                id = regionId,
                 kind = det.kind,
                 label = det.label,
                 confidence = det.confidence,
@@ -701,7 +725,7 @@ class MotionAnalyzer(
             val alreadyCovered = out.any {
                 boxIoU(it.left, it.top, it.right, it.bottom, track.left, track.top, track.right, track.bottom) > 0.55f
             }
-            if (alreadyCovered) continue
+            if (alreadyCovered || out.any { it.id == track.id }) continue
 
             val aspectRatio = (track.bottom - track.top) / (track.right - track.left).coerceAtLeast(0.02f)
             val inferredLabel = when {

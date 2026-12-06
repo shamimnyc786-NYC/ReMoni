@@ -20,6 +20,38 @@ Android / Kotlin Multiplatform remote audio-video monitoring, forensic archiving
 .\gradlew.bat :androidApp:assembleDebug :viewerApp:assembleDebug --console=plain
 ```
 
+## Analysis Reliability Contracts
+
+The [shared analysis components](shared/src/analysis/) use bounded, validated evidence rather than
+manufacturing certainty from missing sensor readings or malformed provider output.
+
+- DSP validates sample rates and finite filter inputs before changing filter state. Hum-filter time
+  constants follow sample rate while retaining the calibrated 16 kHz response; forensic Path A PCM
+  remains untouched.
+- VAD and ambient drift treat `nowUtcMs` as the **chunk end**. The first chunk anchors a sample clock;
+  subsequent arrival jitter does not move segment/window timestamps. Reset on stream discontinuity.
+  VAD flush includes partial frames, enforces minimum speech duration in samples, and timestamps only
+  retained audio, not discarded trailing silence.
+- Motion resets tracking on frame geometry changes, clock rollback, or excessive frame gaps. Invalid
+  detections and duplicate output IDs are suppressed; stale semantic attribution is cleared. Presence
+  fusion excludes future/stale sensor evidence and duplicate visual frames from sway history.
+- Unknown RTT/thermal readings do not prove recovery. Transport FPS caps and ceiling-rounded capture
+  intervals remain enforced; duplicate socket disconnects do not extend handoff grace.
+- Silent/short clips classify as `UNKNOWN`; a full speaker-cluster pool never forces a poor match.
+  Invalid adaptation probabilities cannot mutate enrolled voiceprints. Bengali raw text is not
+  duplicated into the English translation field.
+- Refinement requires the six declared JSON fields with valid types and finite confidence in `[0,1]`;
+  non-speech origins cannot carry captions. JSON parsing rejects truncation, duplicate keys, invalid
+  numbers/escapes and excessive nesting. ROVER accepts at most 16 hypotheses of 512 tokens each.
+  XML-escaped prompt fences are bounded data, not a guarantee against model-level prompt injection.
+
+These are deterministic robustness guarantees, not measured ASR, speaker, or vision accuracy claims.
+Focused regressions live in [AnalysisReliabilityTest](shared/test/AnalysisReliabilityTest.kt):
+
+```powershell
+.\gradlew.bat :shared:testAndroidHostTest --tests '*AnalysisReliabilityTest' --tests '*DistilledHintsEngineTest' --console=plain
+```
+
 ## Windows Tooling (PowerShell 7+)
 
 ```powershell

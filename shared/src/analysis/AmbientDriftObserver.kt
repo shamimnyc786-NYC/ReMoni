@@ -74,7 +74,14 @@ class AmbientDriftObserver(
     private val minDeltaDb: Float = 3.0f,
     private val alertCooldownMs: Long = 15_000L,
 ) {
-    private val windowSamples = sampleRate.coerceAtLeast(1_000)
+    init {
+        AudioDsp.validateSampleRate(sampleRate)
+        require(minDeltaDb.isFinite() && minDeltaDb >= 0f && zScoreThreshold.isFinite() && zScoreThreshold >= 0f)
+        require(alertCooldownMs >= 0)
+    }
+    private val windowSamples = sampleRate
+    private var timelineStartUtcMs: Long? = null
+    private var processedSamples = 0L
     private val baselineCapacity = baselineWindowSeconds.coerceIn(30, 900)
     // minBaselineSeconds above capacity would make isCalibrated() unreachable.
     private val effectiveMinBaselineSeconds = minBaselineSeconds.coerceIn(1, baselineCapacity)
@@ -91,6 +98,8 @@ class AmbientDriftObserver(
     @Synchronized
     fun reset() {
         accumPos = 0
+        timelineStartUtcMs = null
+        processedSamples = 0L
         bandTrackers.values.forEach { it.clear() }
         lastAlertMsByBand.clear()
         steadyCricketStreak = 0
@@ -148,7 +157,8 @@ class AmbientDriftObserver(
 
     /**
      * Feeds untouched Path A PCM16 samples. Returns any [AmbientDriftEvent]s triggered as
-     * 1-second windows complete.
+     * 1-second windows complete. [nowUtcMs] is the chunk end; the first chunk anchors
+     * a sample clock until reset so batching and arrival jitter do not distort event times.
      */
     @Synchronized
     fun processRawPcm(
@@ -158,6 +168,7 @@ class AmbientDriftObserver(
     ): List<AmbientDriftEvent> {
         val safeCount = count.coerceIn(0, rawSamples.size)
         if (safeCount == 0) return emptyList()
+        if (timelineStartUtcMs == null) timelineStartUtcMs = nowUtcMs - safeCount * 1000L / sampleRate
 
         val events = ArrayList<AmbientDriftEvent>()
         var offset = 0
@@ -167,9 +178,12 @@ class AmbientDriftObserver(
             rawSamples.copyInto(pcmAccum, accumPos, offset, offset + toCopy)
             accumPos += toCopy
             offset += toCopy
+            processedSamples += toCopy
 
             if (accumPos >= windowSamples) {
-                events.addAll(analyzeOneSecondWindow(pcmAccum, nowUtcMs))
+                events.addAll(analyzeOneSecondWindow(
+                    pcmAccum, requireNotNull(timelineStartUtcMs) + processedSamples * 1000L / sampleRate,
+                ))
                 accumPos = 0
             }
         }
@@ -337,6 +351,8 @@ internal object SignalFft {
         fftSize: Int = 1024,
         hopSize: Int = 512,
     ): DoubleArray {
+        require(fftSize >= 2 && (fftSize and (fftSize - 1)) == 0) { "fftSize must be a power of two greater than one" }
+        require(hopSize > 0) { "hopSize must be positive" }
         val half = fftSize / 2
         val psd = DoubleArray(half)
         if (samples.isEmpty()) return psd
@@ -349,8 +365,7 @@ internal object SignalFft {
         var start = 0
         while (start < samples.size) {
             for (i in 0 until fftSize) {
-                val idx = start + i
-                val s = if (idx < samples.size) samples[idx] / 32768.0 else 0.0
+                val s = if (i < samples.size - start) samples[start + i] / 32768.0 else 0.0
                 re[i] = s * window[i]
                 im[i] = 0.0
             }
@@ -361,7 +376,7 @@ internal object SignalFft {
                 psd[k] += magSq
             }
             frames++
-            if (start + fftSize >= samples.size) break
+            if (fftSize >= samples.size - start || hopSize >= samples.size - start) break
             start += hopSize
         }
 
@@ -383,6 +398,8 @@ internal object SignalFft {
 
     fun fftInPlace(re: DoubleArray, im: DoubleArray) {
         val n = re.size
+        require(n >= 2 && (n and (n - 1)) == 0) { "FFT size must be a power of two greater than one" }
+        require(im.size == n) { "Real and imaginary arrays must have the same size" }
         var j = 0
         for (i in 1 until n) {
             var bit = n shr 1

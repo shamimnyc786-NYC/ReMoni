@@ -83,6 +83,13 @@ class TemporalLabelTracker(
     private val stationaryPromoteMs: Long = 25_000L,
     private val absenceGraceMs: Long = 4_500L,
 ) {
+    init {
+        require(windowSize in 1..64 && requiredHits in 1..windowSize)
+        require(highConfidenceBypass in 0f..1f)
+        require(stationaryPromoteMs >= 0 && absenceGraceMs >= 0)
+    }
+    private var lastObservationMs: Long? = null
+    private var lastObservation: TemporalLabelObservation? = null
     private val recentFrames = ArrayDeque<Set<String>>(windowSize + 1)
     private val firstSeenStaticMs = HashMap<String, Long>()
     private val lastSeenMs = HashMap<String, Long>()
@@ -103,6 +110,8 @@ class TemporalLabelTracker(
 
     @Synchronized
     fun reset() {
+        lastObservationMs = null
+        lastObservation = null
         recentFrames.clear()
         firstSeenStaticMs.clear()
         lastSeenMs.clear()
@@ -137,8 +146,12 @@ class TemporalLabelTracker(
         isMoving: Boolean,
         nowMs: Long,
     ): TemporalLabelObservation {
+        if (lastObservationMs?.let { nowMs <= it } == true) {
+            return requireNotNull(lastObservation).copy(newlyPromotedStatic = emptySet())
+        }
         val normalizedCurrent = LinkedHashMap<String, Pair<String, Float>>()
         for ((raw, conf) in labelsWithConfidence) {
+            if (conf !in 0f..1f) continue
             val clean = stripConfidenceSuffix(raw)
             val key = normalizeSceneLabelKey(clean)
             if (key.isEmpty()) continue
@@ -187,21 +200,20 @@ class TemporalLabelTracker(
                         newlyPromoted.add(display)
                     }
                 } else {
-                    // During motion, pause promotion only for labels not yet seen for 3s
-                    val startMs = firstSeenStaticMs[key]
-                    if (startMs != null && (nowMs - startMs) < 3_000L) {
-                        firstSeenStaticMs.remove(key)
-                    }
+                    firstSeenStaticMs.remove(key)
                 }
             }
         }
 
         confirmed.sortByDescending { it.second }
-        return TemporalLabelObservation(
+        val observation = TemporalLabelObservation(
             confirmedLabels = confirmed.map { it.first },
             newlyPromotedStatic = newlyPromoted,
             stationaryLabels = promotedStatic.toSet(),
         )
+        lastObservationMs = nowMs
+        lastObservation = observation
+        return observation
     }
 
     companion object {
@@ -557,7 +569,12 @@ class AdaptiveMemoryEngine {
     @Synchronized
     fun learnVocabularyFromTranscript(text: String, nowMs: Long = System.currentTimeMillis()): List<String> {
         val learned = ArrayList<String>()
-        for (word in TranscriptCleaner.extractBengaliVocabulary(text)) {
+        val transcriptWords = TranscriptConsensus.tokenize(text)
+            .filter { word -> word.all { it in '\u0980'..'\u09FF' || it == '\u200C' || it == '\u200D' } }
+            .map { sanitizeDisplayText(it, maxLen = MAX_TERM_LEN) }
+            .filter { it.length >= 2 }
+            .distinct()
+        for (word in transcriptWords) {
             val key = word.lowercase()
             val count = (learnedWordSightings.remove(key) ?: 0) + 1
             learnedWordSightings[key] = count
@@ -948,17 +965,32 @@ class AdaptiveMemoryEngine {
  */
 internal class SimpleJsonParser(private val src: String) {
     private var pos: Int = 0
+    private var depth: Int = 0
 
     fun parseValue(): Any? {
+        require(src.length <= 4 * 1024 * 1024) { "JSON document exceeds 4 MiB character limit" }
+        val value = readValue()
         skipWhitespace()
-        if (pos >= src.length) return null
-        return when (src[pos]) {
-            '{' -> parseObject()
-            '[' -> parseArray()
-            '"' -> parseString()
-            't', 'f' -> parseBoolean()
-            'n' -> parseNull()
-            else -> parseNumber()
+        require(pos == src.length) { "Trailing JSON content at $pos" }
+        return value
+    }
+
+    private fun readValue(): Any? {
+        skipWhitespace()
+        require(pos < src.length) { "Missing JSON value at $pos" }
+        require(depth < 64) { "JSON nesting exceeds 64" }
+        depth++
+        try {
+            return when (src[pos]) {
+                '{' -> parseObject()
+                '[' -> parseArray()
+                '"' -> parseString()
+                't', 'f' -> parseBoolean()
+                'n' -> parseNull()
+                else -> parseNumber()
+            }
+        } finally {
+            depth--
         }
     }
 
@@ -972,24 +1004,25 @@ internal class SimpleJsonParser(private val src: String) {
         }
         while (pos < src.length) {
             skipWhitespace()
-            if (pos >= src.length || src[pos] != '"') break
+            require(pos < src.length && src[pos] == '"') { "Missing JSON object key at $pos" }
             val key = parseString()
+            require(!map.containsKey(key)) { "Duplicate JSON key: $key" }
             skipWhitespace()
-            if (pos >= src.length || src[pos] != ':') break
+            require(pos < src.length && src[pos] == ':') { "Missing JSON colon at $pos" }
             pos++ // ':'
-            val value = parseValue()
+            val value = readValue()
             map[key] = value
             skipWhitespace()
             if (pos < src.length && src[pos] == ',') {
                 pos++
             } else if (pos < src.length && src[pos] == '}') {
                 pos++
-                break
+                return map
             } else {
-                break
+                throw IllegalArgumentException("Missing JSON object delimiter at $pos")
             }
         }
-        return map
+        throw IllegalArgumentException("Unterminated JSON object")
     }
 
     private fun parseArray(): List<Any?> {
@@ -1001,18 +1034,18 @@ internal class SimpleJsonParser(private val src: String) {
             return list
         }
         while (pos < src.length) {
-            list.add(parseValue())
+            list.add(readValue())
             skipWhitespace()
             if (pos < src.length && src[pos] == ',') {
                 pos++
             } else if (pos < src.length && src[pos] == ']') {
                 pos++
-                break
+                return list
             } else {
-                break
+                throw IllegalArgumentException("Missing JSON array delimiter at $pos")
             }
         }
-        return list
+        throw IllegalArgumentException("Unterminated JSON array")
     }
 
     private fun parseString(): String {
@@ -1020,7 +1053,8 @@ internal class SimpleJsonParser(private val src: String) {
         val sb = StringBuilder()
         while (pos < src.length) {
             val c = src[pos++]
-            if (c == '"') break
+            if (c == '"') return sb.toString()
+            require(c >= ' ') { "Unescaped JSON control character at ${pos - 1}" }
             if (c == '\\' && pos < src.length) {
                 when (val esc = src[pos++]) {
                     '"' -> sb.append('"')
@@ -1032,22 +1066,22 @@ internal class SimpleJsonParser(private val src: String) {
                     'r' -> sb.append('\r')
                     't' -> sb.append('\t')
                     'u' -> {
-                        if (pos + 4 <= src.length) {
+                        require(pos + 4 <= src.length) { "Incomplete JSON Unicode escape" }
+                        run {
                             val hex = src.substring(pos, pos + 4)
                             val code = hex.toIntOrNull(16)
-                            if (code != null) {
-                                sb.append(code.toChar())
-                                pos += 4
-                            }
+                            require(code != null && hex.all { it in "0123456789abcdefABCDEF" }) { "Invalid JSON Unicode escape" }
+                            sb.append(code.toChar())
+                            pos += 4
                         }
                     }
-                    else -> sb.append(esc)
+                    else -> throw IllegalArgumentException("Invalid JSON escape: $esc")
                 }
             } else {
                 sb.append(c)
             }
         }
-        return sb.toString()
+        throw IllegalArgumentException("Unterminated JSON string")
     }
 
     private fun parseBoolean(): Boolean {
@@ -1055,13 +1089,15 @@ internal class SimpleJsonParser(private val src: String) {
             pos += 4
             true
         } else {
+            require(src.startsWith("false", pos)) { "Invalid JSON boolean at $pos" }
             pos += 5
             false
         }
     }
 
     private fun parseNull(): Any? {
-        if (src.startsWith("null", pos)) pos += 4
+        require(src.startsWith("null", pos)) { "Invalid JSON null at $pos" }
+        pos += 4
         return null
     }
 
@@ -1082,14 +1118,21 @@ internal class SimpleJsonParser(private val src: String) {
             while (pos < src.length && src[pos].isDigit()) pos++
         }
         val token = src.substring(start, pos)
+        require(NUMBER_REGEX.matches(token)) { "Invalid JSON number at $start" }
+        val number = token.toDouble()
+        require(number.isFinite()) { "JSON number must be finite" }
         return if (isFloat) {
-            token.toDoubleOrNull() ?: 0.0
+            number
         } else {
-            token.toLongOrNull() ?: token.toDoubleOrNull() ?: 0L
+            token.toLongOrNull() ?: number
         }
     }
 
     private fun skipWhitespace() {
-        while (pos < src.length && src[pos].isWhitespace()) pos++
+        while (pos < src.length && src[pos] in " \t\r\n") pos++
+    }
+
+    companion object {
+        private val NUMBER_REGEX = Regex("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
     }
 }

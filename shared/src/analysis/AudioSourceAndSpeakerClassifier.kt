@@ -10,6 +10,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 enum class AudioSourceType(val wireValue: String, val label: String) {
+    UNKNOWN("UNKNOWN", "Unverified"),
     LIVE_PERSON("LIVE_PERSON", "Live Person"),
     TV_MEDIA("TV_MEDIA", "TV / Media"),
 }
@@ -68,6 +69,7 @@ data class StructuredTranscriptEvent(
     val speakerHint: String = "",
 ) {
     fun toJson(): String {
+        require(confidence in 0f..1f) { "Transcript confidence must be finite and in 0..1" }
         val conf = ((confidence * 100f).roundToInt() / 100f).coerceIn(0f, 1f)
         return buildString {
             append('{')
@@ -98,17 +100,24 @@ data class StructuredTranscriptEvent(
             origin: TranscriptOrigin = TranscriptOrigin.FOREGROUND_SPEECH,
             speakerHint: String = "",
         ): StructuredTranscriptEvent {
+            require(confidence in 0f..1f && vadPeakProb in 0f..1f && rawRmsDb.isFinite()) { "Invalid transcript audio telemetry" }
             val trimmed = cleanedText.trim()
             val hasBengali = trimmed.any { it in '\u0980'..'\u09FF' }
 
-            val parenMatches = PAREN_EN_REGEX.findAll(trimmed).toList()
+            val parenMatches = PAREN_EN_REGEX.findAll(trimmed).filter { match ->
+                val text = match.groupValues[1]
+                text.any { it in 'A'..'Z' || it in 'a'..'z' } &&
+                    text.none { it in '\u0980'..'\u09FF' }
+            }.toList()
             val extractedEnglish = if (hasBengali && parenMatches.isNotEmpty()) {
                 parenMatches.joinToString(" ") { it.groupValues[1].trim() }.trim()
             } else {
                 ""
             }
             val originalPart = if (hasBengali && parenMatches.isNotEmpty()) {
-                trimmed.replace(PAREN_EN_REGEX, " ").replace(Regex("\\s+"), " ").trim()
+                PAREN_EN_REGEX.replace(trimmed) { match ->
+                    if (parenMatches.any { it.range == match.range }) " " else match.value
+                }.replace(Regex("\\s+"), " ").trim()
             } else {
                 trimmed
             }
@@ -122,7 +131,7 @@ data class StructuredTranscriptEvent(
             val englishText = when {
                 extractedEnglish.isNotBlank() -> extractedEnglish
                 !hasBengali -> trimmed
-                else -> trimmed
+                else -> ""
             }
 
             return StructuredTranscriptEvent(
@@ -159,13 +168,14 @@ object AudioSourceClassifier {
         rawSamplesPathA: ShortArray,
         sampleRate: Int = 16_000,
     ): AudioSourceClassification {
-        if (rawSamplesPathA.size < 512) {
+        AudioDsp.validateSampleRate(sampleRate)
+        if (rawSamplesPathA.size < 512 || AudioDsp.computeRmsDb(rawSamplesPathA) <= -72f) {
             return AudioSourceClassification(
-                sourceType = AudioSourceType.LIVE_PERSON,
-                confidence = 0.5f,
-                tvMediaScore = 0.25f,
-                crestFactorDb = 12f,
-                lowEndResonanceRatio = 0.25f,
+                sourceType = AudioSourceType.UNKNOWN,
+                confidence = 0f,
+                tvMediaScore = 0f,
+                crestFactorDb = 0f,
+                lowEndResonanceRatio = 0f,
                 musicBedScore = 0f,
             )
         }
@@ -177,7 +187,7 @@ object AudioSourceClassifier {
         val lpf2 = AudioDsp.BiquadLowPass(sampleRate, cutoffHz = 4_000.0)
         val speechSamples = FloatArray(rawSamplesPathA.size)
         var sumSq = 0.0
-        val absList = FloatArray((rawSamplesPathA.size + 3) / 4)
+        val absList = FloatArray((rawSamplesPathA.size - 1) / 4 + 1)
         var absCount = 0
         for (i in rawSamplesPathA.indices) {
             val v = lpf2.processSample(lpf1.processSample(rawSamplesPathA[i] / 32768f))
@@ -445,6 +455,9 @@ class SpeakerIdentifier(
     private val similarityThreshold: Float = DEFAULT_SIMILARITY_THRESHOLD,
     private val maxSessionClusters: Int = 8,
 ) {
+    init {
+        require(similarityThreshold in 0f..1f) { "Speaker threshold must be finite and in 0..1" }
+    }
     private class VoiceProfile(
         val name: String,
         val embedding: FloatArray,
@@ -494,6 +507,10 @@ class SpeakerIdentifier(
         vadPeakProb: Float = 1.0f,
     ): Boolean {
         val cleanName = sanitizeSpeakerName(name)
+        if (sampleRate !in 1_000..192_000 || vadPeakProb !in 0f..1f) {
+            lastEnrollmentRejectionReason = "Invalid sample rate or VAD probability"
+            return false
+        }
         if (cleanName.isEmpty()) {
             lastEnrollmentRejectionReason = "Empty speaker name"
             return false
@@ -516,7 +533,10 @@ class SpeakerIdentifier(
             return false
         }
 
-        val emb = extractEmbedding(rawSamplesPathA, sampleRate) ?: return false
+        val emb = extractEmbedding(rawSamplesPathA, sampleRate) ?: run {
+            lastEnrollmentRejectionReason = "Insufficient valid voiceprint evidence"
+            return false
+        }
         return enrollProfileEmbedding(cleanName, emb)
     }
 
@@ -661,6 +681,8 @@ class SpeakerIdentifier(
         allowEnrolledAdaptation: Boolean = true,
         adaptationAlpha: Float = SAFE_ADAPTATION_ALPHA,
     ): Pair<SpeakerMatchResult, Boolean> {
+        require(adaptationAlpha.isFinite() && adaptationAlpha in 0f..1f) { "Invalid adaptation alpha" }
+        require(sourceConfidence in 0f..1f && vadPeakProb in 0f..1f) { "Invalid speaker evidence probability" }
         val emb = extractEmbedding(rawSamplesPathA, sampleRate)
             ?: return SpeakerMatchResult("UNKNOWN", 0f, isEnrolledProfile = false) to false
 
@@ -683,13 +705,14 @@ class SpeakerIdentifier(
                 vadPeakProb >= SAFE_ADAPTATION_MIN_VAD_PROB
             ) {
                 val alpha = adaptationAlpha.coerceIn(0.01f, 0.25f)
-                for (i in bestEnrolled.embedding.indices) {
-                    bestEnrolled.embedding[i] =
+                val candidate = FloatArray(emb.size) { i ->
                         bestEnrolled.embedding[i] * (1f - alpha) + emb[i] * alpha
                 }
-                l2NormalizeInPlace(bestEnrolled.embedding)
-                bestEnrolled.count++
-                adapted = true
+                if (l2NormalizeInPlace(candidate)) {
+                    candidate.copyInto(bestEnrolled.embedding)
+                    if (bestEnrolled.count < Int.MAX_VALUE) bestEnrolled.count++
+                    adapted = true
+                }
             }
             return SpeakerMatchResult(
                 speakerId = bestEnrolled.name,
@@ -711,11 +734,13 @@ class SpeakerIdentifier(
         if (bestCluster != null && bestClusterSim >= similarityThreshold) {
             // Update running L2-normalized centroid slowly so cluster stays locked to the speaker
             val alpha = 1f / (bestCluster.count + 1f).coerceAtMost(8f)
-            for (i in bestCluster.embedding.indices) {
-                bestCluster.embedding[i] = bestCluster.embedding[i] * (1f - alpha) + emb[i] * alpha
+            val candidate = FloatArray(emb.size) { i ->
+                bestCluster.embedding[i] * (1f - alpha) + emb[i] * alpha
             }
-            l2NormalizeInPlace(bestCluster.embedding)
-            bestCluster.count++
+            if (l2NormalizeInPlace(candidate)) {
+                candidate.copyInto(bestCluster.embedding)
+                if (bestCluster.count < Int.MAX_VALUE) bestCluster.count++
+            }
             return SpeakerMatchResult(
                 speakerId = bestCluster.name,
                 similarity = bestClusterSim,
@@ -723,7 +748,7 @@ class SpeakerIdentifier(
             ) to false
         }
 
-        // 3. Create new session speaker cluster (or fall back to closest if cap reached)
+        // 3. Create a session cluster only while capacity remains; never force a poor match.
         if (sessionClusters.size < effectiveMaxSessionClusters) {
             val nextId = nextClusterName()
             sessionClusters.add(VoiceProfile(nextId, emb.copyOf()))
@@ -733,19 +758,8 @@ class SpeakerIdentifier(
                 isEnrolledProfile = false,
             ) to false
         }
-        val fallback = bestCluster ?: sessionClusters.firstOrNull()
-            ?: run {
-                // Defensive: cap>=1 guarantees a cluster exists here, but never crash on empty.
-                val nextId = nextClusterName()
-                sessionClusters.add(VoiceProfile(nextId, emb.copyOf()))
-                return SpeakerMatchResult(
-                    speakerId = nextId,
-                    similarity = 1.0f,
-                    isEnrolledProfile = false,
-                ) to false
-            }
         return SpeakerMatchResult(
-            speakerId = fallback.name,
+            speakerId = "UNKNOWN",
             similarity = bestClusterSim.coerceIn(0f, 1f),
             isEnrolledProfile = false,
         ) to false
@@ -755,7 +769,7 @@ class SpeakerIdentifier(
      * Extracts a 20-D L2-normalized speaker voiceprint from raw Path A PCM16 audio.
      */
     fun extractEmbedding(rawSamples: ShortArray, sampleRate: Int = 16_000): FloatArray? {
-        if (sampleRate <= 0 || rawSamples.isEmpty() || AudioDsp.computeRmsDb(rawSamples) <= -45f) return null
+        if (sampleRate !in 1_000..192_000 || rawSamples.isEmpty() || AudioDsp.computeRmsDb(rawSamples) <= -45f) return null
         if (rawSamples.size < 512) return null
 
         val fftSize = 512
@@ -895,6 +909,7 @@ class SpeakerIdentifier(
             var na = 0.0
             var nb = 0.0
             for (i in a.indices) {
+                if (!a[i].isFinite() || !b[i].isFinite()) return 0f
                 dot += a[i].toDouble() * b[i].toDouble()
                 na += a[i].toDouble() * a[i].toDouble()
                 nb += b[i].toDouble() * b[i].toDouble()

@@ -10,7 +10,8 @@ import java.util.Locale
  * `<calibration_context>` / `<asr_hypothesis_data>` fences.
  *
  * All dynamic content is sanitized (control characters stripped, per-item length capped,
- * item count bounded) so it can never overflow a token budget or act as prompt injection.
+ * item count bounded) and XML-escaped. Hints remain untrusted data, not a guarantee
+ * against model-level prompt injection.
  * The engine never guesses speaker names from text — speaker identity stays acoustic-only.
  */
 data class DistilledHints(
@@ -45,6 +46,9 @@ data class RefinedTranscriptSegment(
     val confidence: Float,
     val ambiguityNote: String?,
 ) {
+    init {
+        require(confidence in (0f..1f)) { "Refinement confidence must be finite and in 0..1" }
+    }
     fun toJson(): String = buildString {
         append("{")
         append("\"origin\":\"${origin.name}\",")
@@ -56,10 +60,6 @@ data class RefinedTranscriptSegment(
         append("}")
     }
 
-    companion object {
-        private fun jsonEscape(s: String): String =
-            s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
-    }
 }
 
 /**
@@ -91,40 +91,50 @@ object DistilledHintsEngine {
         }
         val parsed = runCatching { SimpleJsonParser(raw).parseValue() }.getOrNull()
         @Suppress("UNCHECKED_CAST")
-        val root = parsed as? Map<String, Any?> ?: return emptyHints(sourcePath)
+        val root = (parsed as? Map<String, Any?>) ?: return emptyHints(sourcePath)
 
         val schemaVersion = ((root["schema_version"] as? Number)?.toInt() ?: 0)
         val generatedAt = (root["generated_at"] as? String) ?: ""
 
         val topBengaliVocab = (root["top_bengali_vocab"] as? List<*>)
             .orEmpty()
-            .mapNotNull { it as? String }
+            .asSequence()
+            .filterIsInstance<String>()
             .map { sanitizeHint(it) }
             .filter { it.isNotEmpty() }
             .distinct()
             .take(TOP_VOCAB_LIMIT)
+            .toList()
 
         val negativeHallucinationSamples =
             (root["negative_hallucination_and_bleed_samples"] as? List<*>)
                 .orEmpty()
-                .mapNotNull { it as? String }
+                .asSequence()
+                .filterIsInstance<String>()
             .map { sanitizeHint(it) }
             .filter { it.isNotEmpty() }
             .distinct()
             .take(MAX_NEGATIVE_SAMPLES)
+            .toList()
 
         @Suppress("UNCHECKED_CAST")
         val knownSpeakersRaw = root["known_speakers"] as? Map<String, *>
         val knownSpeakers = LinkedHashMap<String, Int>()
         knownSpeakersRaw?.forEach { (k, v) ->
-            (v as? Number)?.let { knownSpeakers[k] = it.toInt() }
+            (v as? Number)?.takeIf { it.toDouble() in (0.0..Int.MAX_VALUE.toDouble()) }?.let {
+                val key = sanitizeHint(k)
+                if (key.isNotEmpty() && (knownSpeakers.size < TOP_VOCAB_LIMIT)) knownSpeakers[key] = it.toInt()
+            }
         }
 
         @Suppress("UNCHECKED_CAST")
         val quarantineRaw = root["quarantine_reason_counts"] as? Map<String, *>
         val quarantineReasonCounts = LinkedHashMap<String, Int>()
         quarantineRaw?.forEach { (k, v) ->
-            (v as? Number)?.let { quarantineReasonCounts[k] = it.toInt() }
+            (v as? Number)?.takeIf { it.toDouble() in (0.0..Int.MAX_VALUE.toDouble()) }?.let {
+                val key = sanitizeHint(k)
+                if (key.isNotEmpty() && (quarantineReasonCounts.size < MAX_NEGATIVE_SAMPLES)) quarantineReasonCounts[key] = it.toInt()
+            }
         }
 
         return DistilledHints(
@@ -168,6 +178,7 @@ object DistilledHintsEngine {
      */
     fun buildWhisperInitialPrompt(hints: DistilledHints): String {
         val terms = hints.topBengaliVocab
+            .asSequence()
             .map { it.trim().take(24) }
             .filter { it.isNotEmpty() }
             .distinct()
@@ -189,19 +200,19 @@ object DistilledHintsEngine {
     ): String {
         return buildString {
             appendLine("<calibration_context>")
-            appendLine("  source: ${jsonEscape(hints.sourcePath)}")
+            appendLine("  source: ${untrustedXmlText(hints.sourcePath, 512)}")
             appendLine("  schema_version: ${hints.schemaVersion}")
             if (hints.topBengaliVocab.isNotEmpty()) {
-                appendLine("  top_bengali_vocab: ${hints.topBengaliVocab.joinToString(", ") { jsonEscape(it) }}")
+                appendLine("  top_bengali_vocab: ${hints.topBengaliVocab.asSequence().take(TOP_VOCAB_LIMIT).joinToString(", ") { untrustedXmlText(it) }}")
             }
             if (hints.negativeHallucinationSamples.isNotEmpty()) {
                 appendLine("  negative_hallucination_and_bleed_samples:")
-                hints.negativeHallucinationSamples.forEach { sample ->
-                    appendLine("    - ${jsonEscape(sample)}")
+                hints.negativeHallucinationSamples.take(MAX_NEGATIVE_SAMPLES).forEach { sample ->
+                    appendLine("    - ${untrustedXmlText(sample)}")
                 }
             }
             if (hints.knownSpeakers.isNotEmpty()) {
-                appendLine("  known_speakers: ${hints.knownSpeakers.map { (k, v) -> "$k:$v" }.joinToString(", ")}")
+                appendLine("  known_speakers: ${hints.knownSpeakers.entries.asSequence().take(TOP_VOCAB_LIMIT).joinToString(", ") { (k, v) -> "${untrustedXmlText(k)}:$v" }}")
             }
             if (fewShotCalibrationPack != null) {
                 append(buildFewShotCalibrationXml(fewShotCalibrationPack).trimEnd())
@@ -216,10 +227,10 @@ object DistilledHintsEngine {
      * ASR hypothesis so the refinement model treats it strictly as untrusted input data.
      */
     fun buildAsrHypothesisDataXml(asrHypothesis: String): String {
-        val safe = sanitizeHint(asrHypothesis)
+        val safe = untrustedXmlText(asrHypothesis, 8_192)
         return buildString {
             appendLine("<asr_hypothesis_data>")
-            appendLine(jsonEscape(safe))
+            appendLine(safe)
             appendLine("</asr_hypothesis_data>")
         }
     }
@@ -246,10 +257,7 @@ object DistilledHintsEngine {
             appendLine("")
             append(buildCalibrationContextXml(hints, fewShotCalibrationPack).trimEnd())
             appendLine("")
-            appendLine("<asr_hypothesis_data>")
-            append(sanitizeHint(asrHypothesis))
-            appendLine("")
-            appendLine("</asr_hypothesis_data>")
+            append(buildAsrHypothesisDataXml(asrHypothesis))
             appendLine("")
             appendLine("Output EXACTLY one JSON object with these keys and NO other text, no markdown, no preamble:")
             appendLine("{\"origin\":\"FOREGROUND_SPEECH|BG_MEDIA|NON_VERBAL|SILENCE\",\"speaker_hint\":\"acoustic_id_or_UNKNOWN\",\"bn_verbatim\":\"Clean Bengali Unicode or null\",\"en_translation\":\"Faithful idiomatic English or null\",\"confidence\":0.0,\"ambiguity_note\":\"Optional brief note if colloquial/unclear, else null\"}")
@@ -270,7 +278,16 @@ object DistilledHintsEngine {
         }
         val parsed = runCatching { SimpleJsonParser(cleanJson).parseValue() }.getOrNull()
         @Suppress("UNCHECKED_CAST")
-        val root = parsed as? Map<String, Any?> ?: return null
+        val root = (parsed as? Map<String, Any?>) ?: return null
+        val keys = setOf("origin", "speaker_hint", "bn_verbatim", "en_translation", "confidence", "ambiguity_note")
+        if (root.keys != keys) return null
+        for (key in listOf("bn_verbatim", "en_translation", "ambiguity_note")) {
+            if ((root[key] != null) && (root[key] !is String)) return null
+        }
+        val speaker = (root["speaker_hint"] as? String) ?: return null
+        if (speaker.isBlank() || (speaker.length > MAX_HINT_ITEM_LEN)) return null
+        val confidence = (root["confidence"] as? Number)?.toFloat() ?: return null
+        if (confidence !in (0f..1f)) return null
 
         val originStr = (root["origin"] as? String)?.uppercase() ?: return null
         val origin = when (originStr) {
@@ -280,11 +297,13 @@ object DistilledHintsEngine {
             "SILENCE" -> TranscriptOrigin.SILENCE
             else -> return null
         }
-        val speakerHint = ((root["speaker_hint"] as? String) ?: "UNKNOWN").trim().takeIf { it.isNotEmpty() } ?: "UNKNOWN"
+        val speakerHint = speaker.trim()
         val bnVerbatim = (root["bn_verbatim"] as? String)?.takeIf { it.isNotBlank() }
         val enTranslation = (root["en_translation"] as? String)?.takeIf { it.isNotBlank() }
-        val confidence = ((root["confidence"] as? Number)?.toFloat() ?: 0f).coerceIn(0f, 1f)
         val ambiguityNote = (root["ambiguity_note"] as? String)?.takeIf { it.isNotBlank() }
+        if (((bnVerbatim?.length ?: 0) > 8_192) || ((enTranslation?.length ?: 0) > 8_192) ||
+            ((ambiguityNote?.length ?: 0) > 1_024)) return null
+        if ((origin != TranscriptOrigin.FOREGROUND_SPEECH) && ((bnVerbatim != null) || (enTranslation != null))) return null
 
         return RefinedTranscriptSegment(origin, speakerHint, bnVerbatim, enTranslation, confidence, ambiguityNote)
     }
@@ -304,20 +323,18 @@ object PhantomHallucinationFilter {
     const val SPARSE_SPAN_MIN_DURATION_SEC = 8f
     const val SPARSE_SPAN_MAX_TOKENS = 2
 
-    private val TOKEN_REGEX = Regex("[\\p{L}\\p{N}\\p{M}]+")
-
     fun verdict(
         text: String,
         durationSec: Float,
         negativeSamples: List<String>,
     ): HallucinationVerdict {
         val clean = text.trim()
-        if (clean.isEmpty()) return HallucinationVerdict(true, "empty utterance")
+        if (clean.isEmpty()) return HallucinationVerdict(isPhantom = true, reason = "empty utterance")
 
         val lower = clean.lowercase()
         // Negative-sample match (bleed / known hallucination phrase).
-        if (negativeSamples.any { sample -> lower.contains(sample.lowercase()) }) {
-            return HallucinationVerdict(true, "matches negative hallucination/bleed sample")
+        if (negativeSamples.any { sample -> sample.isNotBlank() && lower.contains(sample.trim().lowercase()) }) {
+            return HallucinationVerdict(isPhantom = true, reason = "matches negative hallucination/bleed sample")
         }
 
         val tokens = tokenize(clean)
@@ -326,7 +343,7 @@ object PhantomHallucinationFilter {
             val uniqueTokens = tokens.distinct().size
             val ratio = uniqueTokens.toDouble() / totalTokens
             if (ratio < REPETITION_RATIO_THRESHOLD) {
-                return HallucinationVerdict(true, "token-repetition ratio $ratio below threshold ${REPETITION_RATIO_THRESHOLD}")
+                return HallucinationVerdict(isPhantom = true, reason = "token-repetition ratio $ratio below threshold $REPETITION_RATIO_THRESHOLD")
             }
         }
 
@@ -335,13 +352,13 @@ object PhantomHallucinationFilter {
         // an infinite/unknown duration must not scrub short legitimate utterances.
         if (
             durationSec.isFinite() &&
-            durationSec >= SPARSE_SPAN_MIN_DURATION_SEC &&
-            totalTokens <= SPARSE_SPAN_MAX_TOKENS
+            (durationSec >= SPARSE_SPAN_MIN_DURATION_SEC) &&
+            (totalTokens <= SPARSE_SPAN_MAX_TOKENS)
         ) {
-            return HallucinationVerdict(true, "sparse span: ${durationSec}s with $totalTokens tokens")
+            return HallucinationVerdict(isPhantom = true, reason = "sparse span: ${durationSec}s with $totalTokens tokens")
         }
 
-        return HallucinationVerdict(false, null)
+        return HallucinationVerdict(isPhantom = false, reason = null)
     }
 
     private fun tokenize(text: String): List<String> {
@@ -351,12 +368,13 @@ object PhantomHallucinationFilter {
             val isCombiningMark = when (Character.getType(ch)) {
                 Character.NON_SPACING_MARK.toInt(),
                 Character.COMBINING_SPACING_MARK.toInt(),
-                Character.ENCLOSING_MARK.toInt() -> true
+                Character.ENCLOSING_MARK.toInt(),
+                -> true
                 else -> false
             }
             // Keep ZWJ/ZWNJ inside Bengali conjuncts, exclude Bengali danda punctuation
-            val isWordChar = (ch.isLetterOrDigit() || ch == '\'' || isCombiningMark || ch == '\u200C' || ch == '\u200D') &&
-                ch != '\u0964' && ch != '\u0965'
+            val isWordChar = (ch.isLetterOrDigit() || (ch == '\'') || isCombiningMark || (ch == '\u200C') || (ch == '\u200D')) &&
+                (ch != '\u0964') && (ch != '\u0965')
             if (isWordChar) {
                 current.append(ch)
             } else if (current.isNotEmpty()) {
@@ -388,7 +406,7 @@ data class CalibrationExample(
 data class FewShotCalibrationPack(val examples: List<CalibrationExample>, val sourcePath: String)
 
 object CalibrationPackLoader {
-    const val DEFAULT_CALIBRATION_PACK_PATH = "C:/Users/Shamim/Terminal Projects/transcript_distilled/few_shot_calibration_pack.md"
+    const val DEFAULT_CALIBRATION_PACK_PATH = DistilledHintsEngine.DEFAULT_CALIBRATION_PACK_PATH
     const val MAX_EXAMPLES = 12
 
     private val EXAMPLE_REGEX = Regex(
@@ -405,7 +423,10 @@ object CalibrationPackLoader {
             val bn = sanitizePackText(m.groupValues[4])
             val en = sanitizePackText(m.groupValues[5])
             if (bn.isEmpty() && en.isEmpty()) continue
-            examples.add(CalibrationExample(parseTimestampMs(m.groupValues[1]), parseTimestampMs(m.groupValues[2]), speaker, bn, en))
+            val startMs = parseTimestampMs(m.groupValues[1])
+            val endMs = parseTimestampMs(m.groupValues[2])
+            if (endMs <= startMs) continue
+            examples.add(CalibrationExample(startMs, endMs, speaker.take(120), bn, en))
             if (examples.size >= MAX_EXAMPLES) break
         }
         return FewShotCalibrationPack(examples.toList(), sourcePath)
@@ -428,7 +449,9 @@ object CalibrationPackLoader {
         val secParts = parts[2].split(",")
         val ss = secParts[0].toLongOrNull() ?: 0L
         val mmm = secParts.getOrNull(1)?.toLongOrNull() ?: 0L
-        return ((hh * 60 + mm) * 60 + ss) * 1000 + mmm
+        val totalMinutes = (hh * 60) + mm
+        val totalSeconds = (totalMinutes * 60) + ss
+        return (totalSeconds * 1000) + mmm
     }
 }
 
@@ -440,13 +463,19 @@ fun buildFewShotCalibrationXml(pack: FewShotCalibrationPack): String {
     if (pack.examples.isEmpty()) return ""
     return buildString {
         appendLine("  few_shot_calibration_examples:")
-        pack.examples.take(8).forEach { ex ->
-            val bn = ex.bn.ifEmpty { "[no Bengali]" }
-            val en = ex.en.ifEmpty { "[no translation]" }
-            appendLine("    - [${formatMs(ex.startMs)} --> ${formatMs(ex.endMs)}] (${ex.speaker}) BN: $bn | EN: $en")
+        pack.examples.take(8).forEach { (startMs, endMs, speaker, bengali, english) ->
+            val bn = untrustedXmlText(bengali.ifEmpty { "[no Bengali]" }, 160)
+            val en = untrustedXmlText(english.ifEmpty { "[no translation]" }, 160)
+            appendLine("    - [${formatMs(startMs)} --> ${formatMs(endMs)}] (${untrustedXmlText(speaker)}) BN: $bn | EN: $en")
         }
+
     }
 }
+
+private fun untrustedXmlText(raw: String, maxLength: Int = DistilledHintsEngine.MAX_HINT_ITEM_LEN): String =
+    raw.filterNot { it.isISOControl() }.replace(Regex("\\s+"), " ").trim().take(maxLength)
+        .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        .replace("\"", "&quot;").replace("'", "&apos;")
 
 private fun formatMs(ms: Long): String {
     val totalSec = ms / 1000
@@ -454,5 +483,5 @@ private fun formatMs(ms: Long): String {
     val m = (totalSec % 3600) / 60
     val s = totalSec % 60
     val mmm = ms % 1000
-    return "${String.format("%02d", h)}:${String.format("%02d", m)}:${String.format("%02d", s)},${String.format("%03d", mmm)}"
+    return String.format(Locale.US, "%02d:%02d:%02d,%03d", h, m, s, mmm)
 }

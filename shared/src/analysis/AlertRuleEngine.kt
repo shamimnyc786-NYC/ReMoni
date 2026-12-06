@@ -87,7 +87,7 @@ class AlertRuleEngine {
         config: ViewerAlertConfig,
         nowMs: Long,
     ): AlertTrigger? {
-        if (event.sourceType == AudioSourceType.TV_MEDIA) return null
+        if (event.sourceType != AudioSourceType.LIVE_PERSON || event.origin != TranscriptOrigin.FOREGROUND_SPEECH) return null
         val combinedText = "${event.originalText} ${event.englishText}"
         val hits = matchKeywords(combinedText, config.keywords)
         if (hits.isNotEmpty()) {
@@ -122,6 +122,7 @@ class AlertRuleEngine {
         nowMs: Long,
     ): AlertTrigger? {
         if (!config.alertOnAmbientDrift) return null
+        require(event.deltaDb.isFinite()) { "Ambient drift delta must be finite" }
         if (event.acousticClass.equals(
                 "crickets_or_high_tonal_chirp",
                 ignoreCase = true
@@ -150,6 +151,7 @@ class AlertRuleEngine {
         nowMs: Long,
     ): AlertTrigger? {
         if (!config.alertOnLowHostBattery) return null
+        if (batteryPercent !in 0..100) return null
         if (isCharging) return null
         if (batteryPercent > ViewerAlertConfig.LOW_BATTERY_THRESHOLD_PERCENT) return null
         return fireIfOffCooldown(
@@ -214,8 +216,8 @@ class AlertRuleEngine {
         config: ViewerAlertConfig,
     ): AlertTrigger? {
         val cooldownMs = config.cooldownSeconds.coerceAtLeast(0) * 1000L
-        val lastMs = lastTriggerMsByCategory[category] ?: Long.MIN_VALUE / 2
-        if (nowMs - lastMs < cooldownMs) return null
+        val lastMs = lastTriggerMsByCategory[category]
+        if (lastMs != null && (nowMs < lastMs || nowMs - lastMs < cooldownMs)) return null
         lastTriggerMsByCategory[category] = nowMs
         return AlertTrigger(
             category = category,
@@ -247,16 +249,5 @@ private fun formatOneDecimal(value: Float): String {
  * into single spaces, and trims the result.
  */
 private fun normalizeForMatch(text: String): String {
-    val sb = StringBuilder(text.length)
-    var pendingSpace = false
-    for (ch in text) {
-        if (ch.isLetterOrDigit()) {
-            if (pendingSpace && sb.isNotEmpty()) sb.append(' ')
-            pendingSpace = false
-            sb.append(ch.lowercaseChar())
-        } else {
-            pendingSpace = true
-        }
-    }
-    return sb.toString()
+    return TranscriptConsensus.tokenize(text).joinToString(" ")
 }

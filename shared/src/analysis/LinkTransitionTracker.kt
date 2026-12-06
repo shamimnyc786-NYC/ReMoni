@@ -79,6 +79,7 @@ class LinkTransitionTracker(
         lastNetworkChangeMs = nowMs
 
         val nextState = when {
+            currentState == LinkState.TRUE_DISCONNECT && disconnectedSinceMs != null -> LinkState.TRUE_DISCONNECT
             disconnectedSinceMs != null && newTransport != TransportKind.OFFLINE -> LinkState.HANDOFF_IN_PROGRESS
             prev != TransportKind.UNKNOWN && newTransport != prev -> LinkState.HANDOFF_IN_PROGRESS
             else -> currentState
@@ -109,6 +110,10 @@ class LinkTransitionTracker(
         nowMs: Long,
         observedTransport: TransportKind? = null,
     ): Boolean {
+        if (disconnectedSinceMs != null) {
+            evaluateGraceTimeout(nowMs)
+            return currentState == LinkState.HANDOFF_IN_PROGRESS
+        }
         val prev = currentTransport
         if (observedTransport != null && observedTransport != currentTransport) {
             currentTransport = observedTransport
@@ -118,7 +123,8 @@ class LinkTransitionTracker(
             disconnectedSinceMs = nowMs
         }
 
-        val recentSwitch = (nowMs - lastNetworkChangeMs) <= recentNetworkChangeWindowMs
+        val recentSwitch = nowMs >= lastNetworkChangeMs &&
+            (nowMs - lastNetworkChangeMs) <= recentNetworkChangeWindowMs
         val isTailscaleLink = currentTransport == TransportKind.TAILSCALE_WIFI ||
             currentTransport == TransportKind.TAILSCALE_CELLULAR ||
             prev == TransportKind.TAILSCALE_WIFI ||

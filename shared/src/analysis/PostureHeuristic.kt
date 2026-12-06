@@ -91,8 +91,8 @@ object PostureHeuristic {
         val eyesClosed = eyesMeasured &&
                 leftEyeOpenProb <= EYES_CLOSED_MAX_PROB &&
                 rightEyeOpenProb <= EYES_CLOSED_MAX_PROB
-        val horizontalRoll = abs(rollDeg) >= LAYING_HEAD_ROLL_DEG
-        val extremePitchRecline = abs(pitchDeg) >= 28f && bedContextPresent && !isMoving
+        val horizontalRoll = rollDeg.isFinite() && abs(rollDeg) >= LAYING_HEAD_ROLL_DEG
+        val extremePitchRecline = pitchDeg.isFinite() && abs(pitchDeg) >= 28f && bedContextPresent && !isMoving
         val layingDown = horizontalRoll ||
                 extremePitchRecline ||
                 (bedContextPresent && (!isMoving || eyesClosed))
@@ -101,7 +101,8 @@ object PostureHeuristic {
             layingDown && eyesClosed -> "laying down, eyes closed"
             layingDown -> "laying down"
             eyesClosed && !isMoving -> "resting"
-            smileProb >= 0.65f -> "smiling"
+            smileProb in 0.65f..1f -> "smiling"
+            !yawDeg.isFinite() -> "unclassified"
             abs(yawDeg) <= 18f -> "looking"
             else -> "turned"
         }
@@ -120,8 +121,8 @@ object PostureHeuristic {
         bedContextPresent: Boolean = false,
         isMoving: Boolean = false,
     ): String {
-        val safeH = boxHeight.coerceAtLeast(1e-4f)
-        val aspectRatio = (boxWidth.coerceAtLeast(0f)) / safeH
+        val validGeometry = boxWidth.isFinite() && boxHeight.isFinite() && boxWidth > 0f && boxHeight > 0f
+        val aspectRatio = if (validGeometry) boxWidth / boxHeight else 0f
         val horizontalBox = aspectRatio >= HORIZONTAL_PERSON_ASPECT_RATIO
         val calmBedPerson =
             bedContextPresent && !isMoving && aspectRatio >= BED_CONTEXT_PERSON_ASPECT_RATIO
@@ -139,7 +140,8 @@ object PostureHeuristic {
      */
     fun isRestingOrLayingDownLabel(label: String): Boolean {
         val norm = TemporalLabelTracker.normalizeSceneLabelKey(label)
-        return norm.isNotEmpty() && RESTING_LABEL_MARKERS.any { marker -> norm.contains(marker) }
+        val words = " ${TranscriptConsensus.tokenize(norm).joinToString(" ")} "
+        return norm.isNotEmpty() && RESTING_LABEL_MARKERS.any { marker -> words.contains(" $marker ") }
     }
 
     /**
@@ -175,8 +177,8 @@ object PostureHeuristic {
         val hasHorizontalCalmPerson = isCalm && summary.regions.any { r ->
             if (!r.kind.equals("person", ignoreCase = true)) return@any false
             val w = (r.right - r.left).coerceAtLeast(0f)
-            val h = (r.bottom - r.top).coerceAtLeast(1e-4f)
-            (w / h) >= HORIZONTAL_PERSON_ASPECT_RATIO
+            val h = r.bottom - r.top
+            w.isFinite() && h.isFinite() && w > 0f && h > 0f && (w / h) >= HORIZONTAL_PERSON_ASPECT_RATIO
         }
         if (hasHorizontalCalmPerson) return true
 

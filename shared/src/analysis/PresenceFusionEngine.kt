@@ -72,6 +72,10 @@ class PresenceFusionEngine(
     private val imuBumpThresholdMps2: Float = 1.65f,
     private val lightingShiftLumaDelta: Float = 18.0f,
 ) {
+    init {
+        require(staleWindowMs >= 0 && imuBumpThresholdMps2.isFinite() && imuBumpThresholdMps2 >= 0f &&
+            lightingShiftLumaDelta.isFinite() && lightingShiftLumaDelta >= 0f)
+    }
     private var latestImu: ImuObservation? = null
     private var latestAudio: AudioPresenceObservation? = null
 
@@ -88,12 +92,14 @@ class PresenceFusionEngine(
 
     @Synchronized
     fun updateImu(observation: ImuObservation) {
-        latestImu = observation
+        require(observation.linearAccelMps2.isFinite() && observation.accelVariance.isFinite()) { "Invalid IMU evidence" }
+        if (latestImu?.let { observation.timestampMs >= it.timestampMs } != false) latestImu = observation
     }
 
     @Synchronized
     fun updateAudio(observation: AudioPresenceObservation) {
-        latestAudio = observation
+        require(observation.audioLevelDb.isFinite()) { "Invalid audio presence level" }
+        if (latestAudio?.let { observation.timestampMs >= it.timestampMs } != false) latestAudio = observation
     }
 
     @Synchronized
@@ -103,25 +109,30 @@ class PresenceFusionEngine(
         audioOverride: AudioPresenceObservation? = null,
         nowMs: Long = visual.timestampMs,
     ): PresenceAssessment {
-        if (imuOverride != null) latestImu = imuOverride
-        if (audioOverride != null) latestAudio = audioOverride
+        if (imuOverride != null) updateImu(imuOverride)
+        if (audioOverride != null) updateAudio(audioOverride)
 
-        val imu = latestImu?.takeIf { nowMs - it.timestampMs <= staleWindowMs }
-        val audio = latestAudio?.takeIf { nowMs - it.timestampMs <= staleWindowMs }
+        val imu = latestImu?.takeIf { isFresh(it.timestampMs, nowMs) }
+        val audio = latestAudio?.takeIf { isFresh(it.timestampMs, nowMs) }
+        val v = visual.takeIf {
+            isFresh(it.timestampMs, nowMs) && it.motionScore in 0f..100f &&
+                it.globalLumaDelta.isFinite() && it.changedZoneCount in 0..9
+        } ?: VisualMotionObservation(timestampMs = nowMs)
 
-        if (visual.motionDetected) {
+        if (v.motionDetected && recentVisualHistory.lastOrNull()?.timestampMs?.let { v.timestampMs > it } != false) {
             recentVisualHistory.addLast(
                 ZoneHistoryEntry(
-                    mask = visual.activeZonesBitmask,
-                    score = visual.motionScore,
-                    timestampMs = nowMs,
+                    mask = v.activeZonesBitmask,
+                    score = v.motionScore,
+                    timestampMs = v.timestampMs,
                 ),
             )
             while (recentVisualHistory.size > 10) {
                 recentVisualHistory.removeFirst()
             }
         }
-        while (recentVisualHistory.isNotEmpty() && nowMs - recentVisualHistory.first().timestampMs > 12_000L) {
+        while (recentVisualHistory.isNotEmpty() &&
+            (recentVisualHistory.first().timestampMs > nowMs || nowMs - recentVisualHistory.first().timestampMs > 12_000L)) {
             recentVisualHistory.removeFirst()
         }
 
@@ -130,22 +141,22 @@ class PresenceFusionEngine(
             audio.sourceType == AudioSourceType.LIVE_PERSON
         val tvMediaOnly = audio != null &&
             audio.sourceType == AudioSourceType.TV_MEDIA &&
-            !visual.personOrFaceDetected
+            !v.personOrFaceDetected
         val urgentKind = audio?.edgeAcousticEvent
         val urgentAcoustic = urgentKind != null
         val deviceBumped = imu != null &&
             (imu.isDeviceMoving || imu.linearAccelMps2 >= imuBumpThresholdMps2 || imu.accelVariance >= 0.85f)
 
         val modalities = LinkedHashSet<String>()
-        if (visual.personOrFaceDetected) modalities.add("VISION_HUMAN")
-        if (visual.motionDetected) modalities.add("VISION_MOTION")
+        if (v.personOrFaceDetected) modalities.add("VISION_HUMAN")
+        if (v.motionDetected) modalities.add("VISION_MOTION")
         if (liveSpeech) modalities.add("AUDIO_LIVE_SPEECH")
         urgentKind?.let { modalities.add("AUDIO_EVENT_${it.name}") }
         if (imu != null && !deviceBumped) modalities.add("IMU_STABLE")
 
         // 1. Direct ML human/face visual detection is strong evidence, unless device is violently shaking
         //    with no audio support (still keep high confidence when face/person is detected cleanly).
-        if (visual.personOrFaceDetected) {
+        if (v.personOrFaceDetected) {
             val boost = (if (liveSpeech) 0.14f else 0f) + (if (urgentAcoustic) 0.08f else 0f)
             val conf = (0.82f + boost).coerceAtMost(0.99f)
             return PresenceAssessment(
@@ -175,9 +186,9 @@ class PresenceFusionEngine(
         // 3. Global lighting shift suppression: sudden whole-scene brightness jump across >=6 zones
         //    without person/face or corroborating live speech/acoustic event.
         if (
-            visual.motionDetected &&
-            abs(visual.globalLumaDelta) >= lightingShiftLumaDelta &&
-            visual.changedZoneCount >= 6 &&
+            v.motionDetected &&
+            abs(v.globalLumaDelta) >= lightingShiftLumaDelta &&
+            v.changedZoneCount >= 6 &&
             !liveSpeech &&
             !urgentAcoustic
         ) {
@@ -186,12 +197,12 @@ class PresenceFusionEngine(
                 confidence = 0.15f,
                 suppressionReason = FalseAlarmSuppressionReason.LIGHTING_SHIFT,
                 corroboratedModalities = emptySet(),
-                summary = "Suppressed global lighting shift (Δluma ${formatTenths(visual.globalLumaDelta)})",
+                summary = "Suppressed global lighting shift (Δluma ${formatTenths(v.globalLumaDelta)})",
             )
         }
 
         // 4. TV / Media audio suppression when there is no visual presence.
-        if (tvMediaOnly && (!visual.motionDetected || visual.motionScore < 18f)) {
+        if (tvMediaOnly && (!v.motionDetected || v.motionScore < 18f)) {
             return PresenceAssessment(
                 presenceConfirmed = false,
                 confidence = 0.18f,
@@ -203,7 +214,7 @@ class PresenceFusionEngine(
 
         // 5. Repetitive curtain/fan sway suppression: low/moderate motion stuck in the exact same
         //    1–2 zones across >=4 frames with no speech or acoustic event.
-        if (visual.motionDetected && !liveSpeech && !urgentAcoustic && isRepetitiveLocalizedSway(visual)) {
+        if (v.motionDetected && !liveSpeech && !urgentAcoustic && isRepetitiveLocalizedSway(v)) {
             return PresenceAssessment(
                 presenceConfirmed = false,
                 confidence = 0.22f,
@@ -214,7 +225,7 @@ class PresenceFusionEngine(
         }
 
         // 6. Multi-modal corroborated presence (motion + live speech or acoustic event).
-        if (visual.motionDetected && (liveSpeech || urgentAcoustic)) {
+        if (v.motionDetected && (liveSpeech || urgentAcoustic)) {
             val conf = if (liveSpeech && urgentAcoustic) 0.94f else 0.86f
             return PresenceAssessment(
                 presenceConfirmed = true,
@@ -246,14 +257,14 @@ class PresenceFusionEngine(
         }
 
         // 8. Visual-only non-oscillatory motion while IMU is stable (or unavailable).
-        if (visual.motionDetected && visual.motionScore >= 12f) {
-            val conf = (0.58f + (visual.motionScore / 100f) * 0.25f).coerceIn(0.58f, 0.84f)
+        if (v.motionDetected && v.motionScore >= 12f) {
+            val conf = (0.58f + (v.motionScore / 100f) * 0.25f).coerceIn(0.58f, 0.84f)
             return PresenceAssessment(
                 presenceConfirmed = true,
                 confidence = conf,
                 suppressionReason = FalseAlarmSuppressionReason.NONE,
                 corroboratedModalities = modalities,
-                summary = "Visual motion detected (${visual.motionScore.toInt()}%, IMU stable)",
+                summary = "Visual motion detected (${v.motionScore.toInt()}%, IMU stable)",
             )
         }
 
@@ -265,6 +276,9 @@ class PresenceFusionEngine(
             summary = "Scene calm",
         )
     }
+
+    private fun isFresh(timestampMs: Long, nowMs: Long): Boolean =
+        timestampMs <= nowMs && nowMs - timestampMs in 0..staleWindowMs
 
     private fun isRepetitiveLocalizedSway(current: VisualMotionObservation): Boolean {
         if (current.changedZoneCount !in 1..2) return false
