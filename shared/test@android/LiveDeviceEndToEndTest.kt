@@ -3,6 +3,8 @@ package com.shamim.remotemonitor
 import com.shamim.remotemonitor.analysis.AudioDsp
 import com.shamim.remotemonitor.network.AuthHandshake
 import com.shamim.remotemonitor.network.FrameSocket
+import com.shamim.remotemonitor.network.SessionCrypto
+import com.shamim.remotemonitor.network.SessionSecurityChannel
 import com.shamim.remotemonitor.protocol.CameraSourceInfo
 import com.shamim.remotemonitor.protocol.CommandAction
 import com.shamim.remotemonitor.protocol.ForensicChunkFrame
@@ -49,7 +51,7 @@ class LiveDeviceEndToEndTest {
         input: DataInputStream,
         out: DataOutputStream,
         pin: String,
-    ): WireMessage.AuthResult {
+    ): Pair<WireMessage.AuthResult, String> {
         val frame = FrameSocket.readFrame(input)
         assertNotNull(frame, "Expected AuthChallenge frame from host")
         assertEquals(FrameType.MESSAGE, frame.type)
@@ -62,7 +64,7 @@ class LiveDeviceEndToEndTest {
         assertNotNull(resFrame, "Expected AuthResult frame from host")
         val res = WireCodec.decodeMessage(resFrame.payload)
         assertTrue(res is WireMessage.AuthResult, "Expected AuthResult, got $res")
-        return res
+        return res to challenge.nonce
     }
 
     @Test
@@ -82,7 +84,7 @@ class LiveDeviceEndToEndTest {
         openSocket().use { sock ->
             val input = DataInputStream(BufferedInputStream(sock.getInputStream()))
             val out = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
-            val (authenticated, detail) = authenticate(input, out, "000000")
+            val (authenticated, detail) = authenticate(input, out, "000000").first
             logResult("AUTH_WRONG_PIN", !authenticated, "authenticated=$authenticated, detail=$detail")
             assertFalse(authenticated, "Wrong PIN should be rejected")
         }
@@ -91,9 +93,12 @@ class LiveDeviceEndToEndTest {
         openSocket().use { sock ->
             val input = DataInputStream(BufferedInputStream(sock.getInputStream()))
             val out = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
-            val (authenticated, authDetail) = authenticate(input, out, pin)
+            val (authResult, nonce) = authenticate(input, out, pin)
+            val (authenticated, authDetail) = authResult
             logResult("AUTH_VALID_PIN", authenticated, "authenticated=$authenticated, detail=$authDetail")
             assertTrue(authenticated, "Valid PIN should authenticate: $authDetail")
+            val keys = SessionCrypto.deriveDirectionalKeys(pin, nonce)
+            val secure = SessionSecurityChannel(txKey = keys.viewerToHostKey, rxKey = keys.hostToViewerKey)
 
             val latestTelemetry = AtomicReference<WireMessage.TelemetrySnapshot?>(null)
             val acks = CopyOnWriteArrayList<WireMessage.CommandAck>()
@@ -112,7 +117,9 @@ class LiveDeviceEndToEndTest {
             val readerThread = Thread {
                 try {
                     while (readerRunning.get() && !sock.isClosed) {
-                        val (frameType, payload) = FrameSocket.readFrame(input) ?: break
+                        val rawFrame = FrameSocket.readFrame(input) ?: break
+                        if (rawFrame.type != FrameType.SECURE_ENVELOPE) continue
+                        val (_, frameType, payload) = secure.open(rawFrame.payload) ?: continue
                         when (frameType) {
                             FrameType.MESSAGE -> {
                                 when (val msg = WireCodec.decodeMessage(payload)) {
@@ -177,7 +184,8 @@ class LiveDeviceEndToEndTest {
                 val id = UUID.randomUUID().toString()
                 val t0 = System.currentTimeMillis()
                 synchronized(out) {
-                    FrameSocket.writeMessage(out, WireMessage.RemoteCommand(id, action, message))
+                    val command = WireCodec.encodeMessage(WireMessage.RemoteCommand(id, action, message))
+                    FrameSocket.writeFrame(out, FrameType.SECURE_ENVELOPE, secure.seal(FrameType.MESSAGE, command))
                 }
                 waitFor(timeoutMs) { acks.any { it.commandId == id } }
                 val ack = acks.firstOrNull { it.commandId == id }

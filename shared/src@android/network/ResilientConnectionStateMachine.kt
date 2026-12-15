@@ -23,6 +23,7 @@ import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 import kotlin.math.min
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.math.roundToLong
 import kotlin.random.Random
 
@@ -30,7 +31,7 @@ enum class EndpointTier {
     TAILSCALE_PRIMARY,
     LAN_FALLBACK,
     EMULATOR_BRIDGE,
-    SECONDARY_RELAY
+    SECONDARY_RELAY,
 }
 
 data class PeerEndpoint(
@@ -42,7 +43,7 @@ data class PeerEndpoint(
         EndpointTier.LAN_FALLBACK -> 2500
         EndpointTier.EMULATOR_BRIDGE -> 2000
         EndpointTier.SECONDARY_RELAY -> 5000
-    }
+    },
 ) {
     val label: String get() = "$host:$port"
 }
@@ -51,7 +52,7 @@ enum class TransportDisplayMode(val displayLabel: String) {
     TAILSCALE_DIRECT("Tailscale Direct"),
     TAILSCALE_VPN_DERP("Tailscale DERP/VPN"),
     LAN_FALLBACK("LAN Fallback"),
-    OFFLINE("Offline")
+    OFFLINE("Offline"),
 }
 
 sealed interface ConnectionState {
@@ -69,7 +70,7 @@ data class TransportTelemetry(
     val rttMs: Long? = null,
     val lastDisconnectReason: String = "None",
     val consecutiveFailures: Int = 0,
-    val updatedAtMs: Long = System.currentTimeMillis()
+    val updatedAtMs: Long = System.currentTimeMillis(),
 )
 
 interface PeerTransportAdapter {
@@ -95,9 +96,10 @@ interface PeerTransportAdapter {
  * Default TCP socket adapter with SO_KEEPALIVE, explicit connect/read timeouts,
  * and single-byte/line ping-pong health verification.
  */
+@Suppress("unused")
 class ResilientTcpTransportAdapter(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val readTimeoutMs: Int = 20_000
+    private val readTimeoutMs: Int = 20_000,
 ) : PeerTransportAdapter {
 
     @Volatile
@@ -118,7 +120,7 @@ class ResilientTcpTransportAdapter(
             ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
         } catch (t: Throwable) {
             runCatching { socket.close() }
-            if (t is CancellationException) throw t
+            (t as? CancellationException)?.let { throw it }
             throw IOException("Connect failed to ${endpoint.label}: ${t.message}", t)
         }
     }
@@ -141,7 +143,7 @@ class ResilientTcpTransportAdapter(
             }
             ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
         } catch (t: Throwable) {
-            if (t is CancellationException) throw t
+            (t as? CancellationException)?.let { throw it }
             closeInternal()
             throw IOException("Heartbeat failed: ${t.message}", t)
         }
@@ -177,7 +179,7 @@ class ResilientConnectionStateMachine(
     private val maxBackoffMs: Long = 30_000L,
     private val jitterFraction: Double = 0.15,
     private val random: Random = Random.Default,
-    private val dispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val _telemetry = MutableStateFlow(TransportTelemetry())
     val telemetry: StateFlow<TransportTelemetry> = _telemetry.asStateFlow()
@@ -189,9 +191,9 @@ class ResilientConnectionStateMachine(
         if (supervisorJob?.isActive == true) return
         supervisorJob = scope.launch(dispatcher) {
             val eventCollector = launch {
-                networkEvents.collect { event ->
-                    if (event.reason.contains("available") || event.reason.contains("capabilities_changed")) {
-                        fastPathTrigger.trySend(event.reason)
+                networkEvents.collect { (reason) ->
+                    if (reason.contains("available") || reason.contains("capabilities_changed")) {
+                        fastPathTrigger.trySend(reason)
                     }
                 }
             }
@@ -207,7 +209,7 @@ class ResilientConnectionStateMachine(
                             mode = TransportDisplayMode.OFFLINE,
                             activePeerIp = "None",
                             rttMs = null,
-                            updatedAtMs = System.currentTimeMillis()
+                            updatedAtMs = System.currentTimeMillis(),
                         )
                     }
                 }
@@ -220,6 +222,7 @@ class ResilientConnectionStateMachine(
         supervisorJob = null
     }
 
+    @Suppress("unused")
     fun triggerImmediateProbe(reason: String = "manual_probe") {
         fastPathTrigger.trySend(reason)
     }
@@ -240,7 +243,7 @@ class ResilientConnectionStateMachine(
                     peerIp = ep.host,
                     rttMs = null,
                     reason = _telemetry.value.lastDisconnectReason,
-                    failures = attempt
+                    failures = attempt,
                 )
                 try {
                     initialRttMs = transportAdapter.connect(ep)
@@ -268,7 +271,7 @@ class ResilientConnectionStateMachine(
                     peerIp = connectedEndpoint.label,
                     rttMs = initialRttMs,
                     reason = "None",
-                    failures = 0
+                    failures = 0,
                 )
 
                 val disconnectReason = runHeartbeatLoop(connectedEndpoint)
@@ -289,7 +292,7 @@ class ResilientConnectionStateMachine(
                 peerIp = "None",
                 rttMs = null,
                 reason = lastError,
-                failures = attempt
+                failures = attempt,
             )
 
             // Wait for backoff duration OR immediately wake & reset backoff on NetworkCallback fast-path
@@ -303,7 +306,7 @@ class ResilientConnectionStateMachine(
     private suspend fun runHeartbeatLoop(endpoint: PeerEndpoint): String {
         while (currentCoroutineContext().isActive) {
             val wokeByNetwork = waitBackoffOrFastPath(heartbeatIntervalMs)
-            if (wokeByNetwork && endpoint.tier != EndpointTier.LAN_FALLBACK) {
+            if (wokeByNetwork && (endpoint.tier != EndpointTier.LAN_FALLBACK)) {
                 if (transportSnapshotProvider().isTailscaleReady) {
                     return "tailscale_recovered_reprobe"
                 }
@@ -322,7 +325,7 @@ class ResilientConnectionStateMachine(
                     peerIp = endpoint.label,
                     rttMs = rtt,
                     reason = "None",
-                    failures = 0
+                    failures = 0,
                 )
             } catch (ce: CancellationException) {
                 throw ce
@@ -335,10 +338,10 @@ class ResilientConnectionStateMachine(
 
     private suspend fun waitBackoffOrFastPath(durationMs: Long): Boolean {
         val timerJob = CoroutineScope(currentCoroutineContext() + Job(currentCoroutineContext()[Job])).launch {
-            delay(durationMs)
+            delay(durationMs.milliseconds)
         }
         return try {
-            select<Boolean> {
+            select {
                 fastPathTrigger.onReceive {
                     true
                 }
@@ -375,7 +378,7 @@ class ResilientConnectionStateMachine(
         peerIp: String,
         rttMs: Long?,
         reason: String,
-        failures: Int
+        failures: Int,
     ) {
         _telemetry.value = TransportTelemetry(
             state = state,
@@ -384,27 +387,27 @@ class ResilientConnectionStateMachine(
             rttMs = rttMs,
             lastDisconnectReason = reason,
             consecutiveFailures = failures,
-            updatedAtMs = System.currentTimeMillis()
+            updatedAtMs = System.currentTimeMillis(),
         )
     }
 
     companion object {
         val DEFAULT_ENDPOINTS: List<PeerEndpoint> = listOf(
-            PeerEndpoint(host = "100.85.157.74", port = 8765, tier = EndpointTier.TAILSCALE_PRIMARY),
+            PeerEndpoint(host = "100.83.234.40", port = 8765, tier = EndpointTier.TAILSCALE_PRIMARY),
             PeerEndpoint(host = "100.80.120.118", port = 8765, tier = EndpointTier.TAILSCALE_PRIMARY),
             PeerEndpoint(host = "192.168.1.242", port = 8765, tier = EndpointTier.LAN_FALLBACK),
-            PeerEndpoint(host = "10.0.2.2", port = 8765, tier = EndpointTier.EMULATOR_BRIDGE)
+            PeerEndpoint(host = "10.0.2.2", port = 8765, tier = EndpointTier.EMULATOR_BRIDGE),
         )
 
         fun buildOrderedEndpoints(
             configured: List<PeerEndpoint>,
-            snapshot: TransportSnapshot
+            snapshot: TransportSnapshot,
         ): List<PeerEndpoint> {
             val base = configured.ifEmpty { DEFAULT_ENDPOINTS }
-            val tailscale = base.filter { it.tier == EndpointTier.TAILSCALE_PRIMARY }
-            val lan = base.filter { it.tier == EndpointTier.LAN_FALLBACK }
-            val emu = base.filter { it.tier == EndpointTier.EMULATOR_BRIDGE }
-            val relay = base.filter { it.tier == EndpointTier.SECONDARY_RELAY }
+            val tailscale = base.filter { (_, _, tier) -> tier == EndpointTier.TAILSCALE_PRIMARY }
+            val lan = base.filter { (_, _, tier) -> tier == EndpointTier.LAN_FALLBACK }
+            val emu = base.filter { (_, _, tier) -> tier == EndpointTier.EMULATOR_BRIDGE }
+            val relay = base.filter { (_, _, tier) -> tier == EndpointTier.SECONDARY_RELAY }
             return if (snapshot.isTailscaleReady) {
                 tailscale + lan + emu + relay
             } else {

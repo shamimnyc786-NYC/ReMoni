@@ -8,7 +8,11 @@ package com.shamim.remotemonitor.protocol
  */
 object PayloadSecurityPolicy {
     fun allowsPlainFrame(type: FrameType, securePeerEstablished: Boolean): Boolean =
-        !securePeerEstablished || type == FrameType.HEARTBEAT
+        (!securePeerEstablished) || (type == FrameType.HEARTBEAT)
+
+    /** Only the pairing handshake may reach a viewer in plaintext before its channel exists. */
+    fun isHandshakeMessage(message: WireMessage?): Boolean =
+        (message is WireMessage.AuthChallenge) || (message is WireMessage.AuthResult)
 }
 
 /**
@@ -20,7 +24,7 @@ object PayloadSecurityPolicy {
  */
 class ReplayWindow(private val windowSize: Int = 64) {
     init {
-        require(windowSize in 1..64) { "windowSize must be in 1..64" }
+        require((windowSize in 1..64)) { "windowSize must be in 1..64" }
     }
 
     private var highestSeq: Long = 0L

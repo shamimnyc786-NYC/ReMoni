@@ -177,8 +177,8 @@ class WireCodecTest {
         val encoded = WireCodec.encodeH264AccessUnit(idrUnit)
         val decoded = WireCodec.decodeH264AccessUnit(encoded)
         assertEquals(idrUnit, decoded)
-        assertEquals(true, decoded?.isKeyFrame)
-        assertEquals(false, decoded?.isCodecConfig)
+        assertEquals(expected = true, actual = decoded?.isKeyFrame)
+        assertEquals(expected = false, actual = decoded?.isCodecConfig)
 
         // Truncated/invalid H264 access unit must return null
         assertNull(WireCodec.decodeH264AccessUnit(byteArrayOf(0, 1, 2)))
@@ -287,7 +287,7 @@ class WireCodecTest {
         assertEquals(123456L, decodedNaN.deviceBootUptimeSec)
         assertEquals("ACTIVE", decodedNaN.motionState)
         assertEquals(0.37f, decodedNaN.accelPeakG)
-        assertEquals(false, decodedNaN.proximityNear)
+        assertEquals(expected = false, actual = decodedNaN.proximityNear)
         assertEquals(5.0f, decodedNaN.proximityCm)
         assertEquals(1_750_000_009_000L, decodedNaN.timestampMs)
     }
@@ -310,10 +310,10 @@ class WireCodecTest {
 
     @Test
     fun hudControlMessagesRoundTrip() {
-        val messages = listOf<WireMessage>(
+        val messages = listOf(
             WireMessage.TeachHudObject(42, "Mug", "cup", listOf("blue", "ceramic")),
             WireMessage.ForgetHudObject(42, "Mug"),
-            WireMessage.UpdateVisionProxyConfig("http://tailnet:31415/v1", "vision-model", false),
+            WireMessage.UpdateVisionProxyConfig("http://tailnet:3001/v1", "vision-model", false),
         )
         messages.forEach { expected ->
             assertEquals(expected, WireCodec.decodeMessage(WireCodec.encodeMessage(expected)))
@@ -328,8 +328,8 @@ class WireCodecTest {
                     id = 7, kind = "object", label = "Mug", confidence = 1f,
                     left = .1f, top = .2f, right = .4f, bottom = .6f,
                     labelSource = "USER_TAUGHT", attributes = listOf("blue", "ceramic"),
-                )
-            )
+                ),
+            ),
         )
         val decoded = MotionSceneSummary.decode(summary.encode())
         assertEquals("USER_TAUGHT", decoded?.regions?.single()?.labelSource)

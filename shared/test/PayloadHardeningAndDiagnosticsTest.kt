@@ -63,6 +63,14 @@ class PayloadHardeningAndDiagnosticsTest {
     }
 
     @Test
+    fun onlyHandshakeMessagesAreAcceptedBeforeSecureChannel() {
+        assertTrue(PayloadSecurityPolicy.isHandshakeMessage(WireMessage.AuthChallenge("nonce")))
+        assertTrue(PayloadSecurityPolicy.isHandshakeMessage(WireMessage.AuthResult(authenticated = true, detail = "")))
+        assertFalse(PayloadSecurityPolicy.isHandshakeMessage(WireMessage.RemoteCommand("1", CommandAction.PING, "")))
+        assertFalse(PayloadSecurityPolicy.isHandshakeMessage(null))
+    }
+
+    @Test
     fun forensicPartMetadataAndResumeValidatorHandleResumeOverlapDuplicateAndGap() {
         val meta = ForensicPartMetadata("seg_20261121_120000", validSha.uppercase(), 100_000L)
         val decoded = assertNotNull(ForensicPartMetadata.decode(meta.encode()))
