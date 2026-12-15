@@ -23,6 +23,7 @@ import java.util.Properties
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import kotlin.math.PI
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
@@ -56,7 +57,7 @@ class LiveTranscriberApiTest {
         val props = Properties()
         val candidates = listOf(File("local.properties"), File("../local.properties"))
         val file = candidates.firstOrNull { it.isFile }
-        if (file != null) file.inputStream().use { props.load(it) }
+        file?.inputStream()?.use { props.load(it) }
         return props
     }
 
@@ -84,7 +85,7 @@ class LiveTranscriberApiTest {
                 .start()
             val out = proc.inputStream.bufferedReader().readText()
             val exit = proc.waitFor()
-            require(exit == 0 && tmpWav.length() > 44) {
+            require((exit == 0) && (tmpWav.length() > 44)) {
                 "PowerShell TTS failed (exit=$exit, len=${tmpWav.length()}): $out"
             }
             return readWavPcm16(tmpWav.readBytes())
@@ -95,7 +96,7 @@ class LiveTranscriberApiTest {
 
     private fun readWavPcm16(wav: ByteArray): ShortArray {
         var pos = 12
-        while (pos + 8 <= wav.size) {
+        while ((pos + 8) <= wav.size) {
             val chunkId = String(wav, pos, 4, Charsets.US_ASCII)
             val chunkSize = ByteBuffer.wrap(wav, pos + 4, 4).order(ByteOrder.LITTLE_ENDIAN).int
             if (chunkId == "data") {
@@ -118,7 +119,7 @@ class LiveTranscriberApiTest {
     private fun scaleToTargetDb(samples: ShortArray, targetDb: Float): ShortArray {
         val currentDb = AudioDsp.computeRmsDb(samples)
         if (currentDb <= AudioDsp.SILENCE_DB + 1f) return samples.copyOf()
-        val gain = Math.pow(10.0, (targetDb - currentDb) / 20.0)
+        val gain = 10.0.pow((targetDb - currentDb) / 20.0)
         return ShortArray(samples.size) { i ->
             (samples[i] * gain).roundToInt().coerceIn(-32768, 32767).toShort()
         }
@@ -399,14 +400,21 @@ class LiveTranscriberApiTest {
             )
             val ms = System.currentTimeMillis() - t0
             if (code !in 200..299) {
-                ProviderTranscriptResult(TranscriberProviderId.FREE_LLM_API, false, "", ms, "whisper-1", "HTTP $code: ${body.take(120)}")
+                ProviderTranscriptResult(TranscriberProviderId.FREE_LLM_API, ok = false, text = "", latencyMs = ms, model = "whisper-1", error = "HTTP $code: ${body.take(120)}")
             } else {
                 val raw = extractJsonStringField(body, "text").orEmpty()
                 val cleaned = TranscriptCleaner.clean(raw, rmsDb)
-                ProviderTranscriptResult(TranscriberProviderId.FREE_LLM_API, true, cleaned.text, ms, "whisper-1", isNoSpeech = cleaned.isNoSpeech)
+                ProviderTranscriptResult(TranscriberProviderId.FREE_LLM_API, ok = true, text = cleaned.text, latencyMs = ms, model = "whisper-1", isNoSpeech = cleaned.isNoSpeech)
             }
         } catch (e: Exception) {
-            ProviderTranscriptResult(TranscriberProviderId.FREE_LLM_API, false, "", System.currentTimeMillis() - t0, "whisper-1", e.message ?: "error")
+            ProviderTranscriptResult(
+                provider = TranscriberProviderId.FREE_LLM_API,
+                ok = false,
+                text = "",
+                latencyMs = System.currentTimeMillis() - t0,
+                model = "whisper-1",
+                error = e.message ?: "error",
+            )
         }
     }
 
@@ -534,7 +542,7 @@ class LiveTranscriberApiTest {
         if (!isOptedIn()) return
 
         val props = loadLocalProps()
-        val freeUrl = props.getProperty("transcriber.freellmapi.baseUrl", "http://127.0.0.1:31415/v1").trim()
+        val freeUrl = props.getProperty("transcriber.freellmapi.baseUrl", "http://127.0.0.1:3001/v1").trim()
         val freeKey = props.getProperty("transcriber.freellmapi.apiKey", "").trim()
         val nvKey = props.getProperty("transcriber.nvidia.apiKey", "").trim()
         val hfKey = props.getProperty("transcriber.huggingface.apiKey", "").trim()
@@ -714,7 +722,7 @@ class LiveTranscriberApiTest {
         if (!isOptedIn()) return
 
         val props = loadLocalProps()
-        val freeUrl = props.getProperty("transcriber.freellmapi.baseUrl", "http://127.0.0.1:31415/v1").trim()
+        val freeUrl = props.getProperty("transcriber.freellmapi.baseUrl", "http://127.0.0.1:3001/v1").trim()
         val freeKey = props.getProperty("transcriber.freellmapi.apiKey", "").trim()
         val nvKey = props.getProperty("transcriber.nvidia.apiKey", "").trim()
         require(freeKey.isNotBlank() && nvKey.isNotBlank())
@@ -915,6 +923,7 @@ class LiveTranscriberApiTest {
         }
     }
 
+    @Suppress("unused")
     private fun extractAllJsonModelIds(json: String): List<String> {
         val regex = Regex("\"id\"\\s*:\\s*\"([^\"]+)\"")
         return regex.findAll(json).map { it.groupValues[1] }.distinct().toList()
@@ -966,7 +975,7 @@ class LiveTranscriberApiTest {
 
         try {
             val props = loadLocalProps()
-            val freeUrl = props.getProperty("transcriber.freellmapi.baseUrl", "http://127.0.0.1:31415/v1").trim()
+            val freeUrl = props.getProperty("transcriber.freellmapi.baseUrl", "http://127.0.0.1:3001/v1").trim()
             val freeKey = props.getProperty("transcriber.freellmapi.apiKey", "").trim()
             val nvKey = props.getProperty("transcriber.nvidia.apiKey", "").trim()
 
@@ -974,7 +983,7 @@ class LiveTranscriberApiTest {
             log.appendLine("LIVE BENGALI TRANSCRIPTION + ENGLISH-IN-PARENTHESES BENCHMARK")
             log.appendLine("==========================================================================")
 
-            val effectiveFreeUrl = if (freeUrl.contains("100.85.150.91")) "http://127.0.0.1:31415/v1" else freeUrl
+            val effectiveFreeUrl = freeUrl.ifBlank { "http://127.0.0.1:3001/v1" }
 
             // Synthesize REAL spoken Bengali clip (quiet room level -34 dBFS matching live S22 Ultra!)
             val bnRef = "আমি এখন রান্নাঘরে যাচ্ছি, একটু পরে আসছি। দরজাটা বন্ধ করে দাও।"
@@ -1016,7 +1025,7 @@ class LiveTranscriberApiTest {
             // Run all audio engines in parallel for speed!
             val pool = Executors.newFixedThreadPool(8)
             try {
-                val tasks = linkedMapOf<String, Callable<String>>(
+                val tasks = linkedMapOf(
                     "(A) CURRENT FreeLLM whisper-1 (no lang + EN prompt)" to Callable {
                         val r = callFreeLlmWhisper(effectiveFreeUrl, freeKey, bnCleanWav, rmsDb, curWhisperPrompt, null)
                         "ok=${r.ok} (${r.latencyMs}ms) -> ${r.text} ${r.error}"
@@ -1090,7 +1099,7 @@ class LiveTranscriberApiTest {
                     levelDb = rmsDb,
                     recentContext = emptyList(),
                 )
-                val judgeTasks = linkedMapOf<String, Callable<String>>(
+                val judgeTasks = linkedMapOf(
                     "NVIDIA nemotron-3.5-lightning-30b-a3b" to Callable {
                         val (ok, out, ms) = callNvidiaLightningJudge(nvKey, fusionPrompt, rmsDb)
                         "ok=$ok (${ms}ms) -> $out"

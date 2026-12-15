@@ -32,7 +32,7 @@ enum class TranscriberProviderId(
         shortLabel = "FreeLLMAPI",
         displayName = "FreeLLMAPI Router",
         defaultModel = "whisper-1",
-        defaultBaseUrl = "http://127.0.0.1:31415/v1",
+        defaultBaseUrl = "http://127.0.0.1:3001/v1",
         presetModels = listOf("whisper-1", "auto", "fusion", "gemini-2.5-flash"),
     ),
     HUGGING_FACE(
@@ -133,7 +133,11 @@ enum class TranscriptLanguageMode(
     );
 
     companion object {
-        fun fromNameOrDefault(name: String): TranscriptLanguageMode = BENGALI_ONLY
+        fun fromNameOrDefault(name: String): TranscriptLanguageMode {
+            return entries.firstOrNull {
+                it.name.equals(name, ignoreCase = true) || it.isoCode.equals(name, ignoreCase = true)
+            } ?: BENGALI_ONLY
+        }
     }
 }
 
@@ -252,7 +256,7 @@ object AudioSpeechGate {
 
         val overallDb = AudioDsp.computeRmsDb(samples)
         val frameSize = maxOf(1, (sampleRate * FRAME_MS) / 1000)
-        val frameCount = (samples.size + frameSize - 1) / frameSize
+        val frameCount = (samples.size + (frameSize - 1)) / frameSize
         val frameDbs = FloatArray(frameCount)
         val frameZcrs = FloatArray(frameCount)
 
@@ -284,7 +288,7 @@ object AudioSpeechGate {
                 val hp2 = hp1 - lp2
                 totalHpSumSq += hp2.toDouble() * hp2.toDouble()
                 val rawSign = if (hp2 >= 0f) 1 else -1
-                if (prevRawHpSign != 0 && rawSign != prevRawHpSign) rawHpCrossings++
+                if ((prevRawHpSign != 0) && (rawSign != prevRawHpSign)) rawHpCrossings++
                 prevRawHpSign = rawSign
 
                 val sb = lpf2.processSample(lpf1.processSample(hp2))
@@ -294,7 +298,7 @@ object AudioSpeechGate {
                 totalSpeechSumSq += d * d
                 totalHighSumSq += hi.toDouble() * hi.toDouble()
                 val sign = if (sb >= 0f) 1 else -1
-                if (prevSign != 0 && sign != prevSign) crossings++
+                if ((prevSign != 0) && (sign != prevSign)) crossings++
                 prevSign = sign
             }
             val fRms = kotlin.math.sqrt(frameSumSq / maxOf(1, len))
@@ -317,9 +321,9 @@ object AudioSpeechGate {
             if (samples.size > 1) rawHpCrossings.toFloat() / (samples.size - 1).toFloat() else 0f
 
         val humDetected =
-            (overallDb - hpBandDb) >= 4.0f && overallDb > AudioDsp.QUIET_SPEECH_GATE_DB
-        val cricketsDetected = highBandDb >= -54f &&
-                (highBandDb >= speechBandDb + 3.0f || (highBandDb >= -42f && rawHpZcr >= 0.48f))
+            ((overallDb - hpBandDb) >= 4.0f) && (overallDb > AudioDsp.QUIET_SPEECH_GATE_DB)
+        val isCricketHigh = (highBandDb >= (speechBandDb + 3.0f)) || ((highBandDb >= -42f) && (rawHpZcr >= 0.48f))
+        val cricketsDetected = (highBandDb >= -54f) && isCricketHigh
 
         val sortedDbs = frameDbs.sortedArray()
         val noiseFloorDb = sortedDbs[(sortedDbs.size * 0.10f).toInt().coerceIn(0, sortedDbs.lastIndex)]
@@ -340,10 +344,10 @@ object AudioSpeechGate {
 
         // Steady broadband fan/AC static below -26 dBFS has flat frame energy (< 3.5 dB spread)
         // and non-tonal ZCR fluctuation; reject it so ASR engines don't hallucinate on room noise.
-        val isSteadyBroadbandNoise = frameCount >= 10 &&
-            dynamicRangeDb < 3.5f &&
-            zcrStd >= 0.015f &&
-            speechBandDb < -26f
+        val isSteadyBroadbandNoise = (frameCount >= 10) &&
+            (dynamicRangeDb < 3.5f) &&
+            (zcrStd >= 0.015f) &&
+            (speechBandDb < -26f)
 
         // Pure high-frequency cricket/insect chirping leaks tiny attenuated skirts below 4 kHz
         // (~12–20 dB below the >4 kHz chirp energy) whose residual still oscillates at >4 kHz
@@ -351,13 +355,13 @@ object AudioSpeechGate {
         // <= 2.7 kHz dominant energy above QUIET_SPEECH_GATE_DB), preserve the clip so quiet
         // distant speakers in another room with pauses between words are never dropped.
         val voicedLowZcrFrames = (0 until frameCount).count { f ->
-            frameDbs[f] >= AudioDsp.QUIET_SPEECH_GATE_DB && frameZcrs[f] <= 0.34f
+            (frameDbs[f] >= AudioDsp.QUIET_SPEECH_GATE_DB) && (frameZcrs[f] <= 0.34f)
         }
-        val isCricketOnlyNoise = cricketsDetected &&
-                voicedLowZcrFrames < 2 &&
-                (highBandDb - speechBandDb) >= 11.0f &&
-                zcrMean >= 0.42 &&
-                speechBandDb < -32f
+        val isCricketOnlyNoise = (cricketsDetected) &&
+                (voicedLowZcrFrames < 2) &&
+                ((highBandDb - speechBandDb) >= 11.0f) &&
+                (zcrMean >= 0.42) &&
+                (speechBandDb < -32f)
 
         val activeThresholdDb = maxOf(AudioDsp.QUIET_SPEECH_GATE_DB, minOf(-34f, noiseFloorDb + 4.5f))
 
@@ -373,8 +377,8 @@ object AudioSpeechGate {
         }
 
         val activeRatio = if (frameCount > 0) activeCount.toFloat() / frameCount.toFloat() else 0f
-        val hasModulatedSpeech = speechBandDb >= AudioDsp.QUIET_SPEECH_GATE_DB &&
-            (activeCount >= 2 || dynamicRangeDb >= 5.0f)
+        val hasModulatedSpeech = (speechBandDb >= AudioDsp.QUIET_SPEECH_GATE_DB) &&
+            ((activeCount >= 2) || (dynamicRangeDb >= 5.0f))
         val hasLoudAlert = speechBandDb >= AudioDsp.AMBIENT_ALERT_DB
         val hasActivity =
             !isSteadyBroadbandNoise && !isCricketOnlyNoise && (hasModulatedSpeech || hasLoudAlert)
@@ -392,7 +396,7 @@ object AudioSpeechGate {
             )
         }
 
-        if (!trimSilence || firstActive == -1) {
+        if ((!trimSilence) || (firstActive == -1)) {
             return TrimmedSpeechClip(
                 samples = samples,
                 hasSpeechOrSound = true,
@@ -405,12 +409,14 @@ object AudioSpeechGate {
             )
         }
 
-        val padFrames = (EDGE_PAD_MS + FRAME_MS - 1) / FRAME_MS
+        val padFrames = (EDGE_PAD_MS + (FRAME_MS - 1)) / FRAME_MS
         val keepStart = maxOf(0, (firstActive - padFrames) * frameSize)
         val keepEnd = minOf(samples.size, (lastActive + 1 + padFrames) * frameSize)
         val minKeepSamples = (sampleRate * MIN_KEEP_MS) / 1000
 
-        val finalSamples = if (keepEnd - keepStart >= minKeepSamples && (keepStart > 0 || keepEnd < samples.size)) {
+        val hasBoundaryTrim = (keepStart > 0) || (keepEnd < samples.size)
+        val hasMinSamples = (keepEnd - keepStart) >= minKeepSamples
+        val finalSamples = if (hasMinSamples && hasBoundaryTrim) {
             samples.copyOfRange(keepStart, keepEnd)
         } else {
             samples
@@ -439,7 +445,7 @@ object TranscriptCleaner {
     private val THINK_BLOCK_REGEX = Regex("(?is)<think>.*?</think>")
     private val UNCLOSED_THINK_REGEX = Regex("(?is)<think>.*$")
     private val LEAKED_PROVIDER_PREFIX_REGEX = Regex(
-        "^\\s*\\[(?:Google Gemini|Meta Muse Voice Transcribe|Muse AI|FreeLLMAPI Router|Hugging Face Inference|NVIDIA NIM / Riva|Engine\\s*\\d+)[^]]*\\]\\s*:\\s*",
+        "^\\s*\\[(?:Google Gemini|Meta Muse Voice Transcribe|Muse AI|FreeLLMAPI Router|Hugging Face Inference|NVIDIA NIM / Riva|Engine\\s*\\d+)[^]]*]\\s*:\\s*",
         RegexOption.IGNORE_CASE,
     )
     private val LEAKED_JUDGE_PREAMBLE_REGEX = Regex(
@@ -781,6 +787,46 @@ object TranscriptCleaner {
         "শুধু বাংলা",
     )
 
+    // REMONI_BENGALI_HARDENING_V1
+    private val DANGLING_TAG_REGEX = Regex("(?i)^\\s*(?:sound|noise|speaker\\s*\\d*)\\s*:?\\s*$")
+    private val MIXED_SCRIPT_TOKEN_REGEX = Regex("[\\u0980-\\u09FF][A-Za-z]|[A-Za-z][\\u0980-\\u09FF]")
+    private val BENGALI_STUTTER_LOOP_REGEX = Regex("([\\u0980-\\u09FF]{2,3})\\1{2,}")
+    private val KNOWN_GIBBERISH_REGEX = Regex("(?i)\\b(?:feedrel|gergor|garbun|chason|sisisi)\\b")
+    private val ROMAN_BANGLISH_MARKER_REGEX = Regex(
+        "(?i)\\b(?:amar|tumi|kotha|ekta|dosh|ami|niye|thakay|bharadi|kuchhi|bolcho|korte|hobe|keno|bhalo|chilo)\\b",
+    )
+    private val SPEAKER_PREFIX_STRIP_REGEX = Regex("(?i)^\\s*speaker\\s*\\d*\\s*:\\s*")
+    private val SOUND_PREFIX_CHECK_REGEX = Regex("(?i)^\\s*(?:sound|noise)\\s*[:=]\\s*\\S+")
+
+    private fun sanitizeStructuredBengaliAndNoise(
+        input: String,
+        languageMode: TranscriptLanguageMode,
+    ): String {
+        val kept = ArrayList<String>()
+        for (rawLine in input.replace("\r\n", "\n").replace('\r', '\n').split('\n')) {
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+            if (DANGLING_TAG_REGEX.matches(line)) continue
+            if (SOUND_PREFIX_CHECK_REGEX.containsMatchIn(line)) {
+                kept.add(line)
+                continue
+            }
+            val body = line.replace(SPEAKER_PREFIX_STRIP_REGEX, "").trim()
+            if (body.isEmpty()) continue
+            if (MIXED_SCRIPT_TOKEN_REGEX.containsMatchIn(body)) continue
+            if (BENGALI_STUTTER_LOOP_REGEX.containsMatchIn(body)) continue
+            if (KNOWN_GIBBERISH_REGEX.containsMatchIn(body)) continue
+            if (languageMode == TranscriptLanguageMode.BENGALI_ONLY) {
+                val hasBengali = body.any { ch -> (ch >= '\u0980') && (ch <= '\u09FF') }
+                if ((!hasBengali) && (body.length >= 25) && (ROMAN_BANGLISH_MARKER_REGEX.findAll(body).count() >= 2)) {
+                    continue
+                }
+            }
+            kept.add(line)
+        }
+        return kept.joinToString("\n").trim()
+    }
+
     fun clean(
         rawText: String,
         clipRmsDb: Float = -40f,
@@ -797,10 +843,11 @@ object TranscriptCleaner {
             .trim()
         if (text.isEmpty()) return CleanedTranscript("[NO_SPEECH]", isNoSpeech = true)
 
-        if (text.startsWith("```") && text.endsWith("```") && text.length >= 6) {
+        if (text.startsWith("```") && text.endsWith("```") && (text.length >= 6)) {
             text = text.removePrefix("```").removeSuffix("```").trim()
             val firstNewline = text.indexOf('\n')
-            if (firstNewline in 1..16 && text.substring(0, firstNewline).all { it.isLetterOrDigit() }) {
+            val isLanguageTag = text.substring(0, firstNewline).all { it.isLetterOrDigit() }
+            if ((firstNewline in (1..16)).and(isLanguageTag)) {
                 text = text.substring(firstNewline + 1).trim()
             }
         }
@@ -809,6 +856,8 @@ object TranscriptCleaner {
             .replace(LEAKED_PROVIDER_PREFIX_REGEX, "")
             .replace(PROMPT_ARTIFACT_REGEX, "")
             .trim()
+        text = sanitizeStructuredBengaliAndNoise(text, languageMode)
+        if (text.isEmpty()) return CleanedTranscript("[NO_SPEECH]", isNoSpeech = true)
         if ((text.startsWith("\"") && text.endsWith("\"")) || (text.startsWith("'") && text.endsWith("'"))) {
             if (text.length >= 2) text = text.substring(1, text.length - 1).trim()
         }
@@ -823,10 +872,10 @@ object TranscriptCleaner {
             .replace(Regex("\\s+"), " ")
             .trim()
             .trimEnd('.', '!', '?', ',', ';', ':', '।')
-        val lowEnergyOrLowVad = clipRmsDb < -38f || vadPeakProb <= 0.5f
+        val lowEnergyOrLowVad = (clipRmsDb < -38f) || (vadPeakProb <= 0.5f)
 
-        if (normalized in NO_SPEECH_MARKERS ||
-            strippedPunct in NO_SPEECH_MARKERS ||
+        if ((normalized in NO_SPEECH_MARKERS) ||
+            (strippedPunct in NO_SPEECH_MARKERS) ||
             normalized.contains("[no_speech]")
         ) {
             return CleanedTranscript("[NO_SPEECH]", isNoSpeech = true)
@@ -836,7 +885,7 @@ object TranscriptCleaner {
             return CleanedTranscript("[NO_SPEECH]", isNoSpeech = true)
         }
 
-        if (strippedPunct in QUIET_ONLY_PROMPT_ECHOES && lowEnergyOrLowVad) {
+        if ((strippedPunct in QUIET_ONLY_PROMPT_ECHOES) && lowEnergyOrLowVad) {
             return CleanedTranscript("[NO_SPEECH]", isNoSpeech = true)
         }
 
@@ -848,8 +897,8 @@ object TranscriptCleaner {
             return CleanedTranscript("[NO_SPEECH]", isNoSpeech = true)
         }
 
-        if ((strippedPunct in KNOWN_PHANTOM_HALLUCINATIONS ||
-                strippedPrimary in KNOWN_PHANTOM_HALLUCINATIONS) &&
+        if (((strippedPunct in KNOWN_PHANTOM_HALLUCINATIONS) ||
+                (strippedPrimary in KNOWN_PHANTOM_HALLUCINATIONS)) &&
             lowEnergyOrLowVad
         ) {
             return CleanedTranscript("[NO_SPEECH]", isNoSpeech = true)
@@ -876,8 +925,8 @@ object TranscriptCleaner {
 
         // Phantom-hallucination / bleed filter: token-repetition ratio, sparse-span, and
         // negative-sample matching against the distilled household corpus.
-        val phantom = PhantomHallucinationFilter.verdict(collapsed, durationSec, negativeSamples)
-        if (phantom.isPhantom) {
+        val (isPhantom) = PhantomHallucinationFilter.verdict(collapsed, durationSec, negativeSamples)
+        if (isPhantom) {
             return CleanedTranscript("[NO_SPEECH]", isNoSpeech = true)
         }
 
@@ -900,10 +949,10 @@ object TranscriptCleaner {
             .trimEnd('.', '!', '?', ',', ';', ':', '।')
         if (normPrompt.isBlank() || strippedOutput.isBlank()) return false
         if (strippedOutput == normPrompt) return true
-        if (strippedOutput.length >= 4 && normPrompt.contains(strippedOutput)) {
+        if ((strippedOutput.length >= 4) && normPrompt.contains(strippedOutput)) {
             val outTokens = strippedOutput.split(' ').filter { it.isNotBlank() }
-            if (outTokens.size in 2..6) return true
-            if (outTokens.size == 1 && clipRmsDb < -38f) return true
+            if (outTokens.size in (2..6)) return true
+            if ((outTokens.size == 1) && (clipRmsDb < -38f)) return true
         }
         return false
     }
@@ -924,29 +973,18 @@ object TranscriptCleaner {
         var unexpectedCount = 0
         var allowedCount = 0
         for (ch in primary) {
-            val code = ch.code
-            when {
-                code in 0x3040..0x30FF || // Hiragana & Katakana (Japanese)
-                    code in 0x4E00..0x9FFF || // CJK Unified Ideographs
-                    code in 0xAC00..0xD7AF || // Hangul Syllables (Korean)
-                    code in 0x1100..0x11FF || // Hangul Jamo
-                    code in 0x0400..0x04FF || // Cyrillic
-                    code in 0x0600..0x06FF || // Arabic
-                    code in 0x0E00..0x0E7F -> unexpectedCount++
-                code in 0x0980..0x09FF -> allowedCount++
-                code in 0x0900..0x097F -> {
-                    // Bengali-only: Devanagari is a Whisper phonetic fallback for Bengali; allow it so
-                    // the judge can normalize it to Bengali script instead of dropping real speech.
-                    allowedCount++
-                }
-                ch in 'A'..'Z' || ch in 'a'..'z' -> allowedCount++
+            when (ch.code) {
+                in 0x3040..0x30FF, in 0x4E00..0x9FFF, in 0xAC00..0xD7AF, in 0x1100..0x11FF, in 0x0400..0x04FF, in 0x0600..0x06FF, in 0x0E00..0x0E7F -> unexpectedCount++
+                in 0x0980..0x09FF -> allowedCount++
+                in 0x0900..0x097F -> allowedCount++ // Devanagari Whisper phonetic fallback
+                in 'A'.code..'Z'.code, in 'a'.code..'z'.code -> allowedCount++
             }
         }
-        if (unexpectedCount >= 2 && unexpectedCount >= allowedCount) return true
+        if ((unexpectedCount >= 2) && (unexpectedCount >= allowedCount)) return true
         // Bengali-only gate: non-empty speech with no Bengali-script characters is not a
         // Bengali transcript — reject pure English / transliterated output.
         if (mode == TranscriptLanguageMode.BENGALI_ONLY) {
-            val hasBengali = primary.any { it.code in 0x0980..0x09FF }
+            val hasBengali = primary.any { ch -> (ch.code >= 0x0980) && (ch.code <= 0x09FF) }
             if (!hasBengali) {
                 val letters = primary.count { it.isLetter() }
                 if (letters >= 3) return true
@@ -965,16 +1003,20 @@ object TranscriptCleaner {
         for (word in cleaned.split(Regex("\\s+"))) {
             val w = word.trim('.', ',', '!', '?', ';', ':', '।', '“', '”', '"', '\'', '(', ')', '[', ']')
             if (w.length < 3) continue
-            if (!w.all { it.code in 0x0980..0x09FF || it == '\u200d' || it == '\u200c' }) continue
+            val isBengaliWordChar = w.all { ch ->
+                val code = ch.code
+                ((code >= 0x0980) && (code <= 0x09FF)) || (ch == '\u200d') || (ch == '\u200c')
+            }
+            if (!isBengaliWordChar) continue
             if (w.isBlank()) continue
             counts[w] = (counts[w] ?: 0) + 1
         }
-        return counts.entries.filter { it.value >= 2 }.sortedByDescending { it.value }
-            .map { it.key }.take(8)
+        return counts.entries.asSequence().filter { (_, count) -> count >= 2 }.sortedByDescending { (_, count) -> count }
+            .map { (key, _) -> key }.take(8).toList()
     }
 
     private fun isRepeatHallucination(text: String, recentContext: List<String>, clipRmsDb: Float): Boolean {
-        if (clipRmsDb >= -30f || recentContext.isEmpty()) return false
+        if ((clipRmsDb >= -30f) || recentContext.isEmpty()) return false
         val currentClean = TranscriptConsensus.stripForContextHistory(text).lowercase()
         if (currentClean.length < 5) return false
         val currentTokenCount = TranscriptConsensus.tokenize(currentClean).size
@@ -983,11 +1025,11 @@ object TranscriptCleaner {
             val prevClean = TranscriptConsensus.stripForContextHistory(prev).lowercase()
             if (prevClean.length < 5) continue
             val sim = TranscriptConsensus.similarity(currentClean, prevClean)
-            if (sim >= 0.95 && clipRmsDb < -46f) {
+            if ((sim >= 0.95) && (clipRmsDb < -46f)) {
                 return true
             }
             // Multi-word sentence echoed verbatim across consecutive ambient clips (< -30 dBFS)
-            if (sim >= 0.92 && currentTokenCount >= 4 && clipRmsDb < -30f) {
+            if ((sim >= 0.92) && (currentTokenCount >= 4) && (clipRmsDb < -30f)) {
                 return true
             }
         }
@@ -1012,7 +1054,7 @@ object TranscriptCleaner {
                     .lowercase()
                     .replace(Regex("\\s+"), " ")
                     .trim('.', ',', '!', '?', ';', ':', ' ')
-                if (cueKey.isEmpty() || cueKey in seenSoundCues || seenSoundCues.size >= 3) {
+                if ((cueKey.isEmpty()) || (cueKey in seenSoundCues) || (seenSoundCues.size >= 3)) {
                     continue
                 }
                 seenSoundCues.add(cueKey)
@@ -1021,7 +1063,7 @@ object TranscriptCleaner {
             }
 
             val lineKey = collapsedLine.lowercase().replace(Regex("\\s+"), " ").trim()
-            if (lineKey.isNotEmpty() && lineKey == lastSpeechLineKey) {
+            if ((lineKey.isNotEmpty()) && (lineKey == lastSpeechLineKey)) {
                 continue
             }
             lastSpeechLineKey = lineKey
@@ -1041,7 +1083,7 @@ object TranscriptCleaner {
         var runCount = 0
         for (w in initialWords) {
             val key = normalizeTokenKey(w)
-            if (key.isNotEmpty() && key == runWord) {
+            if ((key.isNotEmpty()) && (key == runWord)) {
                 runCount++
                 if (runCount <= 3) singleCollapsed.add(w)
             } else {
@@ -1054,7 +1096,7 @@ object TranscriptCleaner {
         // Pass 2: Strip any 2–5 word Latin or Bengali (\u0980-\u09FF) n-gram repeated 3+ times consecutively
         var current: List<String> = singleCollapsed
         for (ngram in 2..5) {
-            if (current.size < ngram * 3) break
+            if (current.size < (ngram * 3)) break
             current = stripConsecutiveNgramLoops(
                 words = current,
                 ngramSize = ngram,
@@ -1066,7 +1108,7 @@ object TranscriptCleaner {
         // Pass 3: Collapse long multi-word sentence/clause loops (4..24 words) to 1 occurrence,
         // stripping any trailing truncated prefix of the same loop (e.g. token-limit cutoff).
         for (ngram in 4..24) {
-            if (current.size < ngram * 2) break
+            if (current.size < (ngram * 2)) break
             current = collapsePhraseLoops(
                 words = current,
                 ngramSize = ngram,
@@ -1082,24 +1124,25 @@ object TranscriptCleaner {
      * whenever an [ngramSize]-word sequence repeats at least [minTriggerRepeats] times
      * consecutively, collapses the run down to [keepOccurrences] occurrence(s).
      */
+    @Suppress("SameParameterValue")
     private fun stripConsecutiveNgramLoops(
         words: List<String>,
         ngramSize: Int,
         minTriggerRepeats: Int,
         keepOccurrences: Int,
     ): List<String> {
-        if (words.size < ngramSize * minTriggerRepeats) return words
+        if (words.size < (ngramSize * minTriggerRepeats)) return words
         val out = ArrayList<String>(words.size)
         var i = 0
         while (i < words.size) {
-            if (i + ngramSize * minTriggerRepeats <= words.size) {
+            if ((i + (ngramSize * minTriggerRepeats)) <= words.size) {
                 val base = List(ngramSize) { offset -> normalizeTokenKey(words[i + offset]) }
                 if (base.all { it.isNotEmpty() }) {
                     var repeats = 1
-                    while (i + (repeats + 1) * ngramSize <= words.size) {
+                    while ((i + ((repeats + 1) * ngramSize)) <= words.size) {
                         var matches = true
                         for (offset in 0 until ngramSize) {
-                            if (normalizeTokenKey(words[i + repeats * ngramSize + offset]) != base[offset]) {
+                            if (normalizeTokenKey(words[i + (repeats * ngramSize) + offset]) != base[offset]) {
                                 matches = false
                                 break
                             }
@@ -1110,10 +1153,10 @@ object TranscriptCleaner {
                     if (repeats >= minTriggerRepeats) {
                         for (r in 0 until keepOccurrences) {
                             for (offset in 0 until ngramSize) {
-                                out.add(words[i + r * ngramSize + offset])
+                                out.add(words[i + (r * ngramSize) + offset])
                             }
                         }
-                        i += repeats * ngramSize
+                        i += (repeats * ngramSize)
                         continue
                     }
                 }
@@ -1124,24 +1167,25 @@ object TranscriptCleaner {
         return out
     }
 
+    @Suppress("SameParameterValue")
     private fun collapsePhraseLoops(
         words: List<String>,
         ngramSize: Int,
         maxRepeats: Int,
         trimTrailingTruncatedPrefix: Boolean = false,
     ): List<String> {
-        if (words.size < ngramSize * (maxRepeats + 1)) return words
+        if (words.size < (ngramSize * (maxRepeats + 1))) return words
         val out = ArrayList<String>(words.size)
         var i = 0
         while (i < words.size) {
-            if (i + ngramSize * 2 <= words.size) {
+            if ((i + (ngramSize * 2)) <= words.size) {
                 val base = List(ngramSize) { offset -> normalizeTokenKey(words[i + offset]) }
                 if (base.all { it.isNotEmpty() }) {
                     var repeats = 1
-                    while (i + (repeats + 1) * ngramSize <= words.size) {
+                    while ((i + ((repeats + 1) * ngramSize)) <= words.size) {
                         var matches = true
                         for (offset in 0 until ngramSize) {
-                            if (normalizeTokenKey(words[i + repeats * ngramSize + offset]) != base[offset]) {
+                            if (normalizeTokenKey(words[i + (repeats * ngramSize) + offset]) != base[offset]) {
                                 matches = false
                                 break
                             }
@@ -1152,18 +1196,18 @@ object TranscriptCleaner {
                     if (repeats > maxRepeats) {
                         for (r in 0 until maxRepeats) {
                             for (offset in 0 until ngramSize) {
-                                out.add(words[i + r * ngramSize + offset])
+                                out.add(words[i + (r * ngramSize) + offset])
                             }
                         }
-                        i += repeats * ngramSize
-                        if (trimTrailingTruncatedPrefix && i < words.size) {
+                        i += (repeats * ngramSize)
+                        if (trimTrailingTruncatedPrefix && (i < words.size)) {
                             val remaining = words.size - i
-                            if (remaining in 1 until ngramSize) {
+                            if (remaining in (1 until ngramSize)) {
                                 var matchesPrefix = true
                                 for (k in 0 until remaining) {
                                     val tok = normalizeTokenKey(words[i + k])
-                                    val ok = if (k == remaining - 1) {
-                                        tok.isNotEmpty() && base[k].startsWith(tok)
+                                    val ok = if (k == (remaining - 1)) {
+                                        (tok.isNotEmpty()) && base[k].startsWith(tok)
                                     } else {
                                         tok == base[k]
                                     }
@@ -1190,7 +1234,10 @@ object TranscriptCleaner {
     private fun normalizeTokenKey(word: String): String =
         word.lowercase()
             .trim('.', ',', '!', '?', ';', ':', '।', '“', '”', '"', '\'', '(', ')', '[', ']')
-            .filter { it.isLetterOrDigit() || it in '\u0980'..'\u09FF' || it == '\'' || it == '-' }
+            .filter { ch ->
+                val code = ch.code
+                ch.isLetterOrDigit() || ((code >= 0x0980) && (code <= 0x09FF)) || (ch == '\'') || (ch == '-')
+            }
 }
 
 /**
@@ -1214,6 +1261,7 @@ object TranscriptConsensus {
             if (trimmed.isEmpty()) continue
             if (SOUND_CUE_PREFIX_REGEX.containsMatchIn(trimmed)) {
                 trimmed.split(INLINE_STRUCTURED_BREAK_REGEX)
+                    .asSequence()
                     .map { it.trim() }
                     .filter { it.isNotEmpty() }
                     .forEach { out.add(it) }
@@ -1237,15 +1285,14 @@ object TranscriptConsensus {
         val out = ArrayList<String>()
         val current = StringBuilder()
         for (ch in text.lowercase()) {
-            val isCombiningMark = when (Character.getType(ch)) {
-                Character.NON_SPACING_MARK.toInt(),
-                Character.COMBINING_SPACING_MARK.toInt(),
-                Character.ENCLOSING_MARK.toInt() -> true
-                else -> false
-            }
+            val type = Character.getType(ch)
+            val isCombiningMark = (type == Character.NON_SPACING_MARK.toInt()) ||
+                (type == Character.COMBINING_SPACING_MARK.toInt()) ||
+                (type == Character.ENCLOSING_MARK.toInt())
             // Keep ZWJ/ZWNJ inside Bengali conjuncts, exclude Bengali danda punctuation
-            val isWordChar = (ch.isLetterOrDigit() || ch == '\'' || isCombiningMark || ch == '\u200C' || ch == '\u200D') &&
-                ch != '\u0964' && ch != '\u0965'
+            val notDanda = (ch != '\u0964') && (ch != '\u0965')
+            val isCharMatch = ch.isLetterOrDigit() || (ch == '\'') || isCombiningMark || (ch == '\u200C') || (ch == '\u200D')
+            val isWordChar = isCharMatch && notDanda
             if (isWordChar) {
                 current.append(ch)
             } else if (current.isNotEmpty()) {
@@ -1275,8 +1322,9 @@ object TranscriptConsensus {
         )
         val sb = StringBuilder(base.length)
         for (ch in base) {
-            if (ch.code in 0x200B..0x200F || ch.code == 0xFEFF) continue
-            if (ch.isLetterOrDigit() || ch in '\u0980'..'\u09FF' || ch == '\'' || ch.isWhitespace()) sb.append(ch)
+            val code = ch.code
+            if (((code >= 0x200B) && (code <= 0x200F)) || (code == 0xFEFF)) continue
+            if ((ch.isLetterOrDigit()) || ((code >= 0x0980) && (code <= 0x09FF)) || (ch == '\'') || (ch.isWhitespace())) sb.append(ch)
             else sb.append(' ')
         }
         return sb.toString().lowercase().replace(Regex("\\s+"), " ").trim()
@@ -1286,7 +1334,7 @@ object TranscriptConsensus {
         val t = text.replace(" ", "")
         if (t.length < 3) return if (t.isEmpty()) emptyList() else listOf(t)
         val out = ArrayList<String>(t.length)
-        for (i in 0..t.length - 3) out.add(t.substring(i, i + 3))
+        for (i in 0..(t.length - 3)) out.add(t.substring(i, i + 3))
         return out
     }
 
@@ -1337,7 +1385,7 @@ object TranscriptConsensus {
 
     private fun stripForComparison(text: String): String {
         val withoutSoundLines = stripSoundCues(text)
-        val base = if (withoutSoundLines.isNotBlank()) withoutSoundLines else text
+        val base = withoutSoundLines.ifBlank { text }
         return stripMetaLabels(base)
     }
 
@@ -1366,8 +1414,8 @@ object TranscriptConsensus {
      * text and average slot support in [0,1] (used as agreement floor).
      */
     fun roverMerge(texts: List<String>): Pair<String, Double> {
-        val tokenLists = texts.filter { it.isNotBlank() }.map { tokenize(normalizeForComparison(it)) }
-            .filter { it.isNotEmpty() }
+        val tokenLists = texts.asSequence().filter { it.isNotBlank() }.map { tokenize(normalizeForComparison(it)) }
+            .filter { it.isNotEmpty() }.toList()
         if (tokenLists.isEmpty()) return "" to 0.0
         if (tokenLists.size == 1) return tokenLists[0].joinToString(" ") to 1.0
         var pivotIdx = 0
@@ -1401,7 +1449,7 @@ object TranscriptConsensus {
             val pivotTok = pivot[pos].lowercase()
             val maxVotes = votes.values.maxOrNull() ?: 1
             val winnerKey = if ((votes[pivotTok] ?: 0) == maxVotes) pivotTok
-                else votes.entries.filter { it.value == maxVotes }.maxByOrNull { it.key }?.key ?: pivotTok
+                else votes.entries.filter { (_, v) -> v == maxVotes }.maxByOrNull { (k, _) -> k }?.key ?: pivotTok
             val winner = displayByLower[winnerKey] ?: pivot[pos]
             val wCount = votes[winnerKey] ?: 0
             out.add(winner)
@@ -1424,19 +1472,19 @@ object TranscriptConsensus {
         val map = HashMap<Int, String>()
         var i = n
         var j = m
-        while (i > 0 || j > 0) {
-            val diagScore = if (i > 0 && j > 0) {
+        while ((i > 0) || (j > 0)) {
+            val diagScore = if ((i > 0) && (j > 0)) {
                 if (pivot[i - 1].equals(hyp[j - 1], ignoreCase = true)) 2 else -1
             } else {
                 Int.MIN_VALUE
             }
-            if (i > 0 && j > 0 && dp[i][j] == dp[i - 1][j - 1] + diagScore) {
+            if ((i > 0) && (j > 0) && (dp[i][j] == (dp[i - 1][j - 1] + diagScore))) {
                 // Record both exact matches and aligned substitutions; never backfill deletions.
                 map[i - 1] = hyp[j - 1]
                 i--; j--
-            } else if (i > 0 && dp[i][j] == dp[i - 1][j] - 1) {
+            } else if ((i > 0) && (dp[i][j] == (dp[i - 1][j] - 1))) {
                 i--
-            } else if (j > 0 && dp[i][j] == dp[i][j - 1] - 1) {
+            } else if ((j > 0) && (dp[i][j] == (dp[i][j - 1] - 1))) {
                 j--
             } else break
         }
@@ -1453,9 +1501,9 @@ object TranscriptConsensus {
         totalLatencyMs: Long,
         preferredOrder: List<TranscriberProviderId> = TranscriberProviderId.entries,
     ): EnsembleTranscriptionResult {
-        val succeeded = results.filter { it.ok }
+        val succeeded = results.filter { (_, ok) -> ok }
         if (succeeded.isEmpty()) {
-            val errSummary = results.joinToString(" | ") { "${it.provider.shortLabel}: ${it.error.ifBlank { "failed" }}" }
+            val errSummary = results.joinToString(" | ") { (provider, _, _, _, _, error) -> "${provider.shortLabel}: ${error.ifBlank { "failed" }}" }
             return EnsembleTranscriptionResult(
                 ok = false,
                 finalText = "",
@@ -1469,19 +1517,19 @@ object TranscriptConsensus {
             )
         }
 
-        val speechResults = succeeded.filter { !it.isNoSpeech && it.text.isNotBlank() }
+        val speechResults = succeeded.filter { (_, _, text, _, _, _, isNoSpeech) -> !isNoSpeech && text.isNotBlank() }
         val noSpeechCount = succeeded.size - speechResults.size
         // Lone [NO_SPEECH] outlier: if the speech engines agree ≥80%, ignore it in the
         // denominator so one silent engine can't halve agreement.
-        val effectiveSucceeded = if (noSpeechCount == 1 && speechResults.size >= 2) {
+        val effectiveSucceeded = if ((noSpeechCount == 1) && (speechResults.size >= 2)) {
             var pairSum = 0.0; var pairCount = 0
-            for (i in speechResults.indices) for (j in i + 1 until speechResults.size) {
+            for (i in speechResults.indices) for (j in (i + 1) until speechResults.size) {
                 pairSum += similarity(speechResults[i].text, speechResults[j].text); pairCount++
             }
             val avg = if (pairCount > 0) pairSum / pairCount else 1.0
-            if (avg >= 0.80) succeeded.filter { !it.isNoSpeech } else succeeded
+            if (avg >= 0.80) succeeded.filter { (_, _, _, _, _, _, isNoSpeech) -> !isNoSpeech } else succeeded
         } else succeeded
-        if (speechResults.isEmpty() || noSpeechCount > speechResults.size) {
+        if ((speechResults.isEmpty()) || (noSpeechCount > speechResults.size)) {
             return EnsembleTranscriptionResult(
                 ok = true,
                 finalText = "[NO_SPEECH]",
@@ -1496,17 +1544,17 @@ object TranscriptConsensus {
         }
 
         if (speechResults.size == 1) {
-            val only = speechResults.first()
+            val (onlyProvider, _, onlyText, onlyLatency) = speechResults.first()
             return EnsembleTranscriptionResult(
                 ok = true,
-                finalText = only.text,
+                finalText = onlyText,
                 isNoSpeech = false,
                 modeUsed = modeUsed,
-                judgeLabel = only.provider.shortLabel,
+                judgeLabel = onlyProvider.shortLabel,
                 agreementPercent = if (succeeded.size == 1) 100 else 50,
                 totalLatencyMs = totalLatencyMs,
                 providerResults = results,
-                summary = "${only.provider.shortLabel} (${only.latencyMs}ms)",
+                summary = "${onlyProvider.shortLabel} (${onlyLatency}ms)",
             )
         }
 
@@ -1539,14 +1587,13 @@ object TranscriptConsensus {
         for (i in 1 until n) {
             if (scores[i] > scores[bestIdx]) bestIdx = i
         }
-        val winner = speechResults[bestIdx]
+        val (winnerProvider, _, winnerText) = speechResults[bestIdx]
         val pairAvg = if (pairCount > 0) pairSum / pairCount else 1.0
         // ROVER merge: mix correct fragments so agreement reflects per-slot support,
         // not just whole-text identity. Falls back to winner text if ROVER is empty.
         // ROVER support lifts the agreement score; finalText keeps the pivot winner's
         // original formatting (Speaker labels, parenthetical translations).
-        val roverSupport = roverMerge(speechResults.map { it.text }).second
-        val merged = winner.text
+        val roverSupport = roverMerge(speechResults.map { (_, _, text) -> text }).second
         val speechRatio = speechResults.size.toDouble() / effectiveSucceeded.size.toDouble()
         val agreementPct = (maxOf(pairAvg, roverSupport) * speechRatio * 100.0)
             .roundToInt()
@@ -1554,14 +1601,14 @@ object TranscriptConsensus {
 
         return EnsembleTranscriptionResult(
             ok = true,
-            finalText = merged,
+            finalText = winnerText,
             isNoSpeech = false,
             modeUsed = modeUsed,
-            judgeLabel = "ROVER (${winner.provider.shortLabel})",
+            judgeLabel = "ROVER (${winnerProvider.shortLabel})",
             agreementPercent = agreementPct,
             totalLatencyMs = totalLatencyMs,
             providerResults = results,
-            summary = "ROVER $agreementPct% • ${speechResults.size}/${results.size} engines • pivot: ${winner.provider.shortLabel}",
+            summary = "ROVER $agreementPct% • ${speechResults.size}/${results.size} engines • pivot: ${winnerProvider.shortLabel}",
         )
     }
 
@@ -1586,6 +1633,8 @@ object TranscriptConsensus {
         appendLine("- Use speaker labels (Speaker 1:, Speaker 2:) when multiple distinct voices are heard, keeping a close speaker near the camera separate from quieter/distant voices in another room. Never assume a quiet person laying down or resting on camera is the speaker of distant/reverberant voices from another room.")
         appendLine("- Note distinct non-speech sounds when clearly audible as 'Sound: [brief description, e.g., door knock, footsteps, alarm]'. Do NOT report steady room tone, fan noise, hum, or continuous background crickets/insect chirping as speech or repeated 'Sound: crickets' notes.")
         appendLine("- Never hallucinate or guess words from static, hum, fan noise, crickets/insect chirping, or silence. If no intelligible human speech or distinct sudden sound is audible, reply with EXACTLY: [NO_SPEECH]")
+        appendLine("- Never emit glued mixed-script tokens (e.g., Bengali letters fused to Latin letters), nonsense syllable loops, or untranslated Romanized Banglish sentences. If a faint/muffled phrase is unclear, omit that line or output [NO_SPEECH].")
+        appendLine("- Never emit a bare or incomplete 'Sound' tag without a description after the colon.")
         appendLine("- Output ONLY the transcript text or [NO_SPEECH]. No explanations, no preamble, no markdown.")
         if (adaptiveHints.isNotBlank()) {
             appendLine()
@@ -1633,7 +1682,7 @@ object TranscriptConsensus {
         } else {
             parts.add("English.")
         }
-        vocabularyTerms.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(12).forEach { term ->
+        vocabularyTerms.asSequence().map { it.trim() }.filter { it.isNotBlank() }.distinct().take(12).forEach { term ->
             parts.add(term.take(24))
         }
         recentContext.takeLast(2).forEach { line -> computedWhisperLine(line, languageMode, parts) }
@@ -1648,13 +1697,14 @@ object TranscriptConsensus {
         }
     }
 
+    @Suppress("SameParameterValue")
     private fun joinWithinCharBudget(parts: List<String>, maxChars: Int): String {
         val sb = StringBuilder()
         for (part in parts) {
             val words = part.split(Regex("\\s+")).filter { it.isNotEmpty() }
             for (word in words) {
                 val needed = if (sb.isEmpty()) word.length else word.length + 1
-                if (sb.length + needed > maxChars) return sb.toString()
+                if ((sb.length + needed) > maxChars) return sb.toString()
                 if (sb.isNotEmpty()) sb.append(' ')
                 sb.append(word)
             }
@@ -1670,7 +1720,7 @@ object TranscriptConsensus {
         hasAttachedAudio: Boolean = false,
         adaptiveHints: String = "",
     ): String = buildString {
-        appendLine("You are the Gold-Standard Speech Transcription Arbiter. Multiple independent AI speech engines listened to the SAME ambient microphone clip (${levelDb} dBFS).")
+        appendLine("You are the Gold-Standard Speech Transcription Arbiter. Multiple independent AI speech engines listened to the SAME ambient microphone clip ($levelDb dBFS).")
         if (hasAttachedAudio) {
             appendLine("The actual microphone audio clip is attached. Because the engines disagreed, listen directly to the attached audio to resolve every disagreement accurately — trust what is truly spoken in the audio over conflicting or hallucinated engine text.")
         }
@@ -1707,9 +1757,9 @@ object TranscriptConsensus {
         appendLine()
         appendLine("Engine candidates (blind — judge on audio and text merits only, never on source):")
         // Blind judging: anonymous Source labels prevent provenance bias toward any engine.
-        candidates.forEachIndexed { idx, res ->
+        candidates.forEachIndexed { idx, (_, _, text, _, _, _, isNoSpeech) ->
             val label = "Source ${'A' + idx}"
-            val body = (if (res.isNoSpeech) "[NO_SPEECH]" else res.text)
+            val body = (if (isNoSpeech) "[NO_SPEECH]" else text)
                 .replace("<", "[")
                 .replace(">", "]")
             appendLine("<candidate source=\"$label\">$body</candidate>")
@@ -1721,7 +1771,7 @@ object TranscriptConsensus {
         totalSucceeded: Int = speechResults.size,
     ): Int {
         val effectiveTotal = maxOf(totalSucceeded, speechResults.size)
-        if (effectiveTotal <= 1 || speechResults.isEmpty()) return 100
+        if ((effectiveTotal <= 1) || speechResults.isEmpty()) return 100
         val speechRatio = speechResults.size.toDouble() / effectiveTotal.toDouble()
         if (speechResults.size == 1) {
             return (speechRatio * 100.0).roundToInt().coerceIn(0, 100)
@@ -1729,7 +1779,7 @@ object TranscriptConsensus {
         var sum = 0.0
         var count = 0
         for (i in speechResults.indices) {
-            for (j in i + 1 until speechResults.size) {
+            for (j in (i + 1) until speechResults.size) {
                 sum += similarity(speechResults[i].text, speechResults[j].text)
                 count++
             }
@@ -1913,7 +1963,7 @@ object TranscriptConsensus {
 
         val pieces = ArrayList<RawPiece>(items.size)
         for (item in items) {
-            val obj = item as? Map<String, Any?> ?: continue
+            val obj = (item as? Map<String, Any?>) ?: continue
             val text = (obj["text"] as? String)
                 ?: (obj["word"] as? String)
                 ?: (obj["transcript"] as? String)
@@ -1939,8 +1989,8 @@ object TranscriptConsensus {
         if (pieces.isEmpty()) return ""
 
         // Detect whether any speaker id uses 0-based indexing (e.g., `spk:0`, `spk_0`, `SPEAKER_00`, `0`)
-        val usesZeroBasedNumbers = pieces.any { piece ->
-            val raw = piece.rawSpeaker ?: return@any false
+        val usesZeroBasedNumbers = pieces.any { (rawSpeaker) ->
+            val raw = rawSpeaker ?: return@any false
             val numMatch = EXPLICIT_SPEAKER_TAG_REGEX.matchEntire(raw)
             when {
                 raw == "0" -> true
@@ -1949,7 +1999,7 @@ object TranscriptConsensus {
             }
         }
 
-        val hasAnyKnownSpeaker = pieces.any { normalizeSpeakerTag(it.rawSpeaker, usesZeroBasedNumbers) != null }
+        val hasAnyKnownSpeaker = pieces.any { (rawSpeaker) -> normalizeSpeakerTag(rawSpeaker, usesZeroBasedNumbers) != null }
 
         val lines = ArrayList<String>()
         var currentSpeaker: String? = null
@@ -1958,7 +2008,7 @@ object TranscriptConsensus {
         fun flush() {
             val content = currentText.toString().trim()
             if (content.isNotEmpty()) {
-                if (hasAnyKnownSpeaker && currentSpeaker != null) {
+                if (hasAnyKnownSpeaker && (currentSpeaker != null)) {
                     lines.add("$currentSpeaker: $content")
                 } else {
                     lines.add(content)
@@ -1967,13 +2017,13 @@ object TranscriptConsensus {
             currentText.setLength(0)
         }
 
-        for (piece in pieces) {
-            val normalizedSpeaker = normalizeSpeakerTag(piece.rawSpeaker, usesZeroBasedNumbers)
-            if (currentText.isNotEmpty() && normalizedSpeaker != currentSpeaker) {
+        for ((rawSpeaker, text) in pieces) {
+            val normalizedSpeaker = normalizeSpeakerTag(rawSpeaker, usesZeroBasedNumbers)
+            if (currentText.isNotEmpty() && (normalizedSpeaker != currentSpeaker)) {
                 flush()
             }
             currentSpeaker = normalizedSpeaker
-            appendPieceText(currentText, piece.text)
+            appendPieceText(currentText, text)
         }
         flush()
 
@@ -1983,7 +2033,7 @@ object TranscriptConsensus {
     private fun appendPieceText(sb: StringBuilder, piece: String) {
         if (sb.isEmpty()) {
             sb.append(piece)
-        } else if (piece.isNotEmpty() && piece[0] in PUNCT_NO_LEADING_SPACE) {
+        } else if (piece.isNotEmpty() && (piece[0] in PUNCT_NO_LEADING_SPACE)) {
             sb.append(piece)
         } else {
             sb.append(' ').append(piece)
@@ -1996,7 +2046,7 @@ object TranscriptConsensus {
         if (tag.equals("unknown", ignoreCase = true) || tag.equals("unk", ignoreCase = true)) {
             return null
         }
-        if (tag.length == 1 && tag[0].isLetter()) {
+        if ((tag.length == 1) && tag[0].isLetter()) {
             val num = (tag[0].uppercaseChar() - 'A') + 1
             return "Speaker $num"
         }
@@ -2007,7 +2057,7 @@ object TranscriptConsensus {
             return "Speaker $num"
         }
         tag.toIntOrNull()?.let { n ->
-            val resolved = if (zeroBasedShift || n == 0) n + 1 else n
+            val resolved = if (zeroBasedShift || (n == 0)) n + 1 else n
             return "Speaker ${resolved.coerceAtLeast(1)}"
         }
         return tag
@@ -2015,6 +2065,6 @@ object TranscriptConsensus {
 
     private fun normalizeSpeakerNumber(digits: String, zeroBasedShift: Boolean): Int {
         val parsed = digits.toIntOrNull() ?: 1
-        return if (zeroBasedShift || parsed == 0) parsed + 1 else parsed
+        return if (zeroBasedShift || (parsed == 0)) parsed + 1 else parsed
     }
 }

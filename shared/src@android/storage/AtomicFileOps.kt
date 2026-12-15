@@ -1,6 +1,5 @@
 package com.shamim.remotemonitor.storage
 
-import android.os.Build
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -34,7 +33,7 @@ object AtomicFileOps {
             throw IOException("Refusing to write zero-length atomic payload to ${target.name}")
         }
         val parent = target.parentFile
-        if (parent != null && !parent.exists()) {
+        if ((parent != null) && !parent.exists()) {
             parent.mkdirs()
         }
         val tmp = File(parent, ".${target.name}.${tmpSeq.incrementAndGet()}.tmp")
@@ -52,7 +51,7 @@ object AtomicFileOps {
             succeeded = true
         } finally {
             if (!succeeded && tmp.exists()) {
-                runCatching { tmp.delete() }
+                runCatching { tmp.delete() }.getOrNull()
             }
         }
     }
@@ -74,40 +73,24 @@ object AtomicFileOps {
      * ever unlinking [target] before replacement succeeds.
      */
     fun atomicReplace(source: File, target: File) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            try {
-                Files.move(
-                    source.toPath(),
-                    target.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING,
-                    StandardCopyOption.ATOMIC_MOVE,
-                )
-                return
-            } catch (_: UnsupportedOperationException) {
-                // Fall through to standard REPLACE_EXISTING on filesystems without ATOMIC_MOVE.
-            } catch (_: IOException) {
-                // Retry with non-atomic REPLACE_EXISTING if cross-mount or FS quirk.
-            }
+        try {
             Files.move(
                 source.toPath(),
                 target.toPath(),
                 StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
             )
             return
+        } catch (_: UnsupportedOperationException) {
+            // Fall through to standard REPLACE_EXISTING on filesystems without ATOMIC_MOVE.
+        } catch (_: IOException) {
+            // Retry with non-atomic REPLACE_EXISTING if cross-mount or FS quirk.
         }
-        if (source.renameTo(target)) return
-        // Pre-API-26 safe backup swap: never leave target missing if rename fails.
-        val backup = File(target.parentFile, ".${target.name}.${tmpSeq.incrementAndGet()}.bak")
-        if (target.exists() && !target.renameTo(backup)) {
-            throw IOException("Could not stage backup for ${target.name}")
-        }
-        if (source.renameTo(target)) {
-            if (backup.exists()) runCatching { backup.delete() }
-            return
-        }
-        // Roll back backup if replacement failed.
-        if (backup.exists()) runCatching { backup.renameTo(target) }
-        throw IOException("Atomic rename failed: ${source.name} -> ${target.name}")
+        Files.move(
+            source.toPath(),
+            target.toPath(),
+            StandardCopyOption.REPLACE_EXISTING,
+        )
     }
 
     fun fsyncFile(file: File) {
@@ -154,10 +137,10 @@ object AtomicFileOps {
         val qDir = File(baseDir, QUARANTINE_DIR_NAME).apply { mkdirs() }
         val stamp = utcTimestamp()
         val safePrefix = artifactPrefix.replace(SAFE_NAME_REGEX, "_").take(48).ifBlank { "artifact" }
-        val baseName = "${safePrefix}_${stamp}"
+        val baseName = "${safePrefix}_$stamp"
 
         var quarantinedArtifact: File? = null
-        if (source != null && source.exists()) {
+        if ((source != null) && source.exists()) {
             val ext = source.extension.takeIf { it.isNotBlank() }?.let { ".$it" }.orEmpty()
             val dest = File(qDir, "$baseName$ext")
             runCatching { atomicReplace(source, dest) }
@@ -166,11 +149,11 @@ object AtomicFileOps {
                     val bytes = source.readBytes()
                     if (bytes.isNotEmpty()) {
                         writeBytesAtomically(dest, bytes, requireNonZero = false)
-                        runCatching { source.delete() }
+                        runCatching { source.delete() }.getOrNull()
                     }
                 }
             quarantinedArtifact = dest
-        } else if (rawBytes != null && rawBytes.isNotEmpty()) {
+        } else if ((rawBytes != null) && rawBytes.isNotEmpty()) {
             val ext = rawExtension.trimStart('.').ifBlank { "bin" }
             val dest = File(qDir, "$baseName.$ext")
             writeBytesAtomically(dest, rawBytes, requireNonZero = false)
@@ -184,7 +167,7 @@ object AtomicFileOps {
             appendLine("reason=$reason")
             appendLine("source_path=${source?.absolutePath ?: "(in-memory)"}")
             appendLine("quarantined_path=${quarantinedArtifact?.absolutePath ?: "(none)"}")
-            if (quarantinedArtifact != null && quarantinedArtifact.exists()) {
+            if ((quarantinedArtifact != null) && quarantinedArtifact.exists()) {
                 appendLine("quarantined_bytes=${quarantinedArtifact.length()}")
                 runCatching { sha256Hex(quarantinedArtifact) }.getOrNull()?.let {
                     appendLine("quarantined_sha256=$it")
@@ -201,9 +184,9 @@ object AtomicFileOps {
     private fun pruneQuarantine(qDir: File, maxFiles: Int) {
         val files = qDir.listFiles()?.filter { it.isFile } ?: return
         if (files.size <= maxFiles) return
-        files.sortedBy { it.lastModified() }
+        files.asSequence().sortedBy { it.lastModified() }
             .take(files.size - maxFiles)
-            .forEach { runCatching { it.delete() } }
+            .forEach { runCatching { it.delete() }.getOrNull() }
     }
 
     private fun utcTimestamp(): String {
