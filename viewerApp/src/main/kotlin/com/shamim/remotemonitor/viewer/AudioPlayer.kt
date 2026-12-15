@@ -13,6 +13,7 @@ import com.shamim.remotemonitor.protocol.MonitorProtocol
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.pow
 
 /**
  * Low-latency live AudioTrack player for Host ambient audio with Motion Logger's
@@ -64,7 +65,7 @@ class AudioPlayer {
     fun startPlaybackLoop() {
         val now = SystemClock.elapsedRealtime()
         val lastFail = lastTrackInitFailureElapsedMs
-        if (lastFail != 0L && now - lastFail < TRACK_INIT_RETRY_BACKOFF_MS) {
+        if ((lastFail != 0L) && (now - lastFail < TRACK_INIT_RETRY_BACKOFF_MS)) {
             return
         }
         if (!running.compareAndSet(false, true)) return
@@ -241,7 +242,7 @@ class AudioPlayer {
         val tailStart = frameCount - tailFrames
         var tailLinearSum = 0.0
         for (f in tailStart until frameCount) {
-            tailLinearSum += Math.pow(10.0, frameDbs[f] / 10.0)
+            tailLinearSum += 10.0.pow(frameDbs[f] / 10.0)
         }
         val tailDb = (10.0 * kotlin.math.log10(maxOf(tailLinearSum / tailFrames, 1e-10))).toFloat()
 

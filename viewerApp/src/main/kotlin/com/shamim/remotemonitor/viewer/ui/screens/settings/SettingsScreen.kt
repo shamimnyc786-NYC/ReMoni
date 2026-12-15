@@ -1,5 +1,4 @@
 package com.shamim.remotemonitor.viewer.ui.screens.settings
-
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -84,7 +82,6 @@ fun SettingsRoute(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     state: ViewerUiState,
@@ -100,12 +97,11 @@ fun SettingsScreen(
     onToggleHumFilter: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val ext = KonnectedThemeTokens.colors
     val hostAddr = state.connectedAddress.ifBlank { "android-device:8765" }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = ext.surfaceCanvas,
+        containerColor = KonnectedThemeTokens.colors.surfaceCanvas,
         contentColor = MaterialTheme.colorScheme.onSurface,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
@@ -126,7 +122,7 @@ fun SettingsScreen(
                     )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = ext.surfaceCanvas,
+                    containerColor = KonnectedThemeTokens.colors.surfaceCanvas,
                     scrolledContainerColor = Color(0xFF1D1B20),
                 ),
             )
@@ -149,7 +145,7 @@ fun SettingsScreen(
                 Text(
                     text = "Viewer Preferences",
                     style = MaterialTheme.typography.titleMedium,
-                    color = ext.lavenderPrimary,
+                    color = KonnectedThemeTokens.colors.lavenderPrimary,
                     modifier = Modifier.semantics { heading() },
                 )
             }
@@ -166,18 +162,17 @@ fun SettingsScreen(
                             icon = DashboardIcons.Mic,
                             title = "Audio Channels",
                             badge = if (state.audioHumFilterEnabled) "Two-way talk + Hum Filter" else "Two-way talk enabled",
-                            badgeBg = ext.successContainer,
-                            badgeFg = ext.onSuccessContainer,
+                            badgeBg = KonnectedThemeTokens.colors.successContainer,
+                            badgeFg = KonnectedThemeTokens.colors.onSuccessContainer,
                             subtitle = "Configure microphone sensitivity, AGC boost (${state.audioBoostMode.name}), and speaker output",
-                            onClick = { onToggleHumFilter(!state.audioHumFilterEnabled) },
-                        )
+                        ) { onToggleHumFilter(!state.audioHumFilterEnabled) }
                         HorizontalDivider(thickness = 1.dp, color = Color(0x9949454F))
                         SettingsNavRow(
                             icon = KonnectedIcons.Lan,
                             title = "Tailscale IP Routing",
                             badge = hostAddr,
                             badgeBg = Color(0xFF211F26),
-                            badgeFg = ext.lavenderPrimary,
+                            badgeFg = KonnectedThemeTokens.colors.lavenderPrimary,
                             subtitle = "Primary Tailscale secure connection mode (Port 8765)",
                             isMonoBadge = true,
                             onClick = onOpenHostDetails,
@@ -200,7 +195,7 @@ fun SettingsScreen(
                 Text(
                     text = "AI Engine & Watchdog",
                     style = MaterialTheme.typography.titleMedium,
-                    color = ext.tealCta,
+                    color = KonnectedThemeTokens.colors.tealCta,
                     modifier = Modifier.semantics { heading() },
                 )
             }
@@ -217,9 +212,9 @@ fun SettingsScreen(
                             icon = DashboardIcons.Subtitles,
                             title = "Transcription Engine",
                             badge = state.transcriberConfig.primaryProvider.shortLabel,
-                            badgeBg = ext.navPillActive,
-                            badgeFg = ext.navIconActive,
-                            subtitle = "FreeLLMAPI (100.85.150.91:31415), Gemini API, Local Whisper, Verbatim & VAD",
+                            badgeBg = KonnectedThemeTokens.colors.navPillActive,
+                            badgeFg = KonnectedThemeTokens.colors.navIconActive,
+                            subtitle = "FreeLLMAPI (127.0.0.1:3001), Gemini API, Local Whisper, Verbatim & VAD",
                             onClick = onOpenTranscriptionSettings,
                         )
                         HorizontalDivider(thickness = 1.dp, color = Color(0x9949454F))
@@ -280,7 +275,6 @@ private fun SettingsNavRow(
     isMonoBadge: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val ext = KonnectedThemeTokens.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -300,7 +294,7 @@ private fun SettingsNavRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = ext.lavenderPrimary,
+                tint = KonnectedThemeTokens.colors.lavenderPrimary,
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -362,7 +356,6 @@ private fun SettingsSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
     onRowClick: () -> Unit,
 ) {
-    val ext = KonnectedThemeTokens.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -382,7 +375,7 @@ private fun SettingsSwitchRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = ext.lavenderPrimary,
+                tint = KonnectedThemeTokens.colors.lavenderPrimary,
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -427,8 +420,8 @@ private fun SettingsSwitchRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = ext.onLavenderPrimary,
-                checkedTrackColor = ext.lavenderPrimary,
+                checkedThumbColor = KonnectedThemeTokens.colors.onLavenderPrimary,
+                checkedTrackColor = KonnectedThemeTokens.colors.lavenderPrimary,
                 uncheckedThumbColor = Color(0xFFCAC4D0),
                 uncheckedTrackColor = Color(0xFF36343B),
             ),

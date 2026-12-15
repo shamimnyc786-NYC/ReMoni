@@ -20,6 +20,15 @@
 -keep class com.shamim.remotemonitor.family.db.** { *; }
 -keep class app.cash.sqldelight.** { *; }
 
+# Kotlinx Serialization (@Serializable navigation routes & wire payloads)
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.AnnotationsKt
+-keepclassmembers class kotlinx.serialization.json.** { *** Companion; }
+-keepclasseswithmembers class kotlinx.serialization.json.** { kotlinx.serialization.KSerializer serializer(...); }
+-keep,includedescriptorclasses class com.shamim.remotemonitor.**$$serializer { *; }
+-keepclassmembers class com.shamim.remotemonitor.** { *** Companion; }
+-keepclasseswithmembers class com.shamim.remotemonitor.** { kotlinx.serialization.KSerializer serializer(...); }
+
 # Keep Android service/activity entrypoints referenced from manifest
 -keep class com.shamim.remotemonitor.viewer.ViewerApplication { *; }
 -keep class com.shamim.remotemonitor.viewer.ViewerMainActivity { *; }

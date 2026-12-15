@@ -299,10 +299,10 @@ class MultiProviderTranscriber(context: Context) {
      * Room database on the host device. The correction is used to learn personalized
      * Bengali/English vocabulary for future ASR hints.
      */
-    suspend fun recordCorrection(
+    fun recordCorrection(
         originalText: String,
         correctedText: String,
-        sourceRecordId: Long? = null
+        sourceRecordId: Long? = null,
     ) {
         adaptationEngine.recordCorrection(
             sourceRecordId = sourceRecordId,
@@ -347,7 +347,9 @@ class MultiProviderTranscriber(context: Context) {
     fun loadConfig(): TranscriberConfig {
         ensureVoiceprintsLoaded()
         val stored = prefs.getString(KEY_CONFIG_JSON, null)
-        val (raw, needsMigration) = SecurePrefsCipher.open(appContext, stored, AAD_TRANSCRIBER_CONFIG)
+        val cipherRes = SecurePrefsCipher.open(appContext, stored, AAD_TRANSCRIBER_CONFIG)
+        val raw = cipherRes.first
+        val needsMigration = cipherRes.second
         var loaded = if (!raw.isNullOrBlank()) {
             runCatching { parseConfigJson(raw) }
                 .onFailure { Log.w(TAG, "Failed to parse transcriber config: ${it.message}") }
@@ -435,11 +437,15 @@ class MultiProviderTranscriber(context: Context) {
                     val base = cfg.resolvedBaseUrl(id).trimEnd('/')
                     val headers = mapOf("x-goog-api-key" to cfg.apiKey.trim())
                     var activeModel = initialModel
-                    var (code, body) = httpGet("$base/v1beta/models/$activeModel", headers)
+                    val httpRes = httpGet("$base/v1beta/models/$activeModel", headers)
+                    var code = httpRes.first
+                    var body = httpRes.second
                     if (code in setOf(404, 410)) {
                         for (fallback in buildGeminiFallbackModels(activeModel, body)) {
-                            val (retryCode, retryBody) = httpGet("$base/v1beta/models/$fallback", headers)
-                            if (retryCode in 200..299) {
+                            val retryRes = httpGet("$base/v1beta/models/$fallback", headers)
+                            val retryCode = retryRes.first
+                            val retryBody = retryRes.second
+                            if (retryCode in (200..299)) {
                                 activeModel = fallback
                                 code = retryCode
                                 body = retryBody
@@ -449,7 +455,7 @@ class MultiProviderTranscriber(context: Context) {
                         }
                     }
                     val ms = SystemClock.elapsedRealtime() - started
-                    if (code in 200..299) {
+                    if (code in (200..299)) {
                         val note = if (activeModel != configuredModel) " (fallback from $configuredModel)" else ""
                         true to "OK • $activeModel reachable$note (${ms}ms)"
                     } else {
@@ -463,9 +469,11 @@ class MultiProviderTranscriber(context: Context) {
                 -> {
                     val apiBase = normalizeOpenAiBaseUrl(cfg.resolvedBaseUrl(id))
                     val headers = buildOpenAiAuthHeaders(cfg.apiKey)
-                    val (code, body) = httpGet("$apiBase/models", headers)
+                    val httpRes = httpGet("$apiBase/models", headers)
+                    val code = httpRes.first
+                    val body = httpRes.second
                     val ms = SystemClock.elapsedRealtime() - started
-                    if (code in 200..299) {
+                    if ((code in 200..299)) {
                         val count = runCatching {
                             JSONObject(body).optJSONArray("data")?.length() ?: 0
                         }.getOrDefault(0)
@@ -481,7 +489,9 @@ class MultiProviderTranscriber(context: Context) {
                     val model = cfg.resolvedModel(id)
                     var userLabel = ""
                     if (cfg.apiKey.trim().isNotBlank()) {
-                        val (whoCode, whoBody) = httpGet("https://huggingface.co/api/whoami-v2", headers)
+                        val whoRes = httpGet("https://huggingface.co/api/whoami-v2", headers)
+                        val whoCode = whoRes.first
+                        val whoBody = whoRes.second
                         if (whoCode !in 200..299) {
                             return@withContext false to "Token rejected (HTTP $whoCode): ${extractErrorMessage(whoBody)}"
                         }
@@ -492,7 +502,9 @@ class MultiProviderTranscriber(context: Context) {
                     } else {
                         "https://huggingface.co/api/models/${model.trimStart('/')}"
                     }
-                    val (code, body) = httpGet(url, headers)
+                    val getRes = httpGet(url, headers)
+                    val code = getRes.first
+                    val body = getRes.second
                     val ms = SystemClock.elapsedRealtime() - started
                     if (code in 200..299) {
                         val whoNote = if (userLabel.isNotBlank()) "@$userLabel • " else ""
@@ -556,27 +568,25 @@ class MultiProviderTranscriber(context: Context) {
         // proceed anyway (rescues quiet/far-field speech the gate might miss).
         var gateOverridden = false
         if (!gated.hasSpeechOrSound) {
-            acousticClassifier?.let { classifier ->
-                if (classifier.isAvailable()) {
-                    val features =
-                        com.shamim.remotemonitor.viewer.ml.AcousticFeatureExtractor.extract(
-                            samples = pcmSamples,
-                            sampleRate = MonitorProtocol.AUDIO_SAMPLE_RATE,
-                            targetSize = 40,
-                        )
-                    val classification = classifier.classify(features)
-                    if (classification != null && classification.isSpeech() && classification.confidence >= 0.6f) {
-                        gateOverridden = true
-                        Log.i(
-                            TAG,
-                            "Acoustic classifier overrode VAD gate: ${classification.label} (${
-                                String.format(
-                                    "%.2f",
-                                    classification.confidence
-                                )
-                            })"
-                        )
-                    }
+            if (acousticClassifier.isAvailable()) {
+                val features =
+                    com.shamim.remotemonitor.viewer.ml.AcousticFeatureExtractor.extract(
+                        samples = pcmSamples,
+                        sampleRate = MonitorProtocol.AUDIO_SAMPLE_RATE,
+                        targetSize = 40,
+                    )
+                val classification = acousticClassifier.classify(features)
+                if (classification != null && classification.isSpeech() && classification.confidence >= 0.6f) {
+                    gateOverridden = true
+                    Log.i(
+                        TAG,
+                        "Acoustic classifier overrode VAD gate: ${classification.label} (${
+                            String.format(
+                                "%.2f",
+                                classification.confidence,
+                            )
+                        })",
+                    )
                 }
             }
         }
@@ -617,9 +627,9 @@ class MultiProviderTranscriber(context: Context) {
                 emptyList()
             )
         val mergedFallbackVocab =
-            (distilledHints.topBengaliVocab + learnedBengaliVocab).distinct().take(60)
+            (distilledHints.topBengaliVocab + learnedBengaliVocab).asSequence().distinct().take(60).toList()
 
-        val (resolvedAdaptiveHints, resolvedVocabulary, resolvedWhisperPrompt) = resolveAsrHints(
+        val (adaptiveHints, vocabulary, whisperPrompt) = resolveAsrHints(
             suppliedHints = adaptiveHints,
             suppliedVocabulary = vocabularyKeywords,
             fallbackHints = DistilledHintsEngine.buildCalibrationContextXml(distilledHints, calibrationPack),
@@ -628,15 +638,14 @@ class MultiProviderTranscriber(context: Context) {
             negativeSamples = distilledHints.negativeHallucinationSamples,
             lowSnrClip = lowSnrClip,
         )
-
         val primaryClip = buildPreparedAudioClip(
             gated = gated,
             speechBoostedWav = speechBoostedWav,
             languageMode = effectiveLanguageMode,
             history = history,
-            resolvedAdaptiveHints = resolvedAdaptiveHints,
-            resolvedVocabulary = resolvedVocabulary,
-            resolvedWhisperPrompt = resolvedWhisperPrompt,
+            resolvedAdaptiveHints = adaptiveHints,
+            resolvedVocabulary = vocabulary,
+            resolvedWhisperPrompt = whisperPrompt,
             effectiveVadPeakProb = effectiveVadPeakProb,
         )
 
@@ -663,11 +672,11 @@ class MultiProviderTranscriber(context: Context) {
                     vocabularyTerms = emptyList(),
                 )
             } else {
-                val cleanHistory = history.map(String::trim).filter { it.isNotEmpty() }
+                val cleanHistory = history.asSequence().map(String::trim).filter { it.isNotEmpty() }.toList()
                 TranscriptConsensus.buildWhisperContextPrompt(
                     languageMode = failoverLanguage,
                     recentContext = cleanHistory.takeLast(3),
-                    vocabularyTerms = resolvedVocabulary.take(20),
+                    vocabularyTerms = vocabulary.take(20),
                 )
             }
             val failoverClip = buildPreparedAudioClip(
@@ -714,17 +723,21 @@ class MultiProviderTranscriber(context: Context) {
         // 4. Path A Live-Person vs. TV/Media classification + Speaker ID + Structured JSON output
         val structured = if (finalResult.ok && !finalResult.isNoSpeech && finalResult.finalText.isNotBlank()) {
             val sourceCls = AudioSourceClassifier.classify(pathARaw, MonitorProtocol.AUDIO_SAMPLE_RATE)
+            val sourceType = sourceCls.sourceType
+            val sourceConfidence = sourceCls.confidence
             val explicitSpeakers = extractExplicitSpeakerLabels(finalResult.finalText)
-            val speakerLabel = if (sourceCls.sourceType == AudioSourceType.LIVE_PERSON) {
+            val speakerLabel = if (sourceType == AudioSourceType.LIVE_PERSON) {
                 lastLivePersonPcm = pathARaw.copyOf()
-                val (match, centroidAdapted) = speakerIdentifier.identifyWithSafeAdaptation(
+                val identifyRes = speakerIdentifier.identifyWithSafeAdaptation(
                     rawSamplesPathA = pathARaw,
                     sampleRate = MonitorProtocol.AUDIO_SAMPLE_RATE,
-                    sourceType = sourceCls.sourceType,
-                    sourceConfidence = sourceCls.confidence,
+                    sourceType = sourceType,
+                    sourceConfidence = sourceConfidence,
                     vadPeakProb = effectiveVadPeakProb,
                     allowEnrolledAdaptation = explicitSpeakers.size <= 1,
                 )
+                val match = identifyRes.first
+                val centroidAdapted = identifyRes.second
                 if (centroidAdapted) {
                     persistVoiceprints()
                     onSpeakerCentroidAdapted()
@@ -1203,7 +1216,7 @@ class MultiProviderTranscriber(context: Context) {
                         // Derive finalText / isNoSpeech from the schema-validated refined segment
                         // when the judge emitted valid structured output; fall back to the
                         // plain-text cleaner result otherwise.
-                        val (finalText, isNoSpeech) = when (refined) {
+                        val textAndNoSpeech = when (refined) {
                             null -> cleaned.text to cleaned.isNoSpeech
                             else -> when (refined.origin) {
                                 TranscriptOrigin.FOREGROUND_SPEECH -> {
@@ -1216,6 +1229,8 @@ class MultiProviderTranscriber(context: Context) {
                                 else -> "[NO_SPEECH]" to true
                             }
                         }
+                        val finalText = textAndNoSpeech.first
+                        val isNoSpeech = textAndNoSpeech.second
                         val judgePreview = finalText.replace('\n', ' ').take(100)
                         Log.i(
                             TAG,
@@ -1455,7 +1470,9 @@ class MultiProviderTranscriber(context: Context) {
             }.toString()
 
             val endpoint = "$base/v1beta/interactions"
-            var (interCode, interBody) = httpPostJson(endpoint, interactionsPayload, headers)
+            val initialRes = httpPostJson(endpoint, interactionsPayload, headers)
+            var interCode = initialRes.first
+            var interBody = initialRes.second
             if (interCode == 500 || interCode == 503) {
                 delay(700.milliseconds)
                 currentCoroutineContext().ensureActive()
@@ -1533,7 +1550,9 @@ class MultiProviderTranscriber(context: Context) {
         suspend fun postModel(targetModel: String): Pair<Int, String> {
             val endpoint = "$base/v1beta/models/$targetModel:generateContent"
             val body = buildRequestBody(targetModel)
-            var (code, text) = httpPostJson(endpoint, body, headers)
+            val initial = httpPostJson(endpoint, body, headers)
+            var code = initial.first
+            var text = initial.second
             if (code == 500 || code == 503) {
                 delay(700.milliseconds)
                 currentCoroutineContext().ensureActive()
@@ -1544,12 +1563,16 @@ class MultiProviderTranscriber(context: Context) {
             return code to text
         }
 
-        var (code, text) = postModel(activeModel)
+        val postRes = postModel(activeModel)
+        var code = postRes.first
+        var text = postRes.second
         if (code == 404 || code == 410) {
             val fallbacks = buildGeminiFallbackModels(activeModel, text)
             for (fallbackModel in fallbacks) {
                 currentCoroutineContext().ensureActive()
-                val (fbCode, fbText) = postModel(fallbackModel)
+                val fbRes = postModel(fallbackModel)
+                val fbCode = fbRes.first
+                val fbText = fbRes.second
                 if (fbCode in 200..299 && fbCode != 202) {
                     Log.i(TAG, "Gemini model '$activeModel' returned HTTP $code; auto-switched to '$fallbackModel'")
                     resolvedGeminiModelOverrides[configuredModel] = fallbackModel
@@ -1608,12 +1631,14 @@ class MultiProviderTranscriber(context: Context) {
         }.toString()
 
         val sendKeywords = clip.vocabularyKeywords.isNotEmpty()
-        var (code, body) = httpPostMuseAsrMultipart(
+        val postRes = httpPostMuseAsrMultipart(
             urlStr = endpoint,
             headers = headers,
             requestJson = buildRequestJson(includeKeywords = sendKeywords),
             wavBytes = clip.cleanAsrWav,
         )
+        var code = postRes.first
+        var body = postRes.second
         if (sendKeywords && (code == 400 || code == 422)) {
             currentCoroutineContext().ensureActive()
             val retry = httpPostMuseAsrMultipart(
@@ -1714,13 +1739,15 @@ class MultiProviderTranscriber(context: Context) {
             "language" to "en-US",
             "response_format" to "json",
         )
-        val (code, body) = httpPostMultipartWav(
+        val postRes = httpPostMultipartWav(
             urlStr = endpoint,
             headers = headers,
             boundary = boundary,
             formFields = fields,
             wavBytes = clip.cleanAsrWav,
         )
+        val code = postRes.first
+        val body = postRes.second
         if (code !in 200..299 || code == 202) {
             val msg = if (code == 202) "HTTP 202: NVCF job still pending" else "HTTP $code: ${extractErrorMessage(body)}"
             return ProviderRawOutcome(ok = false, text = "", error = msg, httpCode = code, actualModel = model)
@@ -1797,13 +1824,15 @@ class MultiProviderTranscriber(context: Context) {
             put("compression_ratio_threshold", "2.2")
         }
 
-        var (code, body) = httpPostMultipartWav(
+        val initial = httpPostMultipartWav(
             urlStr = endpoint,
             headers = headers,
             boundary = boundary,
             formFields = guardedFields,
             wavBytes = clip.cleanAsrWav,
         )
+        var code = initial.first
+        var body = initial.second
         if (code == 400 || code == 422) {
             // Graceful fallback for strict OpenAI proxies that reject non-standard multipart fields
             Log.w(
@@ -1917,7 +1946,9 @@ class MultiProviderTranscriber(context: Context) {
             put("messages", messages)
         }.toString()
 
-        val (code, body) = httpPostJson(endpoint, payload, headers)
+        val postRes = httpPostJson(endpoint, payload, headers)
+        val code = postRes.first
+        val body = postRes.second
         if (code !in 200..299 || code == 202) {
             val msg = if (code == 202) "HTTP 202: async response still pending" else "HTTP $code: ${extractErrorMessage(body)}"
             return ProviderRawOutcome(ok = false, text = "", error = msg, httpCode = code, actualModel = model)
@@ -1965,7 +1996,9 @@ class MultiProviderTranscriber(context: Context) {
             )
         }.toString()
 
-        var (code, body) = httpPostJson(endpoint, guardedJson, headers)
+        val initial = httpPostJson(endpoint, guardedJson, headers)
+        var code = initial.first
+        var body = initial.second
         if (code == 400 || code == 415 || code == 422) {
             currentCoroutineContext().ensureActive()
             val fallback = httpPostBinary(endpoint, clip.cleanAsrWav, "audio/wav", headers)
@@ -2038,21 +2071,25 @@ class MultiProviderTranscriber(context: Context) {
                     }
 
                     val activeModel = resolvedGeminiModelOverrides[configuredModel] ?: configuredModel
-                    var (code, body) = httpPostJson(
+                    val postRes = httpPostJson(
                         urlStr = "$base/v1beta/models/$activeModel:generateContent",
                         jsonBody = buildJudgePayload(activeModel),
                         headers = headers,
                         readTimeoutMs = 20_000,
                     )
+                    var code = postRes.first
+                    var body = postRes.second
                     if (code == 404 || code == 410) {
                         for (fallbackModel in buildGeminiFallbackModels(activeModel, body)) {
                             currentCoroutineContext().ensureActive()
-                            val (fbCode, fbBody) = httpPostJson(
+                            val fbRes = httpPostJson(
                                 urlStr = "$base/v1beta/models/$fallbackModel:generateContent",
                                 jsonBody = buildJudgePayload(fallbackModel),
                                 headers = headers,
                                 readTimeoutMs = 20_000,
                             )
+                            val fbCode = fbRes.first
+                            val fbBody = fbRes.second
                             if (fbCode in 200..299 && fbCode != 202) {
                                 resolvedGeminiModelOverrides[configuredModel] = fallbackModel
                                 code = fbCode
@@ -2132,7 +2169,7 @@ class MultiProviderTranscriber(context: Context) {
                                     ),
                             )
                         }.toString()
-                        val (code, body) = try {
+                        val postRes = try {
                             httpPostJson(
                                 urlStr = endpoint,
                                 jsonBody = payload,
@@ -2146,6 +2183,8 @@ class MultiProviderTranscriber(context: Context) {
                             lastErr = "$judgeModel: ${e.message ?: e.javaClass.simpleName}"
                             continue
                         }
+                        val code = postRes.first
+                        val body = postRes.second
                         val okResp = code in 200..299 && code != 202
                         recordProviderOutcome(id, ok = okResp, httpCode = code)
                         if (okResp) {
@@ -2199,7 +2238,7 @@ class MultiProviderTranscriber(context: Context) {
             throw IOException(
                 "Cleartext http:// to $host is blocked by Android network security. " +
                     "Use an https:// relay, forward the router to 127.0.0.1 " +
-                    "(e.g. Tailscale Serve or adb reverse tcp:31415 tcp:31415), " +
+                    "(e.g. Tailscale Serve or adb reverse tcp:3001 tcp:3001), " +
                     "or add its Tailscale IP to res/xml/network_security_config.xml.",
             )
         }
@@ -2257,7 +2296,7 @@ class MultiProviderTranscriber(context: Context) {
                     "Cleartext http:// to $host passed the Tailscale range check but is not " +
                         "listed in res/xml/network_security_config.xml. Add it there, or reach the " +
                         "router via an https:// relay / loopback forward " +
-                        "(Tailscale Serve or adb reverse tcp:31415 tcp:31415).",
+                        "(Tailscale Serve or adb reverse tcp:3001 tcp:3001).",
                     e,
                 )
             }
@@ -2298,7 +2337,7 @@ class MultiProviderTranscriber(context: Context) {
         conn.requestMethod = "GET"
         conn.connectTimeout = 10_000
         conn.readTimeout = 10_000
-        headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+        headers.forEach { entry -> conn.setRequestProperty(entry.key, entry.value) }
         val code = conn.responseCode
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
         val text = readStreamBounded(stream)
@@ -2318,7 +2357,7 @@ class MultiProviderTranscriber(context: Context) {
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
         conn.setRequestProperty("Accept", "application/json")
-        headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+        headers.forEach { entry -> conn.setRequestProperty(entry.key, entry.value) }
         OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
             writer.write(jsonBody)
             writer.flush()
@@ -2343,7 +2382,7 @@ class MultiProviderTranscriber(context: Context) {
         conn.doOutput = true
         conn.setFixedLengthStreamingMode(payload.size)
         conn.setRequestProperty("Content-Type", contentType)
-        headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+        headers.forEach { entry -> conn.setRequestProperty(entry.key, entry.value) }
         BufferedOutputStream(conn.outputStream).use { out ->
             out.write(payload)
             out.flush()
@@ -2369,13 +2408,13 @@ class MultiProviderTranscriber(context: Context) {
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
         conn.setRequestProperty("Accept", "application/json")
-        headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+        headers.forEach { entry -> conn.setRequestProperty(entry.key, entry.value) }
         DataOutputStream(BufferedOutputStream(conn.outputStream)).use { out ->
             val crlf = "\r\n"
-            for ((name, value) in formFields) {
+            for (entry in formFields) {
                 out.writeBytes("--$boundary$crlf")
-                out.writeBytes("Content-Disposition: form-data; name=\"$name\"$crlf$crlf")
-                out.write(value.toByteArray(Charsets.UTF_8))
+                out.writeBytes("Content-Disposition: form-data; name=\"${entry.key}\"$crlf$crlf")
+                out.write(entry.value.toByteArray(Charsets.UTF_8))
                 out.writeBytes(crlf)
             }
             out.writeBytes("--$boundary$crlf")
@@ -2406,7 +2445,7 @@ class MultiProviderTranscriber(context: Context) {
         conn.readTimeout = readTimeoutMs
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-        headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+        headers.forEach { entry -> conn.setRequestProperty(entry.key, entry.value) }
         DataOutputStream(BufferedOutputStream(conn.outputStream)).use { out ->
             val crlf = "\r\n"
             out.writeBytes("--$boundary$crlf")
@@ -2853,7 +2892,7 @@ class MultiProviderTranscriber(context: Context) {
 
         internal fun normalizeOpenAiBaseUrl(raw: String): String {
             var trimmed = raw.trim().trimEnd('/')
-            if (trimmed.isBlank()) return "http://127.0.0.1:31415/v1"
+            if (trimmed.isBlank()) return "http://127.0.0.1:3001/v1"
             val endpointSuffixes = listOf("/chat/completions", "/audio/transcriptions", "/models")
             for (suffix in endpointSuffixes) {
                 if (trimmed.endsWith(suffix, ignoreCase = true)) {
