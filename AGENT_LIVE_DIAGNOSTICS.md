@@ -23,7 +23,7 @@
 - **Active Tailscale Mesh IPs**:
   - `100.80.120.118`, `100.86.150.119` (Galaxy A56 Host)
   - `100.124.29.114` (Android Emulator `sdk_gphone64_x86_64` Host)
-  - `100.85.157.74` (Galaxy S22 Ultra Viewer)
+  - `100.83.234.40` (Galaxy S22 Ultra Viewer)
   - `100.72.200.126` (Windows Workstation)
 - **MagicDNS Alias Handling**: `android-device` and `android-device.tailscale.net` automatically expand to include verified Tailscale IPv4 addresses (`100.80.120.118`, `100.86.150.119`, `100.124.29.114`).
 - **Emulator Environment Detection**: `isEmulator()` detects Android Emulator hardware (`sdk_gphone64`, `goldfish`, `ranchu`) and injects host loopbacks `100.124.29.114`, `10.0.2.2:8765`, and `127.0.0.1:8765` as high-priority candidates.
