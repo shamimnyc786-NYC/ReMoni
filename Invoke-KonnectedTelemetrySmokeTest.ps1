@@ -1,9 +1,9 @@
 function Invoke-KonnectedTelemetrySmokeTest {
     [CmdletBinding()]
     param(
-        [string]$ProjectRoot = "C:\Users\Shamim\AndroidStudioProjects\RemoteMonitor",
+        [string]$ProjectRoot = "E:\Workspaces\ReMoni",
         [string[]]$HostSerial = @("100.80.120.118:5555"),
-        [string[]]$ViewerSerial = @("192.168.1.242:5555", "100.85.157.74:5555"),
+        [string[]]$ViewerSerial = @("192.168.1.242:5555", "100.83.234.40:5555"),
         [string]$HostModel = "SM-A566B",
         [string]$ViewerModel = "SM-S908U1",
         [string]$HostPkg = "com.shamim.remotemonitor",

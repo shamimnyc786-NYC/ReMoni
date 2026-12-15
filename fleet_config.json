@@ -12,10 +12,10 @@
     "motion_logger_primary": 8769,
     "multi_window_min": 8770,
     "multi_window_max": 8779,
-    "freellmapi_gateway": 31415,
+    "freellmapi_gateway": 3001,
     "freellmapi_external": {
       "tailscale_ip": "100.72.200.126",
-      "port": 31415,
+      "port": 3001,
       "role": "external_authenticated_tailscale_service"
     },
     "openkids_relay_port": 8888
@@ -32,12 +32,12 @@
       "galaxy_s22_ultra": {
       "model": "SM-S908U1",
       "role": "viewerApp_controller",
-      "tailscale_ip": "100.85.157.74",
+      "tailscale_ip": "100.83.234.40",
       "adb_port": 5555
     },
     "freellmapi_external": {
       "tailscale_ip": "100.72.200.126",
-      "port": 31415,
+      "port": 3001,
       "role": "external_authenticated_tailscale_service"
     }
   },

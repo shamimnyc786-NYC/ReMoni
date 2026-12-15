@@ -9,12 +9,14 @@
 
 [CmdletBinding()]
 param(
-    [string]$SdkRoot = 'C:\Users\Shamim\AppData\Local\Android\Sdk'
+    [string]$SdkRoot = 'E:\Android\Sdk'
 )
+Set-StrictMode -Version Latest
+
 
 $ErrorActionPreference = 'Stop'
 
-$DeviceIps = @('100.80.120.118', '100.85.157.74', '192.168.1.242')
+$DeviceIps = @('100.80.120.118', '100.83.234.40')
 
 $adb = Join-Path $SdkRoot 'platform-tools\adb.exe'
 if (-not (Test-Path -LiteralPath $adb)) {
@@ -27,7 +29,11 @@ Write-Host "=== RemoteMonitor ADB Auto-Connect & Port 5555 Persistence ===" -For
 
 foreach ($targetIp in $DeviceIps) {
     Write-Host "Connecting to device at $($targetIp):5555..." -ForegroundColor Yellow
-    & $adb connect "$targetIp:5555"
+    $serial = "$($targetIp):5555"
+    & $adb connect $serial
+    if ((& $adb -s $serial get-state) -eq 'device' -and -not ((& $adb -s $serial reverse --list) -match ' tcp:3001 tcp:3001$')) {
+        & $adb -s $serial reverse --no-rebind tcp:3001 tcp:3001
+    }
 }
 
 Start-Sleep -Seconds 2

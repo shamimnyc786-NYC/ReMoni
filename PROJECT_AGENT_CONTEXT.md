@@ -15,7 +15,7 @@ purpose: Copy into the root of every new project folder as the agent system prom
 | Root path | `C:\Users\Shamim\AndroidStudioProjects\RemoteMonitor` |
 | Package / bundle ID | `com.shamim.remotemonitor` (Host `:androidApp`), `com.shamim.remotemonitor.viewer` (Viewer `:viewerApp`), `com.shamim.remotemonitor.shared` (`:shared`), `com.shamim.motionlog.admin` (`motion-logger/camera-apk/admin-app`) |
 | Primary language | Kotlin (Android / KMP), PowerShell 7.7+, Python 3.14 (nested `motion-logger`) |
-| Ports in use | `8765` (Host TCP stream/control), `8766` (UDP LAN discovery), `31415` (FreeLLMAPI external Tailscale gateway at `100.85.150.91:31415`), `8554` / `8769-8772` (`motion-logger` RTSP/HTTP bridge), `5554` / `5555` (ADB emulator/wireless) |
+| Ports in use | `8765` (Host TCP stream/control), `8766` (UDP LAN discovery), `3001` (FreeLLMAPI via loopback and ADB reverse), `8554` / `8769-8772` (`motion-logger` RTSP/HTTP bridge), `5554` / `5555` (ADB emulator/wireless) |
 | Owner | Shamim — sole administrator, single-user production environment |
 
 ## 2. Authority & Access Model
@@ -42,7 +42,7 @@ purpose: Copy into the root of every new project folder as the agent system prom
 
 ### 3.4 Local AI & Agent Routing
 - Ollama: `qwen2.5-coder:14b` (coding), `hermes3:8b`, `gemma:2b`.
-- FreeLLMAPI: External Tailscale service at `http://100.85.150.91:31415` (OpenAI-compatible, authenticated with `401` enforcement).
+- FreeLLMAPI: Local service at `http://127.0.0.1:3001/v1` via `adb reverse tcp:3001 tcp:3001` on Android (OpenAI-compatible, authenticated with `401` enforcement).
 - Auth Header: **`X-Motion-Token`** (enforced on state-mutating requests and `/stream_audio`, with same-origin `127.0.0.1` policy for SPA `GET` endpoints).
 
 ## 4. Execution Standards (non-negotiable)
@@ -70,8 +70,8 @@ PYTHON_VERSION=3.14
 PYTHON_BACKEND=cpu
 WHISPER_MODEL=large-v3-turbo
 DEFAULT_LLM=FreeLLMAPI
-PORTS=8765, 8766, 31415, 8554, 8769-8772, 5554, 5555
-ADB_DEVICE=emulator-5554 (widget), 100.80.120.118:5555 (Host A56), 100.85.157.74:5555 (Viewer S22 Ultra)
+PORTS=8765, 8766, 3001, 8554, 8769-8772, 5554, 5555
+ADB_DEVICE=emulator-5554 (widget), 100.80.120.118:5555 (Host A56), 100.83.234.40:5555 (Viewer S22 Ultra)
 AUTH_HEADER=X-Motion-Token
 ```
 

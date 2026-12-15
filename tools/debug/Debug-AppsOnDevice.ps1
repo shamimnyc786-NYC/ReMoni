@@ -34,7 +34,7 @@ Start-Transcript -Path $Transcript -Append | Out-Null
 
 try {
     function Resolve-AndroidSdk {
-        $candidates = @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, 'C:\Users\Shamim\AppData\Local\Android\Sdk')
+        $candidates = @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, 'E:\Android\Sdk')
         foreach ($candidate in $candidates) {
             if ([string]::IsNullOrWhiteSpace($candidate)) { continue }
             $adb = Join-Path $candidate 'platform-tools\adb.exe'

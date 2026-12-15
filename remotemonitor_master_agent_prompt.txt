@@ -69,7 +69,7 @@ Execute sequentially. Run the verification gate at the end of EVERY phase before
    - Recovery sequence per serial: `adb disconnect <serial>` -> `adb connect <serial>` -> `adb -s <serial> get-state` (must equal `device`) -> re-assert `adb -s <serial> reverse tcp:8769 tcp:8769`.
    - Mirror jittered exponential backoff and stale-heartbeat detection in `ViewerClient.kt` WebSocket/socket reconnection loops.
 2. **Non-Fatal 3-State Circuit Breaker + Quarantine Isolation:**
-   - Implement `ProviderCircuitBreaker` (`CLOSED` -> `OPEN` for cooldown `T` -> `HALF_OPEN` single probe) for `FreeLLMAPI` (`127.0.0.1:31415`), Ollama, and cloud fallback providers. Trip on consecutive `401`/`429`/`5xx`/timeout failures and fail over gracefully without terminating the host process.
+   - Implement `ProviderCircuitBreaker` (`CLOSED` -> `OPEN` for cooldown `T` -> `HALF_OPEN` single probe) for `FreeLLMAPI` (`127.0.0.1:3001`), Ollama, and cloud fallback providers. Trip on consecutive `401`/`429`/`5xx`/timeout failures and fail over gracefully without terminating the host process.
    - Quarantine unprocessable media/audio segments into `motion-logger/failed_healed/` alongside a paired `<stem>_YYYYMMDD_HHMMSS_diagnostic.txt` capturing full stderr/context.
 3. **True Atomic Snapshot Persistence:**
    - Keep SQLite WAL (`EventJournal`) as the live append ledger. Do NOT rewrite `events.jsonl` atomically on every single line append.
@@ -82,7 +82,7 @@ Execute sequentially. Run the verification gate at the end of EVERY phase before
    - Ensure `motion-logger` (`8769`), multi-window port pool (`8770-8779`), and `camera_bridge.py` bind strictly to `127.0.0.1` (reached from Android via `adb reverse`) or explicitly configured Tailscale IP (`100.x.y.z`) from `fleet_config.json`—NEVER unauthenticated `0.0.0.0`.
    - Enforce `X-Remoni-Token` validation (loaded from `motion-logger/.env`) on all HTTP API and WebSocket upgrade routes.
 2. **Centralize Fleet Configuration:**
-   - Wire Python, JS/HTML (`index.html`, `transcriber.html`), and Android/Gradle config loaders to consume `fleet_config.json` as the single source of truth for ports (`8769`, `8770-8779`, `31415`) and Tailscale endpoints.
+   - Wire Python, JS/HTML (`index.html`, `transcriber.html`), and Android/Gradle config loaders to consume `fleet_config.json` as the single source of truth for ports (`8769`, `8770-8779`, `3001`) and Tailscale endpoints.
 3. **Forensic WAV -> Lossless FLAC Archival Worker:**
    - Add a background retention/archival module for closed forensic `.wav` files:
      - Compress closed segments older than 24h to lossless `.flac` via FFmpeg/soundfile, verify SHA-256 and non-zero integrity before removing the source `.wav`.

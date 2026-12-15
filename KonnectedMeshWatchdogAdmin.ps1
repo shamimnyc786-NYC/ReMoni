@@ -8,8 +8,8 @@
 #Requires -Version 5.1
 [CmdletBinding()]
 param(
-    [string]$WorkspaceRoot = "C:\Users\Shamim\AndroidStudioProjects\RemoteMonitor",
-    [string[]]$Targets = @("100.85.157.74:5555", "100.80.120.118:5555"),
+    [string]$WorkspaceRoot = "E:\Workspaces\ReMoni",
+    [string[]]$Targets = @("100.83.234.40:5555", "100.80.120.118:5555"),
     [string]$SoleHostIp = "100.80.120.118",
     [int]$IntervalSeconds = 20,
     [switch]$Headless

@@ -58,13 +58,13 @@ State explicitly: **did any edit occur after this check?** (Yes/No)
 - Confirm `adb kill-server` was NOT called.
 - ADB fleet:
   ```powershell
-  C:\Users\Shamim\AppData\Local\Android\Sdk\platform-tools\adb.exe devices -l
-  C:\Users\Shamim\AppData\Local\Android\Sdk\platform-tools\adb.exe -s <serial> reverse --list
+  adb devices -l
+  adb -s <serial> reverse --list
   ```
 - Port health:
   ```powershell
   curl -s -o /dev/null -w "HTTP %{http_code}" --max-time 2 http://127.0.0.1:8769/api/status   # expect 200
-  curl -s -o /dev/null -w "HTTP %{http_code}" --max-time 2 http://127.0.0.1:31415/v1/models      # expect 401 (auth-protected)
+  curl -s -o /dev/null -w "HTTP %{http_code}" --max-time 2 http://127.0.0.1:3001/v1/models      # expect 401 (auth-protected)
   ```
 - Background processes: check `tasklist` for stray `python.exe` / `java.exe` / `adb.exe` (Gradle daemons are expected).
 

@@ -1,6 +1,6 @@
 param(
     [string]$A56TailscaleIp = "100.80.120.118",
-    [string]$S22TailscaleIp = "100.85.157.74",
+    [string]$S22TailscaleIp = "100.83.234.40",
     [string]$S22LanIp = "192.168.1.242",
     [int]$StreamPort = 8765,
     [int]$TcpipPort = 5555,
@@ -11,6 +11,8 @@ param(
     [switch]$ResetPromoted,
     [switch]$FixAvdBoot
 )
+Set-StrictMode -Version Latest
+
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $stateDir = Join-Path $scriptDir "state"
