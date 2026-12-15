@@ -229,7 +229,7 @@ internal fun ViewerScreen(
     val configuration = LocalConfiguration.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val client = remember(context) { ViewerClient.getInstance(context) }
-    val state by client.uiState.collectAsState()
+    val state by client.uiState.collectAsStateWithLifecycle()
     var selectedTab by remember { mutableStateOf(initialTab) }
     var showDetailedTelemetry by remember { mutableStateOf(!allowInnerStitchDashboard) }
     var showManagementSheet by remember { mutableStateOf(false) }
@@ -1305,11 +1305,20 @@ private fun TelemetryTab(
         }
     }
 
-    val ageSec = if (state.lastTelemetryReceivedMs > 0L) {
-        ((nowMs - state.lastTelemetryReceivedMs) / 1000L).coerceAtLeast(0L)
-    } else {
-        null
+    val freshness = remember(
+        nowMs,
+        state.connectionStatus,
+        state.isReconnecting,
+        state.lastTelemetryReceivedMs,
+        state.hostHealthTelemetry,
+        state.telemetry,
+        state.realTimeTransportState,
+        state.activePeerIp,
+        state.connectedAddress,
+    ) {
+        state.telemetryFreshness(nowMs)
     }
+    val ageSec = if (freshness.ageMs >= 0L) (freshness.ageMs / 1000L) else null
 
     Column(
         modifier = Modifier
@@ -1337,14 +1346,24 @@ private fun TelemetryTab(
                     modifier = Modifier.semantics { heading() },
                 )
                 val statusBits = buildList {
+                    add(freshness.transportModeLabel)
                     state.lastPingMs?.let { add("RTT $it ms") }
-                    ageSec?.let { add(if (it <= 1L) "Live" else "Updated ${it}s ago") }
+                    ageSec?.let {
+                        add(
+                            when {
+                                freshness.isStale -> "STALE (${it}s ago)"
+                                it <= 1L -> "Live"
+                                else -> "Updated ${it}s ago"
+                            },
+                        )
+                    }
+                    add(freshness.batteryThermalSummary)
                 }.joinToString(" • ")
                 if (statusBits.isNotBlank()) {
                     Text(
                         text = statusBits,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (ageSec != null && ageSec > 5L) {
+                        color = if (freshness.isStale) {
                             MaterialTheme.colorScheme.error
                         } else {
                             MaterialTheme.colorScheme.primary
@@ -1865,8 +1884,19 @@ private fun AudioTab(
         }
 
         // Gold-Standard Multi-Provider AI Audio Transcriber (Google + FreeLLMAPI + HuggingFace + NVIDIA)
+        val transcriberCardState = remember(
+            state.transcriberConfig,
+            state.isTranscribing,
+            state.continuousTranscribe,
+            state.latestTranscript,
+            state.lastTranscriptionResult,
+            state.testingProvider,
+            state.providerTestStatuses,
+        ) {
+            TranscriberCardUiState.fromViewerState(state)
+        }
         GoldStandardTranscriberCard(
-            state = state,
+            state = transcriberCardState,
             micLive = micLive,
             onCombineModeChange = onCombineModeChange,
             onToggleProviderChip = onToggleProviderChip,

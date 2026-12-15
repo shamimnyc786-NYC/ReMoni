@@ -11,6 +11,7 @@ import android.util.Base64
 import android.util.Log
 import androidx.core.content.edit
 import com.shamim.remotemonitor.analysis.AudioDsp
+import com.shamim.remotemonitor.analysis.AudioProximityClassifier
 import com.shamim.remotemonitor.analysis.AudioSourceClassifier
 import com.shamim.remotemonitor.analysis.AudioSourceType
 import com.shamim.remotemonitor.analysis.AudioSpeechGate
@@ -28,6 +29,8 @@ import com.shamim.remotemonitor.analysis.TranscriptCleaner
 import com.shamim.remotemonitor.analysis.TranscriptConsensus
 import com.shamim.remotemonitor.analysis.TranscriptLanguageMode
 import com.shamim.remotemonitor.analysis.TranscriptOrigin
+import com.shamim.remotemonitor.analysis.TranscriptQualityClassifier
+import com.shamim.remotemonitor.analysis.TranscriptQualityFlag
 import com.shamim.remotemonitor.analysis.TranscriptionCombineMode
 import com.shamim.remotemonitor.analysis.TrimmedSpeechClip
 import com.shamim.remotemonitor.protocol.MonitorProtocol
@@ -60,6 +63,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 
+@androidx.compose.runtime.Immutable
 data class ProviderEndpointConfig(
     val enabled: Boolean = false,
     val apiKey: String = "",
@@ -90,6 +94,7 @@ data class ProviderEndpointConfig(
     }
 }
 
+@androidx.compose.runtime.Immutable
 data class TranscriberConfig(
     val combineMode: TranscriptionCombineMode = TranscriptionCombineMode.FAILOVER,
     val primaryProvider: TranscriberProviderId = TranscriberProviderId.GOOGLE_GEMINI,
@@ -652,33 +657,32 @@ class MultiProviderTranscriber(context: Context) {
         // 3. Execute according to selected combine mode — Bengali is the primary language.
         val primaryResult = runCombineMode(config, ready, primaryClip, history, totalStart)
 
-        // English ASR failover: if Bengali returned nothing usable but VAD detected speech,
-        // retry the same audio with English so captions never go blank on non-Bengali speech.
+        // English ASR failover: ONLY fail over to the opposite language when primary ASR returned
+        // nothing usable on a clear, high-SNR speech clip (!lowSnrClip && >= -38 dBFS && VAD >= 0.55f).
+        // Gating out low-SNR clips prevents quiet ambient noise (footsteps, knocks, fan hum) from
+        // triggering English/Banglish fallback hallucinations in BENGALI_ONLY mode.
         val primaryUsable =
             primaryResult.ok && !primaryResult.isNoSpeech && primaryResult.finalText.isNotBlank()
         var finalResult = primaryResult
-        if (!primaryUsable && gated.hasSpeechOrSound) {
-            // Fail over to the opposite language so captions never go blank on non-primary speech.
+        var usedLanguageFailover = false
+        val allowOppositeLanguageFailover = !primaryUsable &&
+            gated.hasSpeechOrSound &&
+            !lowSnrClip &&
+            gated.speechBandRmsDb >= AudioDsp.AMBIENT_ALERT_DB &&
+            effectiveVadPeakProb >= 0.55f
+        if (allowOppositeLanguageFailover) {
             val failoverLanguage =
                 if (effectiveLanguageMode == TranscriptLanguageMode.BENGALI_ONLY) {
                     TranscriptLanguageMode.ENGLISH
                 } else {
                     TranscriptLanguageMode.BENGALI_ONLY
                 }
-            val failoverResolvedWhisperPrompt = if (lowSnrClip) {
-                TranscriptConsensus.buildWhisperContextPrompt(
-                    languageMode = failoverLanguage,
-                    recentContext = emptyList(),
-                    vocabularyTerms = emptyList(),
-                )
-            } else {
-                val cleanHistory = history.asSequence().map(String::trim).filter { it.isNotEmpty() }.toList()
-                TranscriptConsensus.buildWhisperContextPrompt(
-                    languageMode = failoverLanguage,
-                    recentContext = cleanHistory.takeLast(3),
-                    vocabularyTerms = vocabulary.take(20),
-                )
-            }
+            val cleanHistory = history.asSequence().map(String::trim).filter { it.isNotEmpty() }.toList()
+            val failoverResolvedWhisperPrompt = TranscriptConsensus.buildWhisperContextPrompt(
+                languageMode = failoverLanguage,
+                recentContext = cleanHistory.takeLast(3),
+                vocabularyTerms = vocabulary.take(20),
+            )
             val failoverClip = buildPreparedAudioClip(
                 gated = gated,
                 speechBoostedWav = speechBoostedWav,
@@ -697,6 +701,7 @@ class MultiProviderTranscriber(context: Context) {
             )
             val failoverResult = runCombineMode(config, ready, failoverClip, history, totalStart)
             if (failoverResult.ok && !failoverResult.isNoSpeech && failoverResult.finalText.isNotBlank()) {
+                usedLanguageFailover = true
                 finalResult = failoverResult.copy(
                     modeUsed = primaryResult.modeUsed,
                     summary = "${failoverLanguage.label} failover • ${failoverResult.summary}",
@@ -716,15 +721,42 @@ class MultiProviderTranscriber(context: Context) {
         // 3b. Guarantee an English translation for the under-video caption: Bengali-only
         // single-engine outputs (Whisper / Muse / Parakeet) need an LLM judge translation,
         // appended as "(English)". When the primary language is already English, skip this.
-        if (effectiveLanguageMode == TranscriptLanguageMode.BENGALI_ONLY) {
+        if (effectiveLanguageMode == TranscriptLanguageMode.BENGALI_ONLY && !usedLanguageFailover) {
             finalResult = ensureEnglishTranslation(config, finalResult)
         }
 
-        // 4. Path A Live-Person vs. TV/Media classification + Speaker ID + Structured JSON output
+        // Strip any dangling empty Sound/Speaker tail lines before classification & persistence.
+        val sanitizedFinalText = if (finalResult.ok && !finalResult.isNoSpeech) {
+            TranscriptCleaner.stripDanglingTagLines(finalResult.finalText)
+        } else {
+            finalResult.finalText
+        }
+        if (finalResult.ok && !finalResult.isNoSpeech && sanitizedFinalText.isBlank()) {
+            finalResult = finalResult.copy(finalText = "[NO_SPEECH]", isNoSpeech = true)
+        } else if (sanitizedFinalText != finalResult.finalText) {
+            finalResult = finalResult.copy(finalText = sanitizedFinalText)
+        }
+
+        val resolvedAvgDbfs = if (gated.speechBandRmsDb.isFinite()) gated.speechBandRmsDb else gated.originalRmsDb
+        val proximityEstimate = AudioProximityClassifier.classify(pathARaw, MonitorProtocol.AUDIO_SAMPLE_RATE)
+
+        // 4. Path A Live-Person vs. TV/Media classification + Speaker ID + Quality Flag + Structured JSON output
+        var resolvedQualityFlag = TranscriptQualityFlag.VERIFIED
+        var resolvedRoomSource = proximityEstimate.proximity.wireValue
         val structured = if (finalResult.ok && !finalResult.isNoSpeech && finalResult.finalText.isNotBlank()) {
             val sourceCls = AudioSourceClassifier.classify(pathARaw, MonitorProtocol.AUDIO_SAMPLE_RATE)
             val sourceType = sourceCls.sourceType
             val sourceConfidence = sourceCls.confidence
+            resolvedRoomSource = "${proximityEstimate.proximity.wireValue}:${sourceType.wireValue}"
+            resolvedQualityFlag = TranscriptQualityClassifier.classify(
+                text = finalResult.finalText,
+                languageMode = effectiveLanguageMode,
+                avgDbfs = resolvedAvgDbfs,
+                vadPeakProb = effectiveVadPeakProb,
+                agreementPercent = finalResult.agreementPercent,
+                providerCount = finalResult.providerResults.count { it.ok },
+                usedLanguageFailover = usedLanguageFailover,
+            )
             val explicitSpeakers = extractExplicitSpeakerLabels(finalResult.finalText)
             val speakerLabel = if (sourceType == AudioSourceType.LIVE_PERSON) {
                 lastLivePersonPcm = pathARaw.copyOf()
@@ -761,6 +793,9 @@ class MultiProviderTranscriber(context: Context) {
                 rawRmsDb = gated.originalRmsDb,
                 origin = finalResult.refinedSegment?.origin ?: TranscriptOrigin.FOREGROUND_SPEECH,
                 speakerHint = finalResult.refinedSegment?.speakerHint ?: "UNKNOWN",
+                qualityFlag = resolvedQualityFlag,
+                avgDbfs = resolvedAvgDbfs,
+                roomSource = resolvedRoomSource,
             )
         } else {
             null
@@ -769,6 +804,9 @@ class MultiProviderTranscriber(context: Context) {
         finalResult = finalResult.copy(
             acousticNotes = buildAcousticNotes(gated, finalResult.providerResults),
             structuredEvent = structured,
+            qualityFlag = resolvedQualityFlag,
+            avgDbfs = resolvedAvgDbfs,
+            roomSource = resolvedRoomSource,
         )
         if (finalResult.ok && !finalResult.isNoSpeech) {
             val transcriptLanguageMode = if (finalResult.summary.contains("English failover", ignoreCase = true)) {
@@ -973,6 +1011,17 @@ class MultiProviderTranscriber(context: Context) {
                         providerResults = listOf(res),
                         summary = "${target.shortLabel} (${res.latencyMs}ms)",
                     )
+                } else if (ready.size > 1) {
+                    // Resilient fallback: if primary timed out, hit HTTP 429/5xx, or is in circuit cooldown,
+                    // cascade across remaining ready providers so live playback/captions never stall.
+                    val fallback = runFailoverCascade(
+                        config = config,
+                        ready = ready.drop(1),
+                        clip = clip,
+                        totalStart = totalStart,
+                        priorAttempts = listOf(res),
+                    )
+                    fallback.copy(modeUsed = TranscriptionCombineMode.SINGLE)
                 } else {
                     EnsembleTranscriptionResult(
                         ok = false,
@@ -1013,13 +1062,15 @@ class MultiProviderTranscriber(context: Context) {
         ready: List<TranscriberProviderId>,
         clip: PreparedAudioClip,
         totalStart: Long,
+        priorAttempts: List<ProviderTranscriptResult> = emptyList(),
     ): EnsembleTranscriptionResult {
         val now = SystemClock.elapsedRealtime()
         val ordered = ready.sortedBy { id ->
             val coolUntil = cooldownUntilMs[id] ?: 0L
             if (coolUntil > now) 1 else 0
         }
-        val attempts = ArrayList<ProviderTranscriptResult>()
+        val attempts = ArrayList<ProviderTranscriptResult>(priorAttempts.size + ordered.size)
+        attempts.addAll(priorAttempts)
         for (id in ordered) {
             val cfg = config.provider(id)
             val coolUntil = cooldownUntilMs[id] ?: 0L
@@ -1167,7 +1218,7 @@ class MultiProviderTranscriber(context: Context) {
             if (judgeCandidates.isNotEmpty()) {
                 val textFusionPrompt = TranscriptConsensus.buildGoldFusionPrompt(
                     candidates = succeeded,
-                    languageMode = TranscriptLanguageMode.BENGALI_ONLY,
+                    languageMode = clip.languageMode,
                     levelDb = clip.rmsDb,
                     recentContext = history,
                     hasAttachedAudio = false,
@@ -1176,7 +1227,7 @@ class MultiProviderTranscriber(context: Context) {
                 val audioFusionPrompt by lazy {
                     TranscriptConsensus.buildGoldFusionPrompt(
                         candidates = succeeded,
-                        languageMode = TranscriptLanguageMode.BENGALI_ONLY,
+                        languageMode = clip.languageMode,
                         levelDb = clip.rmsDb,
                         recentContext = history,
                         hasAttachedAudio = true,
@@ -1196,9 +1247,15 @@ class MultiProviderTranscriber(context: Context) {
                             inlineAudioBase64 = if (attachAudioForDisagreement) clip.enhancedWavBase64 else null,
                         )
                     }
+                    if (judgeRes == null) {
+                        recordProviderOutcome(judgeId, ok = false, httpCode = 504)
+                    }
                     if (attachAudioForDisagreement && (judgeRes == null || !judgeRes.first)) {
                         judgeRes = withTimeoutOrNull(JUDGE_TIMEOUT_MS.milliseconds) {
                             callTextFusionJudge(judgeId, judgeCfg, textFusionPrompt, inlineAudioBase64 = null)
+                        }
+                        if (judgeRes == null) {
+                            recordProviderOutcome(judgeId, ok = false, httpCode = 504)
                         }
                     }
                     val judgeMs = SystemClock.elapsedRealtime() - judgeStart
@@ -1209,7 +1266,7 @@ class MultiProviderTranscriber(context: Context) {
                         val cleaned = TranscriptCleaner.clean(
                             rawText = judgeRes.second,
                             clipRmsDb = clip.rmsDb,
-                            languageMode = TranscriptLanguageMode.BENGALI_ONLY,
+                            languageMode = clip.languageMode,
                             recentContext = history,
                             vadPeakProb = clip.vadPeakProb,
                         )
@@ -1340,6 +1397,9 @@ class MultiProviderTranscriber(context: Context) {
                 val cooldownMs = (BASE_CIRCUIT_COOLDOWN_MS * (1L shl exponent)).coerceAtMost(MAX_CIRCUIT_COOLDOWN_MS)
                 cooldownUntilMs[id] = now + cooldownMs
                 Log.w(TAG, "${id.shortLabel} circuit opened for ${cooldownMs / 1000}s after $fails consecutive failures (HTTP $httpCode)")
+            }
+            httpCode in 500..599 -> {
+                cooldownUntilMs[id] = maxOf(cooldownUntilMs[id] ?: 0L, now + SERVER_ERROR_COOLDOWN_MS)
             }
         }
     }
@@ -1752,6 +1812,9 @@ class MultiProviderTranscriber(context: Context) {
             val msg = if (code == 202) "HTTP 202: NVCF job still pending" else "HTTP $code: ${extractErrorMessage(body)}"
             return ProviderRawOutcome(ok = false, text = "", error = msg, httpCode = code, actualModel = model)
         }
+        if (body.isBlank()) {
+            return ProviderRawOutcome(ok = false, text = "", error = "Empty NVCF ASR response body", httpCode = code, actualModel = model)
+        }
         val text = runCatching {
             JSONObject(body).optString("text", "").trim()
         }.getOrElse { body.trim() }
@@ -1851,6 +1914,9 @@ class MultiProviderTranscriber(context: Context) {
         }
         if (code !in 200..299) {
             return ProviderRawOutcome(ok = false, text = "", error = "HTTP $code: ${extractErrorMessage(body)}", httpCode = code, actualModel = model)
+        }
+        if (body.isBlank()) {
+            return ProviderRawOutcome(ok = false, text = "", error = "Empty Whisper response body", httpCode = code, actualModel = model)
         }
         val text = parseWhisperVerboseJson(
             body = body,
@@ -2011,12 +2077,16 @@ class MultiProviderTranscriber(context: Context) {
                 (est * 1000.0).toLong().coerceIn(1_200L, 4_500L)
             }.getOrDefault(2_500L)
             delay(waitMs.milliseconds)
+            currentCoroutineContext().ensureActive()
             val retry = httpPostBinary(endpoint, clip.cleanAsrWav, "audio/wav", headers)
             code = retry.first
             body = retry.second
         }
         if (code !in 200..299) {
             return ProviderRawOutcome(ok = false, text = "", error = "HTTP $code: ${extractErrorMessage(body)}", httpCode = code, actualModel = model)
+        }
+        if (body.isBlank()) {
+            return ProviderRawOutcome(ok = false, text = "", error = "Empty HuggingFace ASR response body", httpCode = code, actualModel = model)
         }
         val text = extractHuggingFaceText(body)
         return ProviderRawOutcome(ok = true, text = text, error = "", httpCode = code, actualModel = model)
@@ -2206,6 +2276,7 @@ class MultiProviderTranscriber(context: Context) {
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
+            recordProviderOutcome(id, ok = false, httpCode = 504)
             false to (e.message ?: e.javaClass.simpleName)
         }
     }
@@ -2271,7 +2342,7 @@ class MultiProviderTranscriber(context: Context) {
     private suspend fun executeCancellableHttp(
         urlStr: String,
         block: (HttpURLConnection) -> Pair<Int, String>,
-    ): Pair<Int, String> {
+    ): Pair<Int, String> = withContext(Dispatchers.IO) {
         val ctx = currentCoroutineContext()
         ctx.ensureActive()
         val conn = openHttpConnection(urlStr)
@@ -2281,7 +2352,7 @@ class MultiProviderTranscriber(context: Context) {
                 runCatching { conn.disconnect() }
             }
         }
-        return try {
+        try {
             val result = block(conn)
             ctx.ensureActive()
             result
@@ -2303,6 +2374,8 @@ class MultiProviderTranscriber(context: Context) {
             throw e
         } finally {
             handle?.dispose()
+            runCatching { conn.inputStream?.close() }
+            runCatching { conn.errorStream?.close() }
             runCatching { conn.disconnect() }
         }
     }
@@ -2717,6 +2790,7 @@ class MultiProviderTranscriber(context: Context) {
         private const val NVCF_POLL_SECONDS = "25"
         private const val MAX_HTTP_RESPONSE_BYTES = 2 * 1024 * 1024
         private const val RATE_LIMIT_COOLDOWN_MS = 25_000L
+        private const val SERVER_ERROR_COOLDOWN_MS = 12_000L
         private const val AUTH_FAILURE_COOLDOWN_MS = 300_000L
         private const val QUOTA_EXHAUSTED_COOLDOWN_MS = 600_000L
         private const val CIRCUIT_BREAKER_THRESHOLD = 3

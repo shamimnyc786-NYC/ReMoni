@@ -141,6 +141,13 @@ enum class TranscriptLanguageMode(
     }
 }
 
+enum class TranscriptQualityFlag {
+    VERIFIED,
+    LOW_CONFIDENCE,
+    SUSPECTED_FALLBACK,
+    GARBLED,
+}
+
 data class ProviderTranscriptResult(
     val provider: TranscriberProviderId,
     val ok: Boolean,
@@ -166,6 +173,9 @@ data class EnsembleTranscriptionResult(
     val structuredEvent: StructuredTranscriptEvent? = null,
     /** The schema-validated refined segment produced by the Gold Fusion judge (origin, speaker_hint, bn_verbatim, en_translation, ...). */
     val refinedSegment: RefinedTranscriptSegment? = null,
+    val qualityFlag: TranscriptQualityFlag = TranscriptQualityFlag.VERIFIED,
+    val avgDbfs: Float = AudioDsp.SILENCE_DB,
+    val roomSource: String = "",
 )
 
 class TrimmedSpeechClip(
@@ -368,20 +378,38 @@ object AudioSpeechGate {
         var firstActive = -1
         var lastActive = -1
         var activeCount = 0
+        var curContiguousActive = 0
+        var maxContiguousActive = 0
+        var maxFrameDb = AudioDsp.SILENCE_DB
         for (f in 0 until frameCount) {
+            if (frameDbs[f] > maxFrameDb) maxFrameDb = frameDbs[f]
             if (frameDbs[f] >= activeThresholdDb) {
                 activeCount++
+                curContiguousActive++
+                if (curContiguousActive > maxContiguousActive) {
+                    maxContiguousActive = curContiguousActive
+                }
                 if (firstActive == -1) firstActive = f
                 lastActive = f
+            } else {
+                curContiguousActive = 0
             }
         }
+
+        // Gate isolated quiet impulsive knocks/taps/footsteps (< -38 dBFS, <= 60ms contiguous run,
+        // < 120ms total active frames) so Whisper/ASR never hallucinates speech on soft ambient thuds,
+        // while preserving sustained faint whispers (>= 80ms) and loud impacts (>= -38 dBFS).
+        val isQuietImpulsiveNoise = (frameCount >= 10) &&
+            (maxFrameDb < AudioDsp.AMBIENT_ALERT_DB) &&
+            (maxContiguousActive in 1..3) &&
+            (activeCount < 6)
 
         val activeRatio = if (frameCount > 0) activeCount.toFloat() / frameCount.toFloat() else 0f
         val hasModulatedSpeech = (speechBandDb >= AudioDsp.QUIET_SPEECH_GATE_DB) &&
             ((activeCount >= 2) || (dynamicRangeDb >= 5.0f))
         val hasLoudAlert = speechBandDb >= AudioDsp.AMBIENT_ALERT_DB
         val hasActivity =
-            !isSteadyBroadbandNoise && !isCricketOnlyNoise && (hasModulatedSpeech || hasLoudAlert)
+            !isSteadyBroadbandNoise && !isCricketOnlyNoise && !isQuietImpulsiveNoise && (hasModulatedSpeech || hasLoudAlert)
 
         if (!hasActivity) {
             return TrimmedSpeechClip(
@@ -787,23 +815,59 @@ object TranscriptCleaner {
         "শুধু বাংলা",
     )
 
-    // REMONI_BENGALI_HARDENING_V1
-    private val DANGLING_TAG_REGEX = Regex("(?i)^\\s*(?:sound|noise|speaker\\s*\\d*)\\s*:?\\s*$")
-    private val MIXED_SCRIPT_TOKEN_REGEX = Regex("[\\u0980-\\u09FF][A-Za-z]|[A-Za-z][\\u0980-\\u09FF]")
-    private val BENGALI_STUTTER_LOOP_REGEX = Regex("([\\u0980-\\u09FF]{2,3})\\1{2,}")
-    private val KNOWN_GIBBERISH_REGEX = Regex("(?i)\\b(?:feedrel|gergor|garbun|chason|sisisi)\\b")
-    private val ROMAN_BANGLISH_MARKER_REGEX = Regex(
-        "(?i)\\b(?:amar|tumi|kotha|ekta|dosh|ami|niye|thakay|bharadi|kuchhi|bolcho|korte|hobe|keno|bhalo|chilo)\\b",
+    // REMONI_BENGALI_HARDENING_V2
+    internal val DANGLING_TAG_REGEX = Regex("(?i)^\\s*(?:sound|noise|speaker(?:\\s*\\d+)?)\\s*[:=\\-]?\\s*$")
+    internal val MIXED_SCRIPT_TOKEN_REGEX =
+        Regex("[\\u0980-\\u09FF][\\u200C\\u200D]*[A-Za-z]|[A-Za-z][\\u200C\\u200D]*[\\u0980-\\u09FF]")
+    internal val BENGALI_STUTTER_LOOP_REGEX = Regex("([\\u0980-\\u09FF]{1,4})\\1{2,}")
+    internal val KNOWN_GIBBERISH_REGEX = Regex("(?i)\\b(?:feedrel|gergor|garbun|chason|sisisi)\\b")
+    internal val ROMAN_BANGLISH_MARKER_REGEX = Regex(
+        "(?i)\\b(?:amar|tumi|kotha|ekta|dosh|ami|niye|thakay|bharadi|kuchhi|bolcho|korte|hobe|keno|bhalo|chilo|korbo|korchi|achhe|achen|ekhane|okhane|kothay|kichu|tomar|apni|apnar|amader|hocche|ashchi|jachhi)\\b",
     )
     private val SPEAKER_PREFIX_STRIP_REGEX = Regex("(?i)^\\s*speaker\\s*\\d*\\s*:\\s*")
     private val SOUND_PREFIX_CHECK_REGEX = Regex("(?i)^\\s*(?:sound|noise)\\s*[:=]\\s*\\S+")
+
+    internal fun stripDanglingTagLines(input: String): String {
+        if (input.isBlank()) return ""
+        return TranscriptConsensus.normalizeStructuredLines(input)
+            .filterNot { line -> DANGLING_TAG_REGEX.matches(line) }
+            .joinToString("\n")
+            .trim()
+    }
+
+    internal fun isRomanizedBanglishWall(
+        lineBody: String,
+        languageMode: TranscriptLanguageMode,
+    ): Boolean {
+        if (languageMode != TranscriptLanguageMode.BENGALI_ONLY) return false
+        val primaryOnly = lineBody.replace(PAREN_BLOCK_REGEX, " ").trim()
+        val primaryBanglishHits = ROMAN_BANGLISH_MARKER_REGEX.findAll(primaryOnly).count()
+        val hasBengaliInPrimary = primaryOnly.any { ch -> ch in '\u0980'..'\u09FF' }
+        if (!hasBengaliInPrimary && primaryOnly.length >= 12 && primaryBanglishHits >= 2) {
+            return true
+        }
+        // Even if 1 stray Bengali char leaked, a heavy Romanized Banglish wall (>= 3 markers, more Latin than Bengali) is invalid.
+        val bengaliCount = primaryOnly.count { ch -> ch in '\u0980'..'\u09FF' }
+        val latinCount = primaryOnly.count { ch -> ch in 'A'..'Z' || ch in 'a'..'z' }
+        if (primaryBanglishHits >= 3 && latinCount > bengaliCount * 2) {
+            return true
+        }
+        // Reject parenthetical "translations" that are actually untranslated Romanized Banglish walls.
+        for (parenMatch in PAREN_BLOCK_REGEX.findAll(lineBody)) {
+            val inner = parenMatch.value
+            if (ROMAN_BANGLISH_MARKER_REGEX.findAll(inner).count() >= 3) {
+                return true
+            }
+        }
+        return false
+    }
 
     private fun sanitizeStructuredBengaliAndNoise(
         input: String,
         languageMode: TranscriptLanguageMode,
     ): String {
         val kept = ArrayList<String>()
-        for (rawLine in input.replace("\r\n", "\n").replace('\r', '\n').split('\n')) {
+        for (rawLine in TranscriptConsensus.normalizeStructuredLines(input)) {
             val line = rawLine.trim()
             if (line.isEmpty()) continue
             if (DANGLING_TAG_REGEX.matches(line)) continue
@@ -812,16 +876,13 @@ object TranscriptCleaner {
                 continue
             }
             val body = line.replace(SPEAKER_PREFIX_STRIP_REGEX, "").trim()
-            if (body.isEmpty()) continue
+            if (body.isEmpty() || DANGLING_TAG_REGEX.matches(body)) continue
+            val primarySpeech = body.replace(PAREN_BLOCK_REGEX, " ").trim()
             if (MIXED_SCRIPT_TOKEN_REGEX.containsMatchIn(body)) continue
             if (BENGALI_STUTTER_LOOP_REGEX.containsMatchIn(body)) continue
             if (KNOWN_GIBBERISH_REGEX.containsMatchIn(body)) continue
-            if (languageMode == TranscriptLanguageMode.BENGALI_ONLY) {
-                val hasBengali = body.any { ch -> (ch >= '\u0980') && (ch <= '\u09FF') }
-                if ((!hasBengali) && (body.length >= 25) && (ROMAN_BANGLISH_MARKER_REGEX.findAll(body).count() >= 2)) {
-                    continue
-                }
-            }
+            if (isRomanizedBanglishWall(body, languageMode)) continue
+            if (languageMode == TranscriptLanguageMode.BENGALI_ONLY && primarySpeech.isEmpty()) continue
             kept.add(line)
         }
         return kept.joinToString("\n").trim()
@@ -1045,8 +1106,9 @@ object TranscriptCleaner {
         var lastSpeechLineKey = ""
 
         for (rawLine in structuredLines) {
+            if (DANGLING_TAG_REGEX.matches(rawLine)) continue
             val collapsedLine = collapseSingleLineRepetitionLoops(rawLine)
-            if (collapsedLine.isBlank()) continue
+            if (collapsedLine.isBlank() || DANGLING_TAG_REGEX.matches(collapsedLine)) continue
 
             val soundMatch = TranscriptConsensus.SOUND_CUE_PREFIX_REGEX.find(collapsedLine)
             if (soundMatch != null) {
@@ -1246,12 +1308,14 @@ object TranscriptCleaner {
 object TranscriptConsensus {
     private val SOUND_LINE_REGEX = Regex("(?im)^\\s*(?:sound|noise)\\s*[:=].*$")
     internal val SOUND_CUE_PREFIX_REGEX = Regex("(?i)^\\s*(?:sound|noise)\\s*[:=]\\s*(.+)$")
+    private val INLINE_STRUCTURED_TAG_REGEX = Regex("(?i)(?:sound|noise|speaker\\s*\\d+)\\s*[:=]")
     private val INLINE_STRUCTURED_BREAK_REGEX = Regex("(?i)\\s+(?=(?:sound|noise|speaker\\s*\\d+)\\s*[:=])")
     private val PAREN_TRANSLATION_REGEX = Regex("\\([^)]*\\)")
 
     /**
-     * Preserves intentional line breaks while splitting leading inline "Sound: ... Sound: ... Speaker 1: ..."
-     * sequences onto separate structured lines so Sound: notes never swallow Speaker: dialogue.
+     * Preserves intentional line breaks while splitting inline "Sound: ... Speaker 1: ..." or
+     * "Speaker 1: ... Sound: ..." sequences onto separate structured lines so Sound: notes never
+     * swallow Speaker: dialogue (and trailing dangling "Sound:" / "Speaker 1:" tags isolate cleanly).
      */
     fun normalizeStructuredLines(text: String): List<String> {
         val out = ArrayList<String>()
@@ -1259,16 +1323,41 @@ object TranscriptConsensus {
         for (rawLine in rawLines) {
             val trimmed = rawLine.trim()
             if (trimmed.isEmpty()) continue
-            if (SOUND_CUE_PREFIX_REGEX.containsMatchIn(trimmed)) {
-                trimmed.split(INLINE_STRUCTURED_BREAK_REGEX)
-                    .asSequence()
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                    .forEach { out.add(it) }
+            if (INLINE_STRUCTURED_TAG_REGEX.containsMatchIn(trimmed)) {
+                // Temporarily shield parenthetical "(Sound: ...)" echoes from inline line splitting.
+                val hasParen = trimmed.contains('(')
+                if (!hasParen) {
+                    trimmed.split(INLINE_STRUCTURED_BREAK_REGEX)
+                        .asSequence()
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .forEach { out.add(it) }
+                } else {
+                    splitOutsideParentheses(trimmed).forEach { out.add(it) }
+                }
             } else {
                 out.add(trimmed)
             }
         }
+        return out
+    }
+
+    private fun splitOutsideParentheses(line: String): List<String> {
+        val matches = INLINE_STRUCTURED_BREAK_REGEX.findAll(line).toList()
+        if (matches.isEmpty()) return listOf(line)
+        val out = ArrayList<String>()
+        var lastEnd = 0
+        for (m in matches) {
+            val prefix = line.substring(0, m.range.first)
+            val depth = prefix.count { it == '(' } - prefix.count { it == ')' }
+            if (depth <= 0) {
+                val chunk = line.substring(lastEnd, m.range.first).trim()
+                if (chunk.isNotEmpty()) out.add(chunk)
+                lastEnd = m.range.last + 1
+            }
+        }
+        val tail = line.substring(lastEnd).trim()
+        if (tail.isNotEmpty()) out.add(tail)
         return out
     }
 
@@ -2066,5 +2155,85 @@ object TranscriptConsensus {
     private fun normalizeSpeakerNumber(digits: String, zeroBasedShift: Boolean): Int {
         val parsed = digits.toIntOrNull() ?: 1
         return if (zeroBasedShift || (parsed == 0)) parsed + 1 else parsed
+    }
+}
+
+/**
+ * Deterministic classifier ensuring every persisted transcript row carries an explicit
+ * [TranscriptQualityFlag] (`VERIFIED`, `LOW_CONFIDENCE`, `SUSPECTED_FALLBACK`, or `GARBLED`)
+ * rather than leaving rows as `UNKNOWN`.
+ */
+object TranscriptQualityClassifier {
+    private val PAREN_SUBLINE_REGEX = Regex("\\([^)]*\\)")
+    private val SPEAKER_TAG_REGEX = Regex("(?i)^\\s*speaker\\s*\\d*\\s*:\\s*")
+    private val SOUND_LINE_ONLY_REGEX = Regex("(?i)^\\s*(?:sound|noise)\\s*[:=]\\s*\\S+.*$")
+    private val INAUDIBLE_MARKER_REGEX = Regex("(?i)\\[(?:inaudible|unclear|unintelligible)]|\\((?:inaudible|unclear|unintelligible)\\)")
+
+    fun classify(
+        text: String,
+        languageMode: TranscriptLanguageMode = TranscriptLanguageMode.BENGALI_ONLY,
+        avgDbfs: Float = -32f,
+        vadPeakProb: Float = 0.85f,
+        agreementPercent: Int = 100,
+        providerCount: Int = 1,
+        usedLanguageFailover: Boolean = false,
+    ): TranscriptQualityFlag {
+        val cleaned = TranscriptCleaner.stripDanglingTagLines(text)
+        if (cleaned.isEmpty() || cleaned.equals("[NO_SPEECH]", ignoreCase = true)) {
+            return TranscriptQualityFlag.LOW_CONFIDENCE
+        }
+
+        val lines = TranscriptConsensus.normalizeStructuredLines(cleaned)
+        val speechLines = ArrayList<String>()
+        var soundCueLines = 0
+        for (line in lines) {
+            if (TranscriptCleaner.DANGLING_TAG_REGEX.matches(line)) continue
+            if (SOUND_LINE_ONLY_REGEX.matches(line)) {
+                soundCueLines++
+            } else {
+                val stripped = line.replace(SPEAKER_TAG_REGEX, "").trim()
+                if (stripped.isNotEmpty()) speechLines.add(stripped)
+            }
+        }
+
+        // Pure non-speech sound cue row (e.g. "Sound: loud door knock")
+        if (speechLines.isEmpty()) {
+            return if (soundCueLines > 0 && avgDbfs >= AudioDsp.AMBIENT_ALERT_DB && vadPeakProb >= 0.45f) {
+                TranscriptQualityFlag.VERIFIED
+            } else {
+                TranscriptQualityFlag.LOW_CONFIDENCE
+            }
+        }
+
+        val joinedSpeech = speechLines.joinToString(" ").trim()
+        val primarySpeech = joinedSpeech.replace(PAREN_SUBLINE_REGEX, " ").replace(Regex("\\s+"), " ").trim()
+
+        // 1. Hard corruption / hallucination patterns -> GARBLED
+        val hasMixedToken = speechLines.any { TranscriptCleaner.MIXED_SCRIPT_TOKEN_REGEX.containsMatchIn(it) }
+        val hasStutterLoop = speechLines.any { TranscriptCleaner.BENGALI_STUTTER_LOOP_REGEX.containsMatchIn(it) }
+        val hasGibberish = speechLines.any { TranscriptCleaner.KNOWN_GIBBERISH_REGEX.containsMatchIn(it) }
+        val hasBanglishWall = speechLines.any { TranscriptCleaner.isRomanizedBanglishWall(it, languageMode) }
+        if (hasMixedToken || hasStutterLoop || hasGibberish || hasBanglishWall) {
+            return TranscriptQualityFlag.GARBLED
+        }
+
+        // 2. Opposite-language failover or missing target script in BENGALI_ONLY -> SUSPECTED_FALLBACK
+        val hasBengaliScript = primarySpeech.any { ch -> ch in '\u0980'..'\u09FF' }
+        if (usedLanguageFailover ||
+            (languageMode == TranscriptLanguageMode.BENGALI_ONLY && !hasBengaliScript)
+        ) {
+            return TranscriptQualityFlag.SUSPECTED_FALLBACK
+        }
+
+        // 3. Acoustic / consensus uncertainty -> LOW_CONFIDENCE
+        val hasInaudibleMarker = INAUDIBLE_MARKER_REGEX.containsMatchIn(joinedSpeech)
+        val lowConsensus = providerCount >= 2 && agreementPercent < 60
+        val veryLowSnr = (avgDbfs.isFinite() && avgDbfs < -46f) || vadPeakProb < 0.42f
+        val shortQuietFragment = primarySpeech.length < 6 && (avgDbfs.isFinite() && avgDbfs < -38f)
+        if (hasInaudibleMarker || lowConsensus || veryLowSnr || shortQuietFragment) {
+            return TranscriptQualityFlag.LOW_CONFIDENCE
+        }
+
+        return TranscriptQualityFlag.VERIFIED
     }
 }

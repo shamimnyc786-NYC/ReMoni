@@ -35,13 +35,16 @@ data class HardwareVideoDecoderDiagnostics(
     val totalFramesDropped: Long,
     val totalDecodeErrors: Long,
     val softwareFallbackCount: Int,
+    val consecutiveSoftResets: Int = 0,
 ) {
     fun compactSummary(): String =
         "decoder=$configuredMimeType ${configuredWidth}x$configuredHeight sw=$preferSoftwareCodec " +
-                "decoded=$totalPacketsDecoded dropped=$totalFramesDropped err=$totalDecodeErrors"
+                "decoded=$totalPacketsDecoded dropped=$totalFramesDropped err=$totalDecodeErrors softResets=$consecutiveSoftResets"
 }
 
-class H264HardwareDecoder {
+class H264HardwareDecoder(
+    private val onKeyFrameNeeded: () -> Unit = {},
+) {
     private var codec: MediaCodec? = null
     private var configuredMimeType: String = ""
     private var configuredWidth: Int = 0
@@ -60,6 +63,15 @@ class H264HardwareDecoder {
     private var totalFramesDropped: Long = 0L
     private var totalDecodeErrors: Long = 0L
     private var softwareFallbackCount: Int = 0
+    private var consecutiveSoftResets: Int = 0
+
+    @Synchronized
+    fun activeCodecLabel(): String {
+        val isHevc = configuredMimeType.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, ignoreCase = true)
+        val codecPrefix = if (isHevc) "HEVC" else "H.264"
+        val modeSuffix = if (preferSoftwareCodec) "SW" else "HW"
+        return "$codecPrefix $modeSuffix"
+    }
 
     @Synchronized
     fun getDiagnostics(): HardwareVideoDecoderDiagnostics = HardwareVideoDecoderDiagnostics(
@@ -72,6 +84,7 @@ class H264HardwareDecoder {
         totalFramesDropped = totalFramesDropped,
         totalDecodeErrors = totalDecodeErrors,
         softwareFallbackCount = softwareFallbackCount,
+        consecutiveSoftResets = consecutiveSoftResets,
     )
 
     @Synchronized
@@ -142,6 +155,7 @@ class H264HardwareDecoder {
             val bmp = drainLatestBitmap()
             if (bmp != null) {
                 totalPacketsDecoded++
+                consecutiveSoftResets = 0
             } else {
                 totalFramesDropped++
             }
@@ -149,15 +163,23 @@ class H264HardwareDecoder {
         } catch (t: Throwable) {
             totalDecodeErrors++
             val wasHardware = !preferSoftwareCodec
+            val action = DecoderFailurePolicy.classify(t, consecutiveSoftResets)
             Log.w(
                 TAG,
-                "Video decode error ($mimeType ${targetW}x$targetH, sw=$preferSoftwareCodec); resetting decoder: ${t.message}",
+                "Video decode error ($mimeType ${targetW}x$targetH, sw=$preferSoftwareCodec, action=$action, softResets=$consecutiveSoftResets); resetting decoder: ${t.message}",
             )
             releaseInternal()
+            awaitingKeyFrame = true
+            if (wasHardware && action == DecoderFailurePolicy.Action.SOFT_RESET) {
+                consecutiveSoftResets++
+                runCatching { onKeyFrameNeeded() }
+                return null
+            }
             if (wasHardware) {
                 preferSoftwareCodec = true
                 softwareFallbackCount++
-                Log.i(TAG, "Switching to software $mimeType decoder fallback after hardware codec error")
+                consecutiveSoftResets = 0
+                Log.i(TAG, "Switching to software $mimeType decoder fallback after repeated/fatal hardware codec error")
                 if ((unit.isCodecConfig || unit.isKeyFrame) && configure(mimeType, targetW, targetH)) {
                     return runCatching {
                         val cached = lastCsd
@@ -183,6 +205,7 @@ class H264HardwareDecoder {
                     }.getOrNull()
                 }
             }
+            runCatching { onKeyFrameNeeded() }
             null
         }
     }
