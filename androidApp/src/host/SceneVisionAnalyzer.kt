@@ -262,6 +262,7 @@ class SceneVisionAnalyzer(appContext: Context? = null) {
         latestSnapshot = null
         activeTracks.clear()
         lastSubmitMs = 0L
+        runCatching { cloudVisionClient?.close() }
         val exec = executor
         executor = null
         if (exec != null && !exec.isShutdown) {

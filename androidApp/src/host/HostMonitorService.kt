@@ -448,15 +448,23 @@ class HostMonitorService : Service(), LifecycleOwner {
         private const val STATE_PREFS = "host_service_state"
         private const val KEY_STOPPED_BY_USER = "stopped_by_user"
 
+        @Volatile
+        private var cachedStoppedByUser: Boolean? = null
+
         /** Persisted so "Stop Server" survives process death and reboot until the user starts it again. */
-        fun isStoppedByUser(context: Context): Boolean =
-            context.applicationContext.getSharedPreferences(STATE_PREFS, MODE_PRIVATE)
+        fun isStoppedByUser(context: Context): Boolean {
+            cachedStoppedByUser?.let { return it }
+            val loaded = context.applicationContext.getSharedPreferences(STATE_PREFS, MODE_PRIVATE)
                 .getBoolean(KEY_STOPPED_BY_USER, false)
+            cachedStoppedByUser = loaded
+            return loaded
+        }
 
         private fun setStoppedByUser(context: Context, stopped: Boolean) {
-            if (isStoppedByUser(context) == stopped) return
+            if (cachedStoppedByUser == stopped) return
+            cachedStoppedByUser = stopped
             context.applicationContext.getSharedPreferences(STATE_PREFS, MODE_PRIVATE)
-                .edit(commit = true) { putBoolean(KEY_STOPPED_BY_USER, stopped) }
+                .edit { putBoolean(KEY_STOPPED_BY_USER, stopped) }
         }
 
         @Volatile

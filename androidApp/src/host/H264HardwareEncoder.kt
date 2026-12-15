@@ -55,6 +55,7 @@ class HardwareVideoEncoder(
     @Volatile
     private var cachedCsd: ByteArray? = null
     private var hardwareUnavailable: Boolean = false
+    private var hardwareRetryAfterElapsedMs: Long = 0L
     private var consecutiveFailures: Int = 0
     private var consecutiveEmptyDrains: Int = 0
     private var totalPacketsEmitted: Long = 0L
@@ -78,9 +79,20 @@ class HardwareVideoEncoder(
     val inputSurface: Surface?
         get() = surface
 
+    private fun checkHardwareAvailableOrRecoverLocked(): Boolean {
+        if (!hardwareUnavailable) return true
+        val nowElapsed = android.os.SystemClock.elapsedRealtime()
+        if (nowElapsed < hardwareRetryAfterElapsedMs) return false
+        hardwareUnavailable = false
+        consecutiveFailures = 0
+        consecutiveEmptyDrains = 0
+        Log.i(TAG, "HardwareVideoEncoder cooldown elapsed; attempting automatic hardware codec recovery")
+        return true
+    }
+
     @Synchronized
     fun prepareSurfaceInput(width: Int, height: Int, bitrate: Int, fps: Int): Surface? {
-        if (hardwareUnavailable) return null
+        if (!checkHardwareAvailableOrRecoverLocked()) return null
         val targetW = (width and -2).coerceIn(16, 1920)
         val targetH = (height and -2).coerceIn(16, 1920)
         val targetBitrate = bitrate.coerceIn(90_000, 6_000_000)
@@ -230,7 +242,7 @@ class HardwareVideoEncoder(
         bitrateOverrideBps: Int? = null,
         fpsOverride: Int? = null,
     ): Boolean {
-        if (hardwareUnavailable) return false
+        if (!checkHardwareAvailableOrRecoverLocked()) return false
         stopSurfaceDrainThreadLocked()
 
         val targetW = (bitmap.width and -2).coerceIn(16, 1920)
@@ -535,10 +547,15 @@ class HardwareVideoEncoder(
 
     private fun noteHardwareFailure(phase: String, width: Int, height: Int, t: Throwable?) {
         hardwareUnavailable = true
+        hardwareRetryAfterElapsedMs = android.os.SystemClock.elapsedRealtime() + HARDWARE_RECOVERY_COOLDOWN_MS
         totalErrors++
         val detail = t?.message ?: "unknown"
         lastError = "$phase: $detail"
-        Log.w(TAG, "HardwareVideoEncoder permanent failure during $phase for ${width}x$height: $detail", t)
+        Log.w(
+            TAG,
+            "HardwareVideoEncoder failure during $phase for ${width}x$height (auto-recovery in ${HARDWARE_RECOVERY_COOLDOWN_MS / 1000}s): $detail",
+            t,
+        )
         onEncoderError(lastError)
         releaseInternal()
     }
@@ -567,6 +584,7 @@ class HardwareVideoEncoder(
         private const val INITIAL_DEQUEUE_TIMEOUT_US = 25_000L
         private const val STEADY_DEQUEUE_TIMEOUT_US = 12_000L
         private const val MAX_DRAIN_ITERATIONS = 8
+        private const val HARDWARE_RECOVERY_COOLDOWN_MS = 15_000L
         const val KEY_FRAME_INTERVAL_SEC = 4
 
         fun bitrateForQuality(quality: StreamQuality): Int = when (quality) {

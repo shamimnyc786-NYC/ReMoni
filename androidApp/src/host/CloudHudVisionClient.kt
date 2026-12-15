@@ -9,6 +9,7 @@ import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -73,8 +74,19 @@ class CloudHudVisionClient(
         .callTimeout(CALL_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
         .build()
     @Volatile private var severeThermal = false
+    @Volatile private var closed = false
 
     init { scope.launch { for (request in queue) execute(request) } }
+
+    fun close() {
+        if (closed) return
+        closed = true
+        runCatching { queue.close() }
+        runCatching { scope.cancel() }
+        runCatching { httpClient.dispatcher.cancelAll() }
+        runCatching { httpClient.dispatcher.executorService.shutdown() }
+        runCatching { httpClient.connectionPool.evictAll() }
+    }
 
     fun updateThermalStatus(status: String?, headroom: Float?) {
         severeThermal = (status in setOf("SEVERE", "CRITICAL", "EMERGENCY", "SHUTDOWN")) ||
@@ -91,7 +103,7 @@ class CloudHudVisionClient(
         right: Float,
         bottom: Float,
     ) {
-        if (trackId <= 0 || frame.isRecycled) return
+        if (closed || trackId <= 0 || frame.isRecycled) return
         val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (!prefs.getBoolean("vision_enabled", true)) return
         val url = prefs.getString("vision_base_url", null)?.takeIf(String::isNotBlank) ?: defaultBaseUrl
