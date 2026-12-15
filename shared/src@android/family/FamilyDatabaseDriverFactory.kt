@@ -44,6 +44,13 @@ class FamilyDatabaseDriverFactory(private val context: Context) {
                     db.setForeignKeyConstraintsEnabled(true)
                 }
 
+                override fun onOpen(db: SupportSQLiteDatabase) {
+                    super.onOpen(db)
+                    // Ensure composite timestamp/room/session indexes exist on already-installed v1 DBs.
+                    UPGRADE_SAFE_INDEXES.forEach { ddl ->
+                        runCatching { db.execSQL(ddl) }
+                    }
+                }
             }
             val factory = SupportOpenHelperFactory(
                 passphrase,
@@ -128,6 +135,20 @@ class FamilyDatabaseDriverFactory(private val context: Context) {
         private const val TAG = "FamilyDbDriverFactory"
         const val DATABASE_NAME = "family_interactions.db"
         private const val BUSY_TIMEOUT_MS = 5_000
+
+        private val UPGRADE_SAFE_INDEXES = listOf(
+            "CREATE INDEX IF NOT EXISTS interactions_room_started ON interactions(room_id, started_at_ms);",
+            "CREATE INDEX IF NOT EXISTS interactions_updated ON interactions(updated_at_ms);",
+            "CREATE INDEX IF NOT EXISTS deleted_interactions_deleted_at ON deleted_interactions(deleted_at_ms);",
+            "CREATE INDEX IF NOT EXISTS interaction_participants_member ON interaction_participants(member_id);",
+            "CREATE INDEX IF NOT EXISTS interaction_edges_to ON interaction_edges(to_member_id);",
+            "CREATE INDEX IF NOT EXISTS interaction_edges_interaction ON interaction_edges(interaction_id, timestamp_ms);",
+            "CREATE INDEX IF NOT EXISTS presence_sessions_room_entered ON presence_sessions(room_id, entered_at_ms);",
+            "CREATE INDEX IF NOT EXISTS presence_sessions_exited_entered ON presence_sessions(exited_at_ms, entered_at_ms);",
+            "CREATE INDEX IF NOT EXISTS presence_sessions_updated ON presence_sessions(updated_at_ms);",
+            "CREATE INDEX IF NOT EXISTS rooms_updated ON rooms(updated_at_ms);",
+            "CREATE INDEX IF NOT EXISTS deleted_rooms_deleted_at ON deleted_rooms(deleted_at_ms);",
+        )
 
         private val sqlCipherLoaded = AtomicBoolean(false)
 

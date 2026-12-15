@@ -910,6 +910,7 @@ class FamilyInteractionRepository(
                     forensicSegmentId = interaction.forensicSegmentId,
                     updatedAtMs = interaction.startedAtMs,
                 )
+                pruneOverflowInteractionsInTx(MAX_INTERACTIONS_RETAINED)
             }
             interaction
         }
@@ -1197,6 +1198,45 @@ class FamilyInteractionRepository(
             }
         }
 
+    /**
+     * Enforces bounded table caps on `interactions` (cascading cleanly to participants,
+     * edges, and FTS5 triggers) and closed `presence_sessions` so multi-week continuous
+     * sessions never degrade query latency or bloat storage.
+     */
+    suspend fun pruneBoundedHistory(
+        maxInteractions: Int = MAX_INTERACTIONS_RETAINED,
+        maxClosedSessions: Int = MAX_CLOSED_PRESENCE_SESSIONS_RETAINED,
+    ): Int = withContext(Dispatchers.IO) {
+        dbMutex.withLock {
+            val safeMaxInteractions = maxInteractions.coerceAtLeast(1)
+            val safeMaxSessions = maxClosedSessions.coerceAtLeast(1)
+            var pruned = 0
+            db.transaction {
+                pruned += pruneOverflowInteractionsInTx(safeMaxInteractions)
+                val closedCount = db.presenceSessionsQueries.countClosedSessions().executeAsOne()
+                val sessionOverflow = closedCount - safeMaxSessions
+                if (sessionOverflow > 0) {
+                    db.presenceSessionsQueries.deleteOldestClosedSessions(sessionOverflow)
+                    pruned += sessionOverflow.toInt()
+                }
+            }
+            pruned
+        }
+    }
+
+    private fun pruneOverflowInteractionsInTx(maxInteractions: Int): Int {
+        val total = db.interactionsQueries.countInteractions().executeAsOne()
+        val overflow = total - maxInteractions
+        if (overflow <= 0) return 0
+        val oldestIds = db.interactionsQueries.selectOldestInteractionIds(overflow).executeAsList()
+        for (oldId in oldestIds) {
+            db.interactionsQueries.deleteParticipantsForInteraction(oldId)
+            db.interactionsQueries.deleteEdgesForInteraction(oldId)
+            db.interactionsQueries.deleteInteraction(oldId)
+        }
+        return oldestIds.size
+    }
+
     // ---------------------------------------------------------------- export
 
     /**
@@ -1375,13 +1415,22 @@ class FamilyInteractionRepository(
             val templates = db.familyMembersQueries.selectTemplateTombstonesSince(0L)
                 .executeAsList()
                 .count { it.deletedAtMs < olderThanMs }
-            if (members + templates > 0) {
+            val interactions = db.interactionsQueries.selectDeletedInteractionTombstonesSince(0L)
+                .executeAsList()
+                .count { it.deletedAtMs < olderThanMs }
+            val rooms = db.roomsQueries.selectDeletedRoomTombstonesSince(0L)
+                .executeAsList()
+                .count { it.deletedAtMs < olderThanMs }
+            val total = members + templates + interactions + rooms
+            if (total > 0) {
                 db.transaction {
                     db.familyMembersQueries.pruneMemberTombstones(olderThanMs)
                     db.familyMembersQueries.pruneTemplateTombstones(olderThanMs)
+                    db.interactionsQueries.pruneDeletedInteractionTombstones(olderThanMs)
+                    db.roomsQueries.pruneDeletedRoomTombstones(olderThanMs)
                 }
             }
-            members + templates
+            total
         }
     }
 
@@ -1745,7 +1794,12 @@ class FamilyInteractionRepository(
     suspend fun applyRemotePresenceSession(session: SyncPresenceSession): Boolean = withContext(Dispatchers.IO) {
         dbMutex.withLock {
             if (session.sessionId.isBlank() || session.memberId.isBlank()) return@withLock false
-            if (session.updatedAtMs < 0) return@withLock false
+            if (session.enteredAtMs < 0 || session.updatedAtMs < 0) return@withLock false
+            if (session.exitedAtMs != null && session.exitedAtMs < session.enteredAtMs) return@withLock false
+            // Guard FK integrity: presence_sessions.member_id references family_members(member_id).
+            if (db.familyMembersQueries.selectMemberById(session.memberId).executeAsOneOrNull() == null) {
+                return@withLock false
+            }
             val local = db.presenceSessionsQueries.selectSessionById(session.sessionId)
                 .executeAsOneOrNull()
             if (local != null && local.updatedAtMs >= session.updatedAtMs) return@withLock false
@@ -1768,6 +1822,11 @@ class FamilyInteractionRepository(
                         sessionId = session.sessionId,
                         updatedAtMs = session.updatedAtMs,
                     )
+                }
+                val closedCount = db.presenceSessionsQueries.countClosedSessions().executeAsOne()
+                val overflow = closedCount - MAX_CLOSED_PRESENCE_SESSIONS_RETAINED
+                if (overflow > 0) {
+                    db.presenceSessionsQueries.deleteOldestClosedSessions(overflow)
                 }
             }
             true
@@ -1876,6 +1935,8 @@ class FamilyInteractionRepository(
         const val META_SYNC_WM_PREFIX = "sync_wm_"
         const val META_SYNC_SENT_PREFIX = "sync_sent_"
         const val MAX_TEMPLATES_PER_MEMBER_MODALITY = 15
+        const val MAX_INTERACTIONS_RETAINED = 5_000
+        const val MAX_CLOSED_PRESENCE_SESSIONS_RETAINED = 5_000
         const val MIN_TEMPLATES_TARGET = 5
         const val MIN_FACE_QUALITY = 0.5f
         const val MIN_MANUAL_FACE_QUALITY = 0.15f

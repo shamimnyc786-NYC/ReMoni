@@ -933,6 +933,8 @@ class HostController private constructor(context: Context) {
         }
         val links = runCatching { repo?.pruneStaleForensicLinks(clamped, nowMs) }.getOrNull() ?: 0
         runCatching { repo?.closeStaleSessions(cutoff, nowMs) }
+        runCatching { repo?.pruneBoundedHistory() }
+        runCatching { repo?.pruneTombstones(cutoff) }
         return true to "Retention ${clamped}d applied: $files archive files, $links DB links pruned"
     }
 

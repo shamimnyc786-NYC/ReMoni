@@ -12,6 +12,9 @@ CREATE TABLE presence_sessions (
 
 CREATE INDEX presence_sessions_member_entered ON presence_sessions(member_id, entered_at_ms);
 CREATE INDEX presence_sessions_open ON presence_sessions(member_id, exited_at_ms);
+CREATE INDEX presence_sessions_room_entered ON presence_sessions(room_id, entered_at_ms);
+CREATE INDEX presence_sessions_exited_entered ON presence_sessions(exited_at_ms, entered_at_ms);
+CREATE INDEX presence_sessions_updated ON presence_sessions(updated_at_ms);
 
 insertSession:
 INSERT INTO presence_sessions(session_id, member_id, room_id, track_id, entered_at_ms, exited_at_ms, recognition_source, confidence, updated_at_ms)
@@ -97,3 +100,15 @@ SELECT
 FROM presence_sessions
 WHERE updated_at_ms > :sinceMs
 ORDER BY updated_at_ms;
+
+countClosedSessions:
+SELECT COUNT(*) FROM presence_sessions WHERE exited_at_ms IS NOT NULL;
+
+deleteOldestClosedSessions:
+DELETE FROM presence_sessions
+WHERE session_id IN (
+  SELECT session_id FROM presence_sessions
+  WHERE exited_at_ms IS NOT NULL
+  ORDER BY entered_at_ms ASC, session_id ASC
+  LIMIT :overflow
+);

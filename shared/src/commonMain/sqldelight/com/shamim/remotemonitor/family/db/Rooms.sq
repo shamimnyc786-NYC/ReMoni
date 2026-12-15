@@ -7,6 +7,8 @@ CREATE TABLE rooms (
   updated_at_ms INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE INDEX rooms_updated ON rooms(updated_at_ms);
+
 CREATE TABLE room_static_objects (
   room_id TEXT NOT NULL REFERENCES rooms(room_id) ON DELETE CASCADE,
   object_label TEXT NOT NULL,
@@ -36,6 +38,8 @@ CREATE TABLE deleted_rooms (
   room_id TEXT PRIMARY KEY NOT NULL,
   deleted_at_ms INTEGER NOT NULL
 );
+
+CREATE INDEX deleted_rooms_deleted_at ON deleted_rooms(deleted_at_ms);
 
 upsertRoom {
   INSERT OR IGNORE INTO rooms(room_id, display_name, baseline_low_mid_db, baseline_mid_high_db, baseline_high_db, updated_at_ms)
@@ -176,3 +180,6 @@ DELETE FROM deleted_rooms WHERE room_id = :roomId;
 selectDeletedRoomTombstone:
 SELECT room_id AS roomId, deleted_at_ms AS deletedAtMs
 FROM deleted_rooms WHERE room_id = :roomId;
+
+pruneDeletedRoomTombstones:
+DELETE FROM deleted_rooms WHERE deleted_at_ms < :olderThanMs;
