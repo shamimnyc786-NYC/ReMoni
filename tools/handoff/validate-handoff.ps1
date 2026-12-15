@@ -21,6 +21,8 @@ param(
     [string]$SignalsDir = "$RepoRoot/docs/handoff/completion-signals",
     [string]$AgentsPath = "$RepoRoot/docs/handoff/agents.json"
 )
+Set-StrictMode -Version Latest
+
 
 $ErrorActionPreference = "Stop"
 $global:defects = @()

@@ -1,3 +1,5 @@
+
+Set-StrictMode -Version Latest
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     $hostExe = try { (Get-Process -Id $PID).Path } catch { "powershell.exe" }
@@ -8,8 +10,8 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 
 $cert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Select-Object -First 1
 if ($cert) {
-    Set-AuthenticodeSignature -FilePath 'C:\Users\Shamim\AndroidStudioProjects\RemoteMonitor\KonnectedMeshWatchdogAdmin.ps1' -Certificate $cert | Out-Null
-    Set-AuthenticodeSignature -FilePath 'C:\Users\Shamim\AndroidStudioProjects\RemoteMonitor\Invoke-HermesAdbSupervisor.ps1' -Certificate $cert | Out-Null
+    Set-AuthenticodeSignature -FilePath 'E:\Workspaces\ReMoni\KonnectedMeshWatchdogAdmin.ps1' -Certificate $cert | Out-Null
+    Set-AuthenticodeSignature -FilePath 'E:\Workspaces\ReMoni\Invoke-HermesAdbSupervisor.ps1' -Certificate $cert | Out-Null
     Write-Host "Signed scripts successfully with cert thumbprint: $($cert.Thumbprint)" -ForegroundColor Green
 } else {
     Write-Warning "Code signing cert not found."
@@ -19,8 +21,8 @@ $pwshCmd = Get-Command "pwsh.exe" -ErrorAction SilentlyContinue
 $shellExe = if ($pwshCmd) { $pwshCmd.Source } else { "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" }
 
 $taskName = "HermesStreamHealthAudit"
-$scriptPath = "C:\Users\Shamim\AndroidStudioProjects\RemoteMonitor\Invoke-HermesAdbSupervisor.ps1"
-$workDir = "C:\Users\Shamim\AndroidStudioProjects\RemoteMonitor"
+$scriptPath = "E:\Workspaces\ReMoni\Invoke-HermesAdbSupervisor.ps1"
+$workDir = "E:\Workspaces\ReMoni"
 $taskArgs = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$scriptPath`" -Action StreamAudit"
 
 $action = New-ScheduledTaskAction -Execute $shellExe -Argument $taskArgs -WorkingDirectory $workDir

@@ -1,8 +1,10 @@
 [CmdletBinding()]
 param(
     [string]$HostDeviceSerial = "100.80.120.118:5555",
-    [string]$ViewerDeviceSerial = "100.85.157.74:5555"
+    [string]$ViewerDeviceSerial = "100.83.234.40:5555"
 )
+Set-StrictMode -Version Latest
+
 
 $ErrorActionPreference = "Stop"
 $repoRoot = $PSScriptRoot

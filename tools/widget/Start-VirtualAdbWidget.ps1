@@ -120,7 +120,7 @@ function Resolve-AndroidSdk {
     $candidates = @(
         $env:ANDROID_HOME,
         $env:ANDROID_SDK_ROOT,
-        'C:\Users\Shamim\AppData\Local\Android\Sdk'
+        'E:\Android\Sdk'
     )
     foreach ($candidate in $candidates) {
         if ([string]::IsNullOrWhiteSpace($candidate)) { continue }
@@ -137,7 +137,7 @@ function Resolve-AndroidSdk {
             }
         }
     }
-    throw 'Android SDK not found. Set $env:ANDROID_HOME or install to C:\Users\Shamim\AppData\Local\Android\Sdk'
+    throw 'Android SDK not found. Set $env:ANDROID_HOME or install to E:\Android\Sdk'
 }
 
 function Test-JavaExe($javaHome) {

@@ -7,7 +7,7 @@ param(
     [switch]$SkipModelGuard,
     [int]$DurationSeconds    = 30,
     [string]$HostSerial      = "100.80.120.118:5555",
-    [string]$ViewerSerial    = "100.85.157.74:5555",
+    [string]$ViewerSerial    = "100.83.234.40:5555",
     [string]$HostPackage     = "com.shamim.remotemonitor",
     [string]$ViewerPackage   = "com.shamim.remotemonitor.viewer",
     [string]$HostApkPath     = "",

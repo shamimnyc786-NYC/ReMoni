@@ -17,7 +17,7 @@
 
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [string]$ProjectDir = 'C:\Users\Shamim\AndroidStudioProjects\RemoteMonitor',
+    [string]$ProjectDir = 'E:\Workspaces\ReMoni',
     [string]$SdkRoot = '',
     [int]$CrashWatchSec = 10
 )
@@ -51,7 +51,7 @@ function Resolve-Adb {
         $SdkRoot = $env:ANDROID_HOME
         if ([string]::IsNullOrWhiteSpace($SdkRoot)) { $SdkRoot = $env:ANDROID_SDK_ROOT }
         if ([string]::IsNullOrWhiteSpace($SdkRoot)) {
-            $SdkRoot = 'C:\Users\Shamim\AppData\Local\Android\Sdk'
+            $SdkRoot = 'E:\Android\Sdk'
         }
     }
     $adb = Join-Path $SdkRoot 'platform-tools\adb.exe'

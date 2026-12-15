@@ -9,7 +9,7 @@
 
 .PARAMETER WorkspaceRoot
     RemoteMonitor project root passed to the watchdog.
-    Default: C:\Users\Shamim\AndroidStudioProjects\RemoteMonitor
+    Default: E:\Workspaces\ReMoni
 
 .PARAMETER Headless
     If set, schedules the watchdog in -Headless background mode (no WinForms GUI).
@@ -18,9 +18,11 @@
 [CmdletBinding()]
 param(
     [string]$ScriptPath    = (Join-Path $env:USERPROFILE "KonnectedWatchdog\KonnectedMeshWatchdog.ps1"),
-    [string]$WorkspaceRoot = "C:\Users\Shamim\AndroidStudioProjects\RemoteMonitor",
+    [string]$WorkspaceRoot = "E:\Workspaces\ReMoni",
     [switch]$Headless
 )
+Set-StrictMode -Version Latest
+
 
 $ErrorActionPreference = "Stop"
 

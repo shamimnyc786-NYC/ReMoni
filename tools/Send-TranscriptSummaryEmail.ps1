@@ -1,47 +1,94 @@
 # Send-TranscriptSummaryEmail.ps1
 # Production RemoteMonitor digest:
 # - Pulls Host diagnostics from Galaxy A56 (100.80.120.118:5555)
-# - Pulls real Bengali transcripts (files/transcripts_digest.jsonl) from S22 Viewer (100.85.157.74:5555)
+# - Pulls real Bengali transcripts (files/transcripts_digest.jsonl) from S22 Viewer (100.83.234.40:5555)
+# - Supports resume checkpointing (.transcript_email_checkpoint.json) to resume from last emailed transcript
 # - Summarizes with local Ollama (hermes3:8b) or deterministic aggregate fallback
 param (
-    [string]$EmailTo       = "Shamimnyc786@gmail.com",
-    [string]$SmtpServer    = "smtp.gmail.com",
-    [int]$Port             = 587,
-    [string]$CredPath      = (Join-Path $PSScriptRoot ".smtp_cred.xml"),
-    [string[]]$HostTargets = @("100.80.120.118:5555", "100.66.253.120:5555"),
-    [string]$ViewerTarget  = "100.85.157.74:5555",
-    [string]$HostPackage   = "com.shamim.remotemonitor",
-    [string]$ViewerPackage = "com.shamim.remotemonitor.viewer",
-    [string]$OllamaUrl     = "http://127.0.0.1:11434/api/generate",
-    [string]$OllamaModel   = "hermes3:8b",
-    [int]$HoursBack        = 2,
-    [int]$RetentionDays    = 7,
-    [string]$HostTimeZoneId = "Bangladesh Standard Time",
+    [string]$EmailTo         = "Shamimnyc786@gmail.com",
+    [string]$SmtpServer      = "smtp.gmail.com",
+    [int]$Port               = 587,
+    [string]$CredPath        = (Join-Path $PSScriptRoot ".smtp_cred.xml"),
+    [string[]]$HostTargets   = @("100.80.120.118:5555"),
+    [string]$ViewerTarget    = "100.83.234.40:5555",
+    [string]$HostPackage     = "com.shamim.remotemonitor",
+    [string]$ViewerPackage   = "com.shamim.remotemonitor.viewer",
+    [string]$OllamaUrl       = "http://127.0.0.1:11434/api/generate",
+    [string]$OllamaModel     = "qwen35-9b-32k:latest",
+    [ValidateRange(1,8760)][int]$HoursBack          = 2,
+    [int]$RetentionDays      = 7,
+    [string]$HostTimeZoneId   = "Bangladesh Standard Time",
+    [string]$CheckpointFile  = (Join-Path $PSScriptRoot "state\.transcript_email_checkpoint.json"),
+    [switch]$ResetCheckpoint,
+    [switch]$UseCheckpoint   = $true,
     [switch]$SendNow,
     [switch]$DryRun,
+    [string]$LogDir = (Join-Path $PSScriptRoot "../logs"),
     [switch]$RegisterTask
 )
 
+Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$OutputEncoding = [System.Text.Encoding]::UTF8
-
-$logDir = Join-Path $PSScriptRoot "..\\logs"
-$hostTz = [System.TimeZoneInfo]::FindSystemTimeZoneById($HostTimeZoneId)
+[Console]::OutputEncoding = $OutputEncoding = [Text.UTF8Encoding]::new($false)
+$hostTz = [TimeZoneInfo]::FindSystemTimeZoneById($HostTimeZoneId)
+$CheckpointFile = [IO.Path]::GetFullPath($CheckpointFile, $PWD.Path)
+$LogDir = [IO.Path]::GetFullPath($LogDir, $PWD.Path)
 
 function Format-HostAndLocalTime {
     param([DateTimeOffset]$Dto)
     $localStr = $Dto.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")
-    $hostStr  = [System.TimeZoneInfo]::ConvertTime($Dto, $hostTz).ToString("HH:mm:ss")
+    $hostStr  = [System.TimeZoneInfo]::ConvertTime($Dto, $hostTz).ToString("yyyy-MM-dd HH:mm:ss")
     return "$localStr (Local / BD $hostStr)"
 }
 
-New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+function Write-DigestFile([string]$Path, [string]$Content) {
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path))
+    $tmp = "$Path.$([guid]::NewGuid()).tmp"
+    try {
+        [IO.File]::WriteAllText($tmp, $Content, [Text.UTF8Encoding]::new($false))
+        [IO.File]::Move($tmp, $Path, $true)
+    } finally {
+        if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
+    }
+}
+
+function Get-TranscriptCheckpoint {
+    if (!$UseCheckpoint -or $ResetCheckpoint -or !(Test-Path -LiteralPath $CheckpointFile)) { return }
+    $record = Get-Content -LiteralPath $CheckpointFile -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable
+    if ($record -isnot [Collections.IDictionary]) { throw 'Invalid transcript checkpoint' }
+    # Legacy empty runs recorded the wall clock even when SMTP was skipped.
+    if ($record.Contains('totalTranscriptsEmailed') -and $record['totalTranscriptsEmailed'] -eq 0) { return }
+    $ts = [long]$record['lastEmailedTimestampMs']
+    if ($ts -le 0 -or $ts -gt [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) {
+        throw 'Invalid checkpoint timestamp. Review before using -ResetCheckpoint.'
+    }
+    return $record
+}
+
+function Save-TranscriptCheckpoint($Batch) {
+    $ts = [long]$Batch.MaxTranscriptTs
+    $previous = $Batch.Previous
+    $ids = @($Batch.Transcripts | Where-Object Timestamp -eq $ts | ForEach-Object Id)
+    $total = $Batch.Transcripts.Count
+    if ($previous) {
+        $total += [long]$previous['totalTranscriptsEmailed']
+        if ($ts -eq $Batch.CheckpointTs) { $ids += @($previous['boundaryIds']) }
+    }
+    $record = @{
+        lastEmailedTimestampMs = $ts
+        totalTranscriptsEmailed = $total
+        boundaryIds = $ids
+        updatedAt = [DateTimeOffset]::UtcNow.ToString('o')
+    }
+    Write-DigestFile $CheckpointFile ($record | ConvertTo-Json)
+}
 
 function Ensure-OllamaRunning {
     try {
+        if (![uri]::IsWellFormedUriString($OllamaUrl, 'Absolute') -or !([uri]$OllamaUrl).IsLoopback) { return $false }
+        if (Test-NetConnection -ComputerName 127.0.0.1 -Port 1339 -InformationLevel Quiet -WarningAction SilentlyContinue) { return $false }
         $resp = Invoke-RestMethod -Uri "http://127.0.0.1:11434/api/tags" -TimeoutSec 1 -ErrorAction Stop
-        return ($null -ne $resp)
+        return ($OllamaModel -in @($resp.models | ForEach-Object name))
     }
     catch {
         return $false
@@ -52,9 +99,9 @@ function Sync-HostAndViewer {
     param([switch]$DryRunMode)
     if ($DryRunMode) {
         return [PSCustomObject]@{
-            HostOk          = $true
-            ViewerOk        = $true
-            TranscriptState = "TranscriptsFound"
+            HostOk          = $false
+            ViewerOk        = $false
+            TranscriptState = if (Test-Path (Join-Path $LogDir 'transcripts_digest.jsonl')) { 'TranscriptsFound' } else { 'DigestAbsent' }
             Message         = "DryRun mode (skipped adb network connection)."
         }
     }
@@ -75,15 +122,18 @@ function Sync-HostAndViewer {
         $hostSerial = $null
         foreach ($target in $HostTargets) {
             & adb connect $target 2>&1 | Out-Null
-            $devices = (& adb devices) -split "`r?`n" | Where-Object { $_ -match "\tdevice$" }
-            if ($devices | Where-Object { $_ -match "^$([regex]::Escape($target))\tdevice$" }) {
+            $devices = (& adb devices) -split "`r?`n" | Where-Object { $_ -match "	device$" }
+            if ($devices | Where-Object { $_ -match "^$([regex]::Escape($target))	device$" }) {
                 $hostSerial = $target; break
             }
         }
         if ($hostSerial) {
             $stamp      = (Get-Date).ToString("yyyyMMdd_HHmmss")
+
+# REMONI_LOGS_DIR_GUARD
+New-Item -ItemType Directory -Path 'E:\Workspaces\ReMoni\logs' -Force | Out-Null
             $logcatFile = Join-Path $logDir "app_only_logcat_$stamp.log"
-            $appPid     = (& adb -s $hostSerial shell pidof $HostPackage 2>$null).Trim() -split '\\s+' | Select-Object -First 1
+            $appPid     = (& adb -s $hostSerial shell pidof $HostPackage 2>$null).Trim() -split '\s+' | Select-Object -First 1
             if ($appPid -match '^\d+$') {
                 $rawLogcat = & adb -s $hostSerial logcat -d -v time --pid=$appPid -t 1500 2>$null
                 if ($rawLogcat) { $rawLogcat | Set-Content -Path $logcatFile -Encoding UTF8 }
@@ -98,48 +148,20 @@ function Sync-HostAndViewer {
     try {
         if (-not [string]::IsNullOrWhiteSpace($ViewerTarget)) {
             & adb connect $ViewerTarget 2>&1 | Out-Null
-            $devices = (& adb devices) -split "`r?`n" | Where-Object { $_ -match "\tdevice$" }
-            if ($devices | Where-Object { $_ -match "^$([regex]::Escape($ViewerTarget))\tdevice$" }) {
+            $devices = (& adb devices) -split "`r?`n" | Where-Object { $_ -match "	device$" }
+            if ($devices | Where-Object { $_ -match "^$([regex]::Escape($ViewerTarget))	device$" }) {
                 $digestFile = Join-Path $logDir "transcripts_digest.jsonl"
                 $rawJsonl   = & adb -s $ViewerTarget shell "run-as $ViewerPackage cat files/transcripts_digest.jsonl 2>/dev/null"
-                if ($null -ne $rawJsonl -and $rawJsonl.Trim().Length -gt 0) {
-                    $seenKeys = @{}
-                    $linesArr = $rawJsonl -split "`r?`n"
-                    foreach ($line in $linesArr) {
-                        if ([string]::IsNullOrWhiteSpace($line)) { continue }
-                        try {
-                            $obj = $line | ConvertFrom-Json
-                            if ($obj) {
-                                $tsKey = if ($obj.ts) { "$($obj.ts)" } else { "" }
-                                $txKey = if ($obj.transcript) { "$($obj.transcript)" } elseif ($obj.summary) { "$($obj.summary)" } else { "" }
-                                $dedupKey = "$tsKey|$txKey"
-                                if (-not $seenKeys.ContainsKey($dedupKey)) {
-                                    $seenKeys[$dedupKey] = $obj
-                                }
-                            }
-                        } catch {}
-                    }
-
-                    if ($seenKeys.Count -gt 0) {
-                        $uniqueJsonl = [System.Collections.Generic.List[string]]::new()
-                        foreach ($val in $seenKeys.Values) {
-                            $uniqueJsonl.Add(($val | ConvertTo-Json -Compress -Depth 4))
-                        }
-                        if ($uniqueJsonl.Count -gt 0) {
-                            $uniqueJsonl | Set-Content -Path $digestFile -Encoding UTF8
-                        }
-                        $viewerOk        = $true
-                        $transcriptState = "TranscriptsFound"
-                        $viewerMsg       = "Viewer=$ViewerTarget (transcripts synced, deduplicated, count=$($uniqueJsonl.Count))"
-                    } else {
-                        $viewerOk        = $true
-                        $transcriptState = "DigestEmpty"
-                        $viewerMsg       = "Viewer=$ViewerTarget (transcripts_digest.jsonl is empty)"
-                    }
+                if ($LASTEXITCODE -ne 0) { throw 'Viewer digest unavailable' }
+                $viewerOk = $true
+                $lines = @($rawJsonl | Where-Object { ![string]::IsNullOrWhiteSpace($_) })
+                if ($lines.Count) {
+                    Write-DigestFile $digestFile ($lines -join [Environment]::NewLine)
+                    $transcriptState = 'TranscriptsFound'
+                    $viewerMsg = "Viewer synced ($($lines.Count) source rows)"
                 } else {
-                    $viewerOk        = $true
-                    $transcriptState = "DigestAbsent"
-                    $viewerMsg       = "Viewer=$ViewerTarget (transcripts_digest.jsonl absent or empty)"
+                    $transcriptState = 'DigestEmpty'
+                    $viewerMsg = 'Viewer digest empty'
                 }
             } else {
                 $transcriptState = "ViewerOffline"
@@ -165,18 +187,18 @@ function Get-LatestHostSnapshot {
     if (-not $latestDiag) { return $null }
 
     try {
-        $json   = Get-Content -Path $latestDiag.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+        $json   = Get-Content -Path $latestDiag.FullName -Raw -Encoding UTF8 | ConvertFrom-Json -AsHashtable
         $rawEvents = [System.Collections.Generic.List[PSCustomObject]]::new()
 
-        if ($json.logs) {
-            foreach ($entry in $json.logs) {
-                $tag = [string]$entry.tag
-                $msg = [string]$entry.msg
+        if ($json['logs']) {
+            foreach ($entry in $json['logs']) {
+                $tag = [string]$entry['tag']
+                $msg = [string]$entry['msg']
                 if ($tag -in @("Presence", "Cmd", "OfflineQueue", "Offline Queue", "Diagnostics")) { continue }
                 if ($tag -eq "Ambient Sound" -and $msg -match "^Edge:") { continue }
-                if ($msg -match "Scene calm|Suppressed repetitive|Suppressed visual motion|Saved 4s+4s clip") { continue }
+                if ($msg -match "Scene calm|Suppressed repetitive|Suppressed visual motion|Saved 4s\+4s clip") { continue }
 
-                $tsLong = if ($entry.ts) { [long]$entry.ts } else { 0 }
+                $tsLong = if ($entry['ts']) { [long]$entry['ts'] } else { 0 }
                 $tStr   = if ($tsLong -gt 0) { [DateTimeOffset]::FromUnixTimeMilliseconds($tsLong).ToLocalTime().ToString("HH:mm:ss") } else { "--:--" }
                 $rawEvents.Add([PSCustomObject]@{ Timestamp = $tsLong; TimeStr = $tStr; Tag = $tag; Message = $msg })
             }
@@ -184,11 +206,11 @@ function Get-LatestHostSnapshot {
 
         return [PSCustomObject]@{
             FileName     = $latestDiag.Name
-            Battery      = [string]$json.thermalAndBattery
-            Transport    = [string]$json.transport
-            Adaptive     = [string]$json.adaptive
-            Backpressure = [string]$json.backpressure
-            Forensic     = [string]$json.forensic
+            Battery      = [string]$json['thermalAndBattery']
+            Transport    = [string]$json['transport']
+            Adaptive     = [string]$json['adaptive']
+            Backpressure = [string]$json['backpressure']
+            Forensic     = [string]$json['forensic']
             RawEvents    = $rawEvents
         }
     } catch { return $null }
@@ -196,74 +218,109 @@ function Get-LatestHostSnapshot {
 
 function Build-EvidenceAggregates {
     param($Snapshot, $TranscriptState)
-    $cutoffMs  = [DateTimeOffset]::Now.AddHours(-$HoursBack).ToUnixTimeMilliseconds()
-    $cutoffDt  = (Get-Date).AddHours(-$HoursBack)
 
-    $transcripts = [System.Collections.Generic.List[PSCustomObject]]::new()
-    $digestFile  = Join-Path $logDir "transcripts_digest.jsonl"
-
-    if (Test-Path $digestFile) {
-        $seen = @{}
-        foreach ($line in (Get-Content -Path $digestFile -Encoding UTF8 -ErrorAction SilentlyContinue)) {
-            if ([string]::IsNullOrWhiteSpace($line)) { continue }
+    $previous = Get-TranscriptCheckpoint
+    $checkpointTs = if ($previous) { [long]$previous['lastEmailedTimestampMs'] } else { 0L }
+    $checkpointResumed = $checkpointTs -gt 0
+    $end = [DateTimeOffset]::Now
+    $cutoffDt = $end.AddHours(-$HoursBack).LocalDateTime
+    $cutoffMs = if ($checkpointResumed) { $checkpointTs } else { $end.AddHours(-$HoursBack).ToUnixTimeMilliseconds() }
+    $transcripts = [Collections.Generic.List[object]]::new()
+    $digestFile = Join-Path $logDir 'transcripts_digest.jsonl'
+    $seen = @{}
+    if ($TranscriptState -eq 'TranscriptsFound' -and !(Test-Path -LiteralPath $digestFile)) { $TranscriptState = 'DigestAbsent' }
+    if ($TranscriptState -eq 'TranscriptsFound') {
+        foreach ($line in [IO.File]::ReadLines($digestFile)) {
             try {
-                $obj = $line | ConvertFrom-Json
-                if ($obj) {
-                    $ts = if ($obj.ts) { [long]$obj.ts } else { 0 }
-                    if ($ts -gt 0 -and $ts -lt $cutoffMs) { continue }
-                    $localDto = if ($ts -gt 0) { [DateTimeOffset]::FromUnixTimeMilliseconds($ts) } else { [DateTimeOffset]::Now }
-                    $tStr = if ($ts -gt 0) { "$($localDto.ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss')) (Local) / $([System.TimeZoneInfo]::ConvertTime($localDto, $hostTz).ToString('yyyy-MM-dd HH:mm:ss')) (BD)" } else { "--:--" }
-                    $room = if ($obj.room) { [string]$obj.room } else { "Main" }
-                    $text = if (-not [string]::IsNullOrWhiteSpace($obj.transcript)) { $obj.transcript.Trim() } elseif (-not [string]::IsNullOrWhiteSpace($obj.summary)) { $obj.summary.Trim() } else { "" }
-                    $quality = if ($obj.qualityFlag) { [string]$obj.qualityFlag } elseif ($obj.quality_flag) { [string]$obj.quality_flag } else { "VERIFIED" }
-                    $avgDbfs = if ($null -ne $obj.avgDbfs) { $obj.avgDbfs } elseif ($null -ne $obj.avg_dbfs) { $obj.avg_dbfs } else { $null }
-                    $roomSource = if ($obj.roomSource) { [string]$obj.roomSource } elseif ($obj.room_source) { [string]$obj.room_source } else { "manual" }
-                    $forensicSegmentId = if ($obj.forensicSegmentId) { [string]$obj.forensicSegmentId } elseif ($obj.forensic_segment_id) { [string]$obj.forensic_segment_id } else { $null }
-                    if (-not [string]::IsNullOrWhiteSpace($text)) {
-                        $key = "$ts|$text"
-                        if (-not $seen.ContainsKey($key)) {
-                            $seen[$key] = $true
-                            $transcripts.Add([PSCustomObject]@{
-                                Timestamp          = $ts
-                                TimeStr            = $tStr
-                                Room               = $room
-                                Text               = $text
-                                QualityFlag        = $quality
-                                AvgDbfs            = $avgDbfs
-                                RoomSource         = $roomSource
-                                ForensicSegmentId  = $forensicSegmentId
-                            })
-                        }
-                    }
-                }
-            } catch {}
+                $obj = ConvertFrom-Json -InputObject $line -AsHashtable -DateKind String -ErrorAction Stop
+                if ($obj -isnot [Collections.IDictionary]) { continue }
+                $ts = [long]$obj['ts']
+            } catch { continue }
+            if ($ts -lt $cutoffMs -or $ts -gt $end.ToUnixTimeMilliseconds()) { continue }
+            $text = $obj['transcript']
+            if ([string]::IsNullOrWhiteSpace($text)) { $text = $obj['summary'] }
+            if ($text -isnot [string] -or !$text.Trim()) { continue }
+            $text = $text.Trim()
+            $room = $obj['room'] ?? 'Main'
+            $bytes = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject @($ts,$room,$text) -Compress))
+            $id = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
+            if ($seen.ContainsKey($id)) { continue }
+            if ($ts -eq $checkpointTs -and (!$previous.Contains('boundaryIds') -or $id -in $previous['boundaryIds'])) { continue }
+            $seen[$id] = $true
+            $dto = [DateTimeOffset]::FromUnixTimeMilliseconds($ts)
+            $transcripts.Add([pscustomobject]@{
+                Id = $id
+                Timestamp = $ts
+                TimeStr = Format-HostAndLocalTime $dto
+                Room = $room
+                Text = $text
+                QualityFlag = (($obj['qualityFlag'] ?? $obj['quality_flag'] ?? 'UNKNOWN') -replace '^QUALITY_', '')
+                AvgDbfs = $obj['avgDbfs'] ?? $obj['avg_dbfs']
+                RoomSource = $obj['roomSource'] ?? $obj['room_source']
+                ForensicSegmentId = $obj['forensicSegmentId'] ?? $obj['forensic_segment_id']
+            })
         }
     }
 
     $transcripts = @($transcripts | Sort-Object Timestamp)
 
+    $maxTranscriptTs = 0L
+    if ($transcripts.Count -gt 0) {
+        $maxTranscriptTs = ($transcripts | Measure-Object -Property Timestamp -Maximum).Maximum
+    }
+
+    # REMONI_QUALITY_CLASSIFIER_V1
+    foreach ($t in $transcripts) {
+        # Strip dangling truncated "Sound" / "Sound:" tail lines
+        $cleanedLines = @($t.Text -split "\r?\n" | Where-Object { $_ -notmatch '^\s*Sound\s*:?\s*$' })
+        if ($cleanedLines.Count -gt 0) { $t.Text = ($cleanedLines -join "`n").Trim() }
+        if ([string]::IsNullOrWhiteSpace($t.QualityFlag) -or ($t.QualityFlag -ieq 'UNKNOWN')) {
+            $speechLines = @($t.Text -split "\r?\n" | Where-Object { $_.Trim() -and ($_ -notmatch '^\s*Sound\s*:') })
+            $speechText  = ($speechLines -join " ").Trim()
+            if ([string]::IsNullOrWhiteSpace($speechText)) {
+                $t.QualityFlag = 'VERIFIED'
+            } else {
+                $hasBengali      = ($speechText -match '[\u0980-\u09FF]')
+                $mixedToken      = ($speechText -match '[\u0980-\u09FF][A-Za-z]|[A-Za-z][\u0980-\u09FF]')
+                $stutterLoop     = ($speechText -match '([\u0980-\u09FF]{1,2})\1{2,}')
+                $knownGibberish  = ($speechText -match '(?i)\b(feedrel|gergor|garbun|chason|sisisi)\b')
+                $romanBanglish   = ((-not $hasBengali) -and ($speechText.Length -ge 30) -and ($speechText -match '(?i)\b(amar|tumi|kotha|ekta|dosh|ami|niye|thakay|bharadi|kuchhi)\b'))
+                if ($mixedToken -or $stutterLoop -or $knownGibberish -or $romanBanglish) {
+                    $t.QualityFlag = 'GARBLED'
+                } elseif (($speechText.Length -lt 18) -or ($speechText -match '(?i)\[inaudible\]')) {
+                    $t.QualityFlag = 'LOW_CONFIDENCE'
+                } else {
+                    $t.QualityFlag = 'VERIFIED'
+                }
+            }
+        }
+    }
+
     $qualityBreakdown = [PSCustomObject]@{
-        Verified   = @($transcripts | Where-Object { $_.QualityFlag -in @("VERIFIED","verified") }).Count
+        Unknown = @($transcripts | Where-Object QualityFlag -eq UNKNOWN).Count
+        Verified      = @($transcripts | Where-Object { $_.QualityFlag -in @("VERIFIED","verified") }).Count
         LowConfidence = @($transcripts | Where-Object { $_.QualityFlag -in @("LOW_CONFIDENCE","low_confidence") }).Count
-        Fallback   = @($transcripts | Where-Object { $_.QualityFlag -in @("SUSPECTED_FALLBACK","QUALITY_SUSPECTED_FALLBACK","suspected_fallback") }).Count
-        Garbled    = @($transcripts | Where-Object { $_.QualityFlag -in @("GARBLED","QUALITY_GARBLED","garbled") }).Count
+        Fallback      = @($transcripts | Where-Object { $_.QualityFlag -in @("SUSPECTED_FALLBACK","QUALITY_SUSPECTED_FALLBACK","suspected_fallback") }).Count
+        Garbled       = @($transcripts | Where-Object { $_.QualityFlag -in @("GARBLED","QUALITY_GARBLED","garbled") }).Count
     }
 
     $footstepsCount = 0
     $knocksCount    = 0
     $impactsCount   = 0
-    $speechCount    = $transcripts.Count
+    $speechCount    = 0
     $otherSound     = 0
     $dbValues       = [System.Collections.Generic.List[double]]::new()
     $eventOccurrences = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[PSCustomObject]]]::new()
 
     if ($Snapshot -and $Snapshot.RawEvents) {
         foreach ($ev in $Snapshot.RawEvents) {
+            if ($ev.Timestamp -lt $end.AddHours(-$HoursBack).ToUnixTimeMilliseconds() -or $ev.Timestamp -gt $end.ToUnixTimeMilliseconds()) { continue }
             $msg = $ev.Message
             $tag = $ev.Tag
 
             if ($msg -match '(-?\d+(\.\d+)?)\s*dBFS' -or $msg -match 'level[:=]\s*(-?\d+(\.\d+)?)') {
-                if ([double]::TryParse($matches[1], [ref]$parsedDb)) {
+                [double]$parsedDb = 0
+                if ([double]::TryParse($matches[1], [Globalization.NumberStyles]::Float, [cultureinfo]::InvariantCulture, [ref]$parsedDb)) {
                     $dbValues.Add($parsedDb)
                 }
             }
@@ -293,6 +350,8 @@ function Build-EvidenceAggregates {
     $maxDb = if ($dbValues.Count -gt 0) { ($dbValues | Measure-Object -Maximum).Maximum } else { $null }
 
     $appErrors = [System.Collections.Generic.List[string]]::new()
+    # REMONI_LOGS_DIR_GUARD
+    New-Item -ItemType Directory -Path $logDir -Force | Out-Null
     $logFiles = Get-ChildItem -Path $logDir -Recurse -File -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -like "app_only_logcat_*.log" -and $_.LastWriteTime -ge $cutoffDt } |
         Sort-Object LastWriteTime -Descending
@@ -318,52 +377,66 @@ function Build-EvidenceAggregates {
             LastTime    = $last.TimeStr
         })
     }
-    $aggregatedEvents = $aggregatedEvents | Sort-Object Count -Descending
+    $aggregatedEvents = @($aggregatedEvents | Sort-Object Count -Descending)
 
     $stalledWrites = 0
     if ($Snapshot -and $Snapshot.Backpressure -and $Snapshot.Backpressure -match 'stalledWrites=(\d+)') {
         $stalledWrites = [int]$matches[1]
     }
-    $captureAlive = $false
-    if ($Snapshot -and $Snapshot.RawEvents) {
-        foreach ($ev in $Snapshot.RawEvents) {
-            if ([string]$ev.Message -match 'dBFS|audio level|AudioRecord|VAD') { $captureAlive = $true; break }
+    $silentTailDiagnostic = if (!$transcripts.Count) {
+        'No new eligible transcripts. Silence and capture health cannot be inferred.'
+    } else { '' }
+
+    # REMONI_TRANSCRIPT_SOUND_FALLBACK_V1
+    if (($footstepsCount + $knocksCount + $impactsCount + $speechCount + $otherSound) -eq 0 -and $transcripts.Count -gt 0) {
+        foreach ($t in $transcripts) {
+            foreach ($tl in @($t.Text -split "\r?\n")) {
+                $s = $tl.Trim()
+                if (-not $s) { continue }
+                if ($s -match '(?i)^Sound\s*:\s*(.+)$') {
+                    $cue = $Matches[1]
+                    if ($cue -match '(?i)footstep|step') { $footstepsCount++ }
+                    elseif ($cue -match '(?i)knock|tap') { $knocksCount++ }
+                    elseif ($cue -match '(?i)impact|bang|thud|slam|crash|drop') { $impactsCount++ }
+                    else { $otherSound++ }
+                } elseif ($s -match '(?i)^Speaker\s*\d*\s*:') {
+                    $speechCount++
+                }
+            }
         }
-    }
-    $silentTailDiagnostic = ""
-    if ($transcripts.Count -eq 0 -and ($HoursBack * 60) -ge 15) {
-        $captureState = if ($captureAlive) { "audio capture/VAD stayed alive" } else { "audio capture/VAD appears stalled" }
-        $handoffState = if ($stalledWrites -gt 0) { "stalledWrites spike detected after network handoff" } else { "no stalledWrites spike detected" }
-        $silentTailDiagnostic = "Silent tail: no transcripts in the last $HoursBack hour(s); $captureState; $handoffState (stalledWrites=$stalledWrites)."
     }
 
     return [PSCustomObject]@{
-        TranscriptState           = $TranscriptState
-        Transcripts              = $transcripts
-        UniqueTranscriptCount    = $transcripts.Count
-        FootstepsCount           = $footstepsCount
-        KnocksCount              = $knocksCount
-        ImpactsCount             = $impactsCount
-        SpeechCount              = $speechCount
-        OtherSoundCount          = $otherSound
-        MinDb                    = $minDb
-        MaxDb                    = $maxDb
-        AggregatedEvents         = $aggregatedEvents
-        AppErrors                = ($appErrors | Select-Object -Unique | Select-Object -Last 5)
+        TranscriptState            = $TranscriptState
+        Transcripts               = $transcripts
+        UniqueTranscriptCount     = $transcripts.Count
+        MaxTranscriptTs           = $maxTranscriptTs
+        CheckpointResumed         = $checkpointResumed
+        Previous = $previous
+        CheckpointTs              = $checkpointTs
+        FootstepsCount            = $footstepsCount
+        KnocksCount               = $knocksCount
+        ImpactsCount              = $impactsCount
+        SpeechCount               = $speechCount
+        OtherSoundCount           = $otherSound
+        MinDb                     = $minDb
+        MaxDb                     = $maxDb
+        AggregatedEvents          = $aggregatedEvents
+        AppErrors                 = @($appErrors | Select-Object -Unique | Select-Object -Last 5)
         TranscriptQualityBreakdown = $qualityBreakdown
-        SilentTailDiagnostic     = $silentTailDiagnostic
-        StalledWrites            = $stalledWrites
+        SilentTailDiagnostic      = $silentTailDiagnostic
+        StalledWrites             = $stalledWrites
     }
 }
 
 function Get-AlertFlags {
     param($SyncResult, $Snapshot, $Aggregates)
     $alerts = [System.Collections.Generic.List[string]]::new()
-    if (-not $SyncResult.HostOk) { $alerts.Add("HOST-OFFLINE") }
-    if ($SyncResult.TranscriptState -eq "SyncFailed") { $alerts.Add("TRANSCRIPT-SYNC-FAILED") }
+    if (!$DryRun -and -not $SyncResult.HostOk) { $alerts.Add("HOST-OFFLINE") }
+    if (!$DryRun -and !$SyncResult.ViewerOk) { $alerts.Add("TRANSCRIPT-SYNC-FAILED") }
     if ($Snapshot) {
         if ($Snapshot.Battery -match 'temp=(\d+(\.\d+)?)C' -and [double]$matches[1] -ge 42.0) { $alerts.Add("HIGH-TEMP($($matches[1])C)") }
-        if ($Snapshot.Battery -match 'battery=(\d+)' -and [int]$matches[1] -lt 20 -and $Snapshot.Battery -match 'charging=false') { $alerts.Add("LOW-BATTERY($($matches[1])%)") }
+        if ($Snapshot.Battery -match 'charging=false' -and $Snapshot.Battery -match 'battery=(\d+)' -and [int]$matches[1] -lt 20) { $alerts.Add("LOW-BATTERY($($matches[1])%)") }
         if ($Aggregates.ImpactsCount -gt 0 -or $Aggregates.KnocksCount -gt 0) { $alerts.Add("SIGNIFICANT-ACOUSTIC-EVENT") }
     }
     return $alerts
@@ -373,21 +446,20 @@ function Invoke-BengaliDeterministicSummary {
     param($Aggregates, $Snapshot, $SyncResult)
     $bullets = [System.Collections.Generic.List[string]]::new()
 
-    # Bengali conversation summary with context-aware messaging
-    if ($Aggregates.TranscriptState -eq "TranscriptsFound" -and $Aggregates.Transcripts.Count -gt 0) {
-        $lastTranscript = $Aggregates.Transcripts[-1]
-        $excerpts = ($Aggregates.Transcripts | Select-Object -Last 2 | ForEach-Object { "$($_.TimeStr): '$($_.Text)'" }) -join "; "
-        $bulletCount = $Aggregates.Transcripts.Count
-        $bullets.Add("১. বক্তৃতা ও কথোপকথন: এই উইন্ডোতে মোট $bulletCount টি বাংলা কথোপকথন রেকর্ড হয়েছে (যেমন: $excerpts)।")
-    } elseif ($Aggregates.TranscriptState -eq "TranscriptsFound") {
-        $bullets.Add("১. বক্তৃতা ও কথোপকথন: কোনো বাংলা বক্তৃতা বা বাক্য রেকর্ড হয়নি।")
+    if ($Aggregates.TranscriptState -ne 'TranscriptsFound') {
+        $bullets.Add('১. কথোপকথনের তথ্য পাওয়া যায়নি। নীরবতা নিশ্চিত করা যায়নি।')
+    } elseif (!$Aggregates.Transcripts.Count) {
+        $bullets.Add('১. এই সময়ে নতুন কোনো প্রতিলিপি পাওয়া যায়নি।')
     } else {
-        $bullets.Add("১. বক্তৃতা ও কথোপকথন: ট্রান্সক্রিপ্ট স্ট্যাটাস অজানা (অবস্থা: $($Aggregates.TranscriptState))। অনুপস্থিত ডেটাকে নীরবতা হিসেবে গণ্য করা হয়নি।")
+        $bullets.Add("১. নতুন প্রতিলিপির সংখ্যা $($Aggregates.Transcripts.Count)।")
+        foreach ($row in ($Aggregates.Transcripts | Where-Object QualityFlag -eq 'VERIFIED' | Select-Object -Last 2)) {
+            $bullets.Add("   $($row.Text)")
+        }
     }
 
     # Sound & motion analysis with severity assessment
-    $soundSummary = "পদশব্দ: $($Aggregates.FootstepsCount), কড়া নাড়া: $($Aggregates.KnocksCount), ইমপ্যাক্ট: $($Aggregates.ImpactsCount)"
-    $dbText = if ($null -ne $Aggregates.MinDb -and $null -ne $Aggregates.MaxDb) { "অ্যাম্বিয়েন্ট লেভেল $($Aggregates.MinDb) থেকে $($Aggregates.MaxDb) dBFS।" } else { "" }
+    $hasAcousticData = ($null -ne $Snapshot) -or (($Aggregates.FootstepsCount + $Aggregates.KnocksCount + $Aggregates.ImpactsCount + $Aggregates.SpeechCount + $Aggregates.OtherSoundCount) -gt 0); $soundSummary = if (-not $hasAcousticData) { "তথ্য পাওয়া যায়নি" } else { "পদশব্দ: $($Aggregates.FootstepsCount), কড়া নাড়া: $($Aggregates.KnocksCount), ইমপ্যাক্ট: $($Aggregates.ImpactsCount)" }
+    $dbText = if ($null -ne $Aggregates.MinDb -and $null -ne $Aggregates.MaxDb) { "অ্যাম্বিয়েন্ট লেভেল $($Aggregates.MinDb) থেকে $($Aggregates.MaxDb) dBFS।" } else { "" }
     $bullets.Add("২. শব্দ ও কম্পন: $soundSummary। $dbText")
 
     # Host health with battery & thermal state assessment
@@ -395,19 +467,19 @@ function Invoke-BengaliDeterministicSummary {
     $bullets.Add("৩. হোস্ট ডিভাইস স্বাস্থ্য: ব্যাটারি ও তাপমাত্রা অবস্থা - $batteryInfo।")
 
     # Camera & stream health with quality assessment
-    $streamInfo = if ($Snapshot) { $Snapshot.Adaptive } else { "স্ট্রীম তথ্য নেই" }
-    $bullets.Add("৪. ক্যামেরা ও স্ট্রীম: $streamInfo।")
+    $streamInfo = if ($Snapshot) { $Snapshot.Adaptive } else { "স্ট্রিম তথ্য নেই" }
+    $bullets.Add("৪. ক্যামেরা ও স্ট্রিম: $streamInfo।")
 
     # Network status with connectivity assessment
-    $netStatus = if ($SyncResult.HostOk) { "হোস্ট সংযুক্ত ও সক্রিয়।" } else { "হোস্ট সংযোগ বিচ্ছিন্ন বা_offline।" }
-    $bullets.Add("৫. নেটওয়ার্ক ও সংযোগ: $netStatus")
+    $netStatus = if ($DryRun) { "সংযোগ পরীক্ষা করা হয়নি।" } elseif ($SyncResult.HostOk) { "হোস্ট সংযুক্ত ও সক্রিয়।" } else { "হোস্ট সংযোগ বিচ্ছিন্ন বা অফলাইন।" }
+    $bullets.Add("৫. নেটওয়ার্ক ও সংযোগ: $netStatus")
 
     return ($bullets -join "`n")
 }
 
 function Invoke-OllamaSummary {
     param($Snapshot, $Aggregates, $SyncResult)
-    if (-not (Ensure-OllamaRunning)) {
+    if (!$SendNow -or $DryRun -or !$Aggregates.Transcripts.Count -or !(Ensure-OllamaRunning)) {
         return (Invoke-BengaliDeterministicSummary -Aggregates $Aggregates -Snapshot $Snapshot -SyncResult $SyncResult)
     }
 
@@ -424,19 +496,18 @@ function Invoke-OllamaSummary {
     }
     if ($Aggregates.TranscriptQualityBreakdown) {
         $qb = $Aggregates.TranscriptQualityBreakdown
-        $contextParts.Add("TRANSCRIPT QUALITY: Verified=$($qb.Verified), LowConfidence=$($qb.LowConfidence), Fallback=$($qb.Fallback), Garbled=$($qb.Garbled) (garbled/fallback clips excluded from transcript text above).")
+        $contextParts.Add("TRANSCRIPT QUALITY: Verified=$($qb.Verified), LowConfidence=$($qb.LowConfidence), Fallback=$($qb.Fallback), Garbled=$($qb.Garbled), Unknown=$($qb.Unknown) (garbled/fallback clips excluded from transcript text above).")
     }
 
     $prompt = @"
-আপনি রিমোটমনিটর (RemoteMonitor) সিস্টেমের seniordesult BengaliaI AI বিশ্লেষক এবং 報告撰寫_champ।
-নিচে প্রদত্ত তথ্যের ওপর ভিত্তিে করে ঠিক ৬ থেকে ৮টি সংক্ষিপ্ত, সুনির্দিষ্ট, এবং পেশাদার বাংলা বুলেট পয়েন্ট তৈরি করুন:
-১. প্রতিটি বুলেট একটি নির্দিষ্ট দিক ধরে should (বক্তৃতা, শব্দ, কামচা, নেটওয়ার্ক, বা alarm) এবং তথ্য সমports
-২. কখনই ইংরেজি শব্দ বা অনুবাদ ব্যবহার করবেন না—শুধু পবিত্র বাংলা ব্যবহার করুন।
-৩. ডেটা অনুপস্থিত হলে "ডেটা উপলব্ধ না" বলুন—never "শূন্য" বা "নিঃশব্দ".
-৪. কোনো স+enSory বা overstated তথ্য লিখবেন না—শুধু যাচাইযোগ্য তথ্য ব্যবহার করুন।
-৫. প্রতিটি বুলেট ১৫ শব্দের'intérieur stay within 15 words in Bengali.
-৬. বুলেটগুলোর ক্রম: (১) বক্তrita সারসংহার, (২) শব্দ পরিস্থিতি, (৩) ডিভাইস স্বাস্থ্য, (৪) কামচা况况, (৫) নেটওয়ার্কállapota, (৬) স fara warnings।
-৭. সত্য যদি অতিরিক্ত তথ্য থাকে, তবে only the most critical ৬টি বুলেট তৈরি করুন।
+আপনি রিমোটমনিটর (RemoteMonitor) সিস্টেমের সিনিয়র Bengali AI বিশ্লেষক এবং রিপোর্ট লেখক।
+নিচে প্রদত্ত তথ্যের উপর ভিত্তি করে ঠিক ৬ থেকে ৮টি সংক্ষিপ্ত, নির্দিষ্ট, এবং পেশাদার বাংলা বুলেট পয়েন্ট তৈরি করুন:
+১. প্রতিটি বুলেট একটি নির্দিষ্ট দিক ধরে থাকবে (বক্তব্য, শব্দ, ডিভাইস স্বাস্থ্য, ক্যামেরা/স্ট্রিম, নেটওয়ার্ক সংযোগ, বা সতর্কতা)।
+২. কখনোই ইংরেজি শব্দ বা ভুল অনুবাদ ব্যবহার করবেন না—শুদ্ধ বাংলা ব্যবহার করুন।
+৩. ডেটা অনুপস্থিত হলে "ডেটা উপলব্ধ না" বলুন—কখনোই "শূন্য" বা "নিঃশব্দ" নয়।
+৪. কোনো মনগড়া বা অতিরঞ্জিত তথ্য লিখবেন না—শুধু যাচাইযোগ্য তথ্য ব্যবহার করুন।
+৫. প্রতিটি বুলেট ১৫ শব্দের মধ্যে রাখুন।
+৬. বুলেটের ক্রম: (১) বক্তব্য সারসংক্ষেপ, (২) শব্দ পরিস্থিতি, (৩) ডিভাইস স্বাস্থ্য, (৪) ক্যামেরা ও স্ট্রিম, (৫) নেটওয়ার্ক সংযোগ, (৬) সতর্কতা।
 
 ডেটা:
 $($contextParts -join "`n`n")
@@ -455,36 +526,50 @@ $($contextParts -join "`n`n")
 
 function Send-DigestEmail {
     param([string]$SubjectText, [string]$BodyText, [switch]$DryRunMode)
+    $reportFile = Join-Path $logDir "Latest_Digest_Report.txt"
+    Write-DigestFile $reportFile $BodyText
+
     if ($DryRunMode) {
-        Write-Host "[DRY-RUN] Email would be sent to $EmailTo with subject: $SubjectText" -ForegroundColor Yellow
-        return
+        Write-Host "[DRY-RUN] Email summary saved to $reportFile. Subject: $SubjectText" -ForegroundColor Yellow
+        return $false
     }
-    if (-not (Test-Path $CredPath)) { throw "DPAPI credential file missing: $CredPath" }
-
-    $cred = Import-Clixml -Path $CredPath
-    $smtp = [System.Net.Mail.SmtpClient]::new($SmtpServer, $Port)
-    $smtp.EnableSsl   = $true
-    $smtp.Timeout     = 20000
-    $smtp.Credentials = $cred.GetNetworkCredential()
-
-    $msg = [System.Net.Mail.MailMessage]::new()
-    $msg.From            = $cred.UserName
-    $msg.To.Add($EmailTo)
-    $msg.Subject         = $SubjectText
-    $msg.SubjectEncoding = [System.Text.Encoding]::UTF8
-    $msg.Body            = $BodyText
-    $msg.BodyEncoding    = [System.Text.Encoding]::UTF8
-    $msg.IsBodyHtml      = $false
+    if (-not (Test-Path $CredPath)) {
+        Write-Warning "DPAPI credential file missing ($CredPath). Email send skipped; digest output saved locally to $reportFile."
+        return $false
+    }
 
     try {
-        $smtp.Send($msg)
-        Write-Host "Digest sent: $SubjectText" -ForegroundColor Green
-    } finally {
-        $msg.Dispose()
-        $smtp.Dispose()
+        $cred = Import-Clixml -Path $CredPath
+        $smtp = [System.Net.Mail.SmtpClient]::new($SmtpServer, $Port)
+        $smtp.EnableSsl   = $true
+        $smtp.Timeout     = 20000
+        $smtp.Credentials = $cred.GetNetworkCredential()
+
+        $msg = [System.Net.Mail.MailMessage]::new()
+        $msg.From            = $cred.UserName
+        $msg.To.Add($EmailTo)
+        $msg.Subject         = $SubjectText
+        $msg.SubjectEncoding = [System.Text.Encoding]::UTF8
+        $msg.Body            = $BodyText
+        $msg.BodyEncoding    = [System.Text.Encoding]::UTF8
+        $msg.IsBodyHtml      = $false
+
+        try {
+            $smtp.Send($msg)
+            Write-Host "Digest email sent: $SubjectText" -ForegroundColor Green
+            return $true
+        } finally {
+            $msg.Dispose()
+            $smtp.Dispose()
+        }
+    } catch {
+        Write-Warning "SMTP delivery failed. Digest saved locally to $reportFile."
+        return $false
     }
 }
 
+function Invoke-TranscriptDigest {
+if ($RegisterTask -and $DryRun) { throw "Dry run cannot register tasks" }
 if ($RegisterTask) {
     $pwshPath = (Get-Command pwsh).Source
     $action   = New-ScheduledTaskAction -Execute $pwshPath -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -SendNow"
@@ -492,12 +577,13 @@ if ($RegisterTask) {
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
     Register-ScheduledTask -TaskName "RemoteMonitorTranscriptEmailDigest" -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
     Write-Host "Task 'RemoteMonitorTranscriptEmailDigest' updated." -ForegroundColor Green
+    return
 }
 
 $syncResult = Sync-HostAndViewer -DryRunMode:$DryRun
 $snapshot   = Get-LatestHostSnapshot
 $aggregates = Build-EvidenceAggregates -Snapshot $snapshot -TranscriptState $syncResult.TranscriptState
-$alerts     = Get-AlertFlags -SyncResult $syncResult -Snapshot $snapshot -Aggregates $aggregates
+$alerts = @(Get-AlertFlags -SyncResult $syncResult -Snapshot $snapshot -Aggregates $aggregates)
 $aiSummary  = Invoke-OllamaSummary -Snapshot $snapshot -Aggregates $aggregates -SyncResult $syncResult
 
 $now        = Get-Date
@@ -506,17 +592,23 @@ $bdStart    = [System.TimeZoneInfo]::ConvertTime([DateTimeOffset]$localStart, $h
 $bdEnd      = [System.TimeZoneInfo]::ConvertTime([DateTimeOffset]$now, $hostTz)
 $timeRange  = "$($localStart.ToString('yyyy-MM-dd HH:mm')) Local ($($bdStart.ToString('HH:mm')) BD) to $($now.ToString('yyyy-MM-dd HH:mm')) Local ($($bdEnd.ToString('HH:mm')) BD)"
 
-$subject    = if ($alerts.Count -gt 0) {
-    "[ALERT: $($alerts -join ', ')] RemoteMonitor Digest ($($now.ToString('yyyy-MM-dd HH:mm')))"
-} else {
-    "RemoteMonitor Digest ($($now.ToString('yyyy-MM-dd HH:mm')))"
-}
+$subject = "Remote Monitor Digest"
 
 $bodyLines = [System.Collections.Generic.List[string]]::new()
 $bodyLines.Add("REMOTEMONITOR DIGEST REPORT")
-$bodyLines.Add("Window: $timeRange")
+$bodyLines.Add("Diagnostics window: $timeRange")
 $bodyLines.Add("Status: $(if ($alerts.Count -gt 0) { "WARNING/ALERT ($($alerts -join ', '))" } else { "OK" })")
 $bodyLines.Add("ADB Sync Status: $($syncResult.Message)")
+
+if ($aggregates.CheckpointResumed) {
+    $ckptDto = [DateTimeOffset]::FromUnixTimeMilliseconds($aggregates.CheckpointTs)
+    $ckptLocal = $ckptDto.ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss')
+    $ckptBD    = [System.TimeZoneInfo]::ConvertTime($ckptDto, $hostTz).ToString('HH:mm:ss')
+    $bodyLines.Add("Resume Mode: Resumed from Checkpoint ($ckptLocal Local / $ckptBD BD)")
+} else {
+    $bodyLines.Add("Resume Mode: Initial / Full Lookback Window ($HoursBack hours)")
+}
+
 $bodyLines.Add("====================================================================")
 $bodyLines.Add("")
 
@@ -527,10 +619,10 @@ $bodyLines.Add("")
 $bodyLines.Add("2. SPEECH & CONVERSATION TRANSCRIPTS")
 if ($aggregates.TranscriptQualityBreakdown) {
     $qb = $aggregates.TranscriptQualityBreakdown
-    $bodyLines.Add("  - Transcript Quality: Verified=$($qb.Verified), LowConfidence=$($qb.LowConfidence), Fallback=$($qb.Fallback), Garbled=$($qb.Garbled)")
+    $bodyLines.Add("  - Transcript Quality: Verified=$($qb.Verified), LowConfidence=$($qb.LowConfidence), Fallback=$($qb.Fallback), Garbled=$($qb.Garbled), Unknown=$($qb.Unknown)")
 }
 if ($aggregates.TranscriptState -eq "TranscriptsFound" -and $aggregates.Transcripts.Count -gt 0) {
-    $bodyLines.Add("  - Count: $($aggregates.Transcripts.Count) unique Bengali transcript(s) in window.")
+    $bodyLines.Add("  - Count: $($aggregates.Transcripts.Count) new unique transcript(s).")
     foreach ($t in $aggregates.Transcripts) {
         $bodyLines.Add("    * [$($t.TimeStr)] ($($t.Room)) [$($t.QualityFlag)]: $($t.Text)")
     }
@@ -576,11 +668,31 @@ if ($aggregates.AppErrors.Count -gt 0) {
 
 if ($aggregates.SilentTailDiagnostic) {
     $bodyLines.Add("")
-    $bodyLines.Add("7. SILENT-TAIL / CAPTURE-STALL DIAGNOSTIC")
+    $bodyLines.Add("7. TRANSCRIPT AVAILABILITY")
     $bodyLines.Add("  - $($aggregates.SilentTailDiagnostic)")
 }
 
 $digestText = $bodyLines -join "`r`n"
-Write-Host $digestText -ForegroundColor Cyan
+Write-Host "Digest state $($aggregates.TranscriptState), new rows $($aggregates.Transcripts.Count)"
 
-Send-DigestEmail -SubjectText $subject -BodyText $digestText -DryRunMode:$DryRun
+$preview = $DryRun -or !$SendNow
+$accepted = Send-DigestEmail -SubjectText $subject -BodyText $digestText -DryRunMode:$preview
+if ($preview) { return 'Preview' }
+if (!$accepted) { return 'LocalOnly' }
+if ($UseCheckpoint -and $syncResult.ViewerOk -and $aggregates.TranscriptState -eq 'TranscriptsFound' -and $aggregates.Transcripts.Count) {
+    Save-TranscriptCheckpoint $aggregates
+}
+return 'Sent'
+}
+
+if ($MyInvocation.InvocationName -eq '.') { return }
+$lock = $null
+try {
+    if ($SendNow -and !$DryRun -and !$RegisterTask) {
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($CheckpointFile))
+        $lock = [IO.File]::Open("$CheckpointFile.lock", 'OpenOrCreate', 'ReadWrite', 'None')
+    }
+    Invoke-TranscriptDigest
+} finally {
+    if ($lock) { $lock.Dispose() }
+}

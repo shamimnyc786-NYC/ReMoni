@@ -1,0 +1,5 @@
+/state/.transcript_email_checkpoint.json*
+/state/5_temp_tests.log
+/.smtp_cred.xml
+state/*.jsonl
+state/*.json
