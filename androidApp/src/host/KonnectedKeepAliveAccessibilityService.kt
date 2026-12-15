@@ -48,11 +48,20 @@ class KonnectedKeepAliveAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Lightweight opportunistic revival check — zero disk I/O on main thread.
+        // Zero disk I/O and zero coroutine dispatch on main thread when already healthy or within cooldown.
         val nowMs = SystemClock.elapsedRealtime()
-        val action = evaluateReviveAction(nowMs)
-        if (action != HostKeepAlivePolicy.ReviveAction.NONE) {
-            serviceScope.launch {
+        if ((lastReviveAttemptMs > 0L) && (nowMs - lastReviveAttemptMs < HostKeepAlivePolicy.EVENT_REVIVE_COOLDOWN_MS)) {
+            return
+        }
+        if (HostMonitorService.isRunning) {
+            val serverUp = runCatching {
+                HostController.getInstance(applicationContext).uiState.value.serverRunning
+            }.getOrDefault(defaultValue = false)
+            if (serverUp) return
+        }
+        serviceScope.launch {
+            val action = evaluateReviveAction(SystemClock.elapsedRealtime())
+            if (action != HostKeepAlivePolicy.ReviveAction.NONE) {
                 executeReviveAction(action, reason = "accessibility_event")
             }
         }

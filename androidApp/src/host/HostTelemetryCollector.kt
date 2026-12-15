@@ -49,6 +49,8 @@ class HostTelemetryCollector(
     private val hostServiceStartTimeMs = SystemClock.elapsedRealtime()
 
     private var job: Job? = null
+    @Volatile
+    private var batteryReceiverRegistered = false
 
     @Volatile
     private var activeViewersCount = 0
@@ -113,6 +115,7 @@ class HostTelemetryCollector(
         }
     }
 
+    @Synchronized
     fun start() {
         if (job?.isActive == true) return
         gravityInitialized = false
@@ -125,10 +128,13 @@ class HostTelemetryCollector(
         accelSensor?.let { sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL, 1_000_000) }
         proximitySensor?.let { sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL, 1_000_000) }
 
-        val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
-        val sticky = appContext.registerReceiver(batteryReceiver, filter)
-        if (sticky != null) {
-            batteryReceiver.onReceive(appContext, sticky)
+        if (!batteryReceiverRegistered) {
+            val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+            val sticky = runCatching { appContext.registerReceiver(batteryReceiver, filter) }.getOrNull()
+            batteryReceiverRegistered = true
+            if (sticky != null) {
+                batteryReceiver.onReceive(appContext, sticky)
+            }
         }
 
         job = coroutineScope.launch(Dispatchers.Default) {
@@ -140,14 +146,18 @@ class HostTelemetryCollector(
         }
     }
 
+    @Synchronized
     fun stop() {
         job?.cancel()
         job = null
         sensorManager?.unregisterListener(this)
-        try {
-            appContext.unregisterReceiver(batteryReceiver)
-        } catch (_: Exception) {
-            // Ignored if not registered
+        if (batteryReceiverRegistered) {
+            batteryReceiverRegistered = false
+            try {
+                appContext.unregisterReceiver(batteryReceiver)
+            } catch (_: Exception) {
+                // Ignored if not registered
+            }
         }
     }
 

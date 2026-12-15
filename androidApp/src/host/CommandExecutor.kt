@@ -132,7 +132,7 @@ class CommandExecutor(
                 onToggleMotion(desired)
             }
             CommandAction.REQUEST_APP_LIST -> {
-                scope.launch {
+                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
                     val apps = appInventoryManager.getInstalledApps()
                     onSendWireMessage(WireMessage.AppListSnapshot(apps))
                 }
