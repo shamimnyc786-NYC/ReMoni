@@ -24,6 +24,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,6 +37,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.shamim.remotemonitor.analysis.FusionJudgePreference
+import com.shamim.remotemonitor.analysis.EnsembleTranscriptionResult
 import com.shamim.remotemonitor.analysis.OpenAiAudioTransport
 import com.shamim.remotemonitor.analysis.TranscriberProviderId
 import com.shamim.remotemonitor.analysis.TranscriptLanguageMode
@@ -52,10 +54,91 @@ private enum class ConfigTab(val label: String) {
     PIPELINE("Pipeline"),
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Stable, video-frame-independent state slice for [GoldStandardTranscriberCard] so 30 FPS
+ * camera frames and audio waveform ticks never trigger unnecessary recompositions here.
+ */
+@Immutable
+data class TranscriberCardUiState(
+    val transcriberConfig: TranscriberConfig = TranscriberConfig(),
+    val isTranscribing: Boolean = false,
+    val continuousTranscribe: Boolean = false,
+    val latestTranscript: String = "",
+    val lastTranscriptionResult: EnsembleTranscriptionResult? = null,
+    val testingProvider: TranscriberProviderId? = null,
+    val providerTestStatuses: Map<TranscriberProviderId, String> = emptyMap(),
+) {
+    companion object {
+        fun fromViewerState(state: ViewerUiState): TranscriberCardUiState = TranscriberCardUiState(
+            transcriberConfig = state.transcriberConfig,
+            isTranscribing = state.isTranscribing,
+            continuousTranscribe = state.continuousTranscribe,
+            latestTranscript = state.latestTranscript,
+            lastTranscriptionResult = state.lastTranscriptionResult,
+            testingProvider = state.testingProvider,
+            providerTestStatuses = state.providerTestStatuses,
+        )
+    }
+}
+
 @Composable
 fun GoldStandardTranscriberCard(
     state: ViewerUiState,
+    micLive: Boolean,
+    onCombineModeChange: (TranscriptionCombineMode) -> Unit,
+    onToggleProviderChip: (TranscriberProviderId) -> Unit,
+    onSetPrimaryProvider: (TranscriberProviderId) -> Unit,
+    onSetProviderEnabled: (TranscriberProviderId, Boolean) -> Unit,
+    onProviderApiKeyChange: (TranscriberProviderId, String) -> Unit,
+    onProviderBaseUrlChange: (TranscriberProviderId, String) -> Unit,
+    onProviderModelChange: (TranscriberProviderId, String) -> Unit,
+    onProviderTransportChange: (TranscriberProviderId, OpenAiAudioTransport) -> Unit,
+    onTestProvider: (TranscriberProviderId) -> Unit,
+    onFusionJudgeChange: (FusionJudgePreference) -> Unit,
+    onLanguageModeChange: (TranscriptLanguageMode) -> Unit,
+    onClipSecondsChange: (Int) -> Unit,
+    onVadTrimChange: (Boolean) -> Unit,
+    onContextCarryoverChange: (Boolean) -> Unit,
+    onTranscribeNow: () -> Unit,
+    onContinuousTranscribeChange: (Boolean) -> Unit,
+) {
+    val cardState = remember(
+        state.transcriberConfig,
+        state.isTranscribing,
+        state.continuousTranscribe,
+        state.latestTranscript,
+        state.lastTranscriptionResult,
+        state.testingProvider,
+        state.providerTestStatuses,
+    ) {
+        TranscriberCardUiState.fromViewerState(state)
+    }
+    GoldStandardTranscriberCard(
+        state = cardState,
+        micLive = micLive,
+        onCombineModeChange = onCombineModeChange,
+        onToggleProviderChip = onToggleProviderChip,
+        onSetPrimaryProvider = onSetPrimaryProvider,
+        onSetProviderEnabled = onSetProviderEnabled,
+        onProviderApiKeyChange = onProviderApiKeyChange,
+        onProviderBaseUrlChange = onProviderBaseUrlChange,
+        onProviderModelChange = onProviderModelChange,
+        onProviderTransportChange = onProviderTransportChange,
+        onTestProvider = onTestProvider,
+        onFusionJudgeChange = onFusionJudgeChange,
+        onLanguageModeChange = onLanguageModeChange,
+        onClipSecondsChange = onClipSecondsChange,
+        onVadTrimChange = onVadTrimChange,
+        onContextCarryoverChange = onContextCarryoverChange,
+        onTranscribeNow = onTranscribeNow,
+        onContinuousTranscribeChange = onContinuousTranscribeChange,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GoldStandardTranscriberCard(
+    state: TranscriberCardUiState,
     micLive: Boolean,
     onCombineModeChange: (TranscriptionCombineMode) -> Unit,
     onToggleProviderChip: (TranscriberProviderId) -> Unit,
@@ -75,7 +158,7 @@ fun GoldStandardTranscriberCard(
     onContinuousTranscribeChange: (Boolean) -> Unit,
 ) {
     val cfg = state.transcriberConfig
-    val readyProviders = cfg.activeReadyProviders()
+    val readyProviders = remember(cfg) { cfg.activeReadyProviders() }
     val hasReady = readyProviders.isNotEmpty()
 
     var showConfig by remember { mutableStateOf(!hasReady) }
@@ -322,6 +405,12 @@ fun GoldStandardTranscriberCard(
                             val secStr = String.format(Locale.US, "%.1fs", lastRes.totalLatencyMs / 1000f)
                             val meta = buildList {
                                 if (lastRes.summary.isNotBlank()) add(lastRes.summary)
+                                if (!lastRes.isNoSpeech && lastRes.ok) {
+                                    add(lastRes.qualityFlag.name)
+                                    if (lastRes.avgDbfs > AudioDsp.SILENCE_DB + 1f) {
+                                        add(String.format(Locale.US, "%.1f dBFS", lastRes.avgDbfs))
+                                    }
+                                }
                                 add(secStr)
                             }.joinToString(" • ")
                             Text(

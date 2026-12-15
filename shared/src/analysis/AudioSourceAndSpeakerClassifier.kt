@@ -66,9 +66,16 @@ data class StructuredTranscriptEvent(
     val origin: TranscriptOrigin = TranscriptOrigin.FOREGROUND_SPEECH,
     /** Acoustic speaker hint (acoustic_id or "UNKNOWN"); never a family name guessed from text. */
     val speakerHint: String = "",
+    /** Deterministic quality classification — never UNKNOWN for persisted rows. */
+    val qualityFlag: TranscriptQualityFlag = TranscriptQualityFlag.VERIFIED,
+    /** Speech-band RMS level in dBFS rounded to 0.1 dB. */
+    val avgDbfs: Float = rawRmsDb,
+    /** Spatial/source room descriptor (e.g. NEAR_FIELD:LIVE_PERSON, ANOTHER_ROOM:LIVE_PERSON, MID_ROOM:TV_MEDIA). */
+    val roomSource: String = "",
 ) {
     fun toJson(): String {
         val conf = ((confidence * 100f).roundToInt() / 100f).coerceIn(0f, 1f)
+        val safeDb = if (avgDbfs.isFinite()) ((avgDbfs * 10f).roundToInt() / 10f) else AudioDsp.SILENCE_DB
         return buildString {
             append('{')
             append("\"timestamp\":\"").append(jsonEscape(timestamp)).append("\",")
@@ -80,6 +87,9 @@ data class StructuredTranscriptEvent(
             append("\"english_text\":\"").append(jsonEscape(englishText)).append('"')
             append(",\"origin\":\"").append(origin.name).append("\"")
             append(",\"speaker_hint\":\"").append(jsonEscape(speakerHint)).append('"')
+            append(",\"quality_flag\":\"").append(qualityFlag.name).append('"')
+            append(",\"avg_dbfs\":").append(safeDb)
+            append(",\"room_source\":\"").append(jsonEscape(roomSource.ifBlank { sourceType.wireValue })).append('"')
             append('}')
         }
     }
@@ -97,6 +107,9 @@ data class StructuredTranscriptEvent(
             nowUtcMs: Long = System.currentTimeMillis(),
             origin: TranscriptOrigin = TranscriptOrigin.FOREGROUND_SPEECH,
             speakerHint: String = "",
+            qualityFlag: TranscriptQualityFlag = TranscriptQualityFlag.VERIFIED,
+            avgDbfs: Float = rawRmsDb,
+            roomSource: String = "",
         ): StructuredTranscriptEvent {
             val trimmed = cleanedText.trim()
             val hasBengali = trimmed.any { it in '\u0980'..'\u09FF' }
@@ -137,6 +150,9 @@ data class StructuredTranscriptEvent(
                 rawRmsDb = rawRmsDb,
                 origin = origin,
                 speakerHint = speakerHint,
+                qualityFlag = qualityFlag,
+                avgDbfs = if (avgDbfs.isFinite()) avgDbfs else rawRmsDb,
+                roomSource = roomSource.ifBlank { sourceType.wireValue },
             )
         }
     }

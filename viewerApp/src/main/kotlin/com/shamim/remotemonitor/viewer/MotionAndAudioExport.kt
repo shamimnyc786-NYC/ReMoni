@@ -121,8 +121,14 @@ object MotionAndAudioExport {
                 }
             }
             if (structuredTranscripts.isNotEmpty()) {
+                val verifiedCount = structuredTranscripts.count { it.qualityFlag == com.shamim.remotemonitor.analysis.TranscriptQualityFlag.VERIFIED }
+                val lowConfCount = structuredTranscripts.count { it.qualityFlag == com.shamim.remotemonitor.analysis.TranscriptQualityFlag.LOW_CONFIDENCE }
+                val fallbackCount = structuredTranscripts.count { it.qualityFlag == com.shamim.remotemonitor.analysis.TranscriptQualityFlag.SUSPECTED_FALLBACK }
+                val garbledCount = structuredTranscripts.count { it.qualityFlag == com.shamim.remotemonitor.analysis.TranscriptQualityFlag.GARBLED }
                 appendLine()
                 appendLine("## Structured Transcript JSONL (Path A Source/Speaker + Path B ASR)")
+                appendLine()
+                appendLine("- **Quality Breakdown:** Verified=$verifiedCount | LowConfidence=$lowConfCount | SuspectedFallback=$fallbackCount | Garbled=$garbledCount")
                 appendLine()
                 appendLine("```jsonl")
                 for (st in structuredTranscripts.reversed()) {

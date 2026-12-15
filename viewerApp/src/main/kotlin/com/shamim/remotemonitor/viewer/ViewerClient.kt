@@ -39,7 +39,10 @@ import com.shamim.remotemonitor.analysis.SpeechProximity
 import com.shamim.remotemonitor.analysis.StructuredTranscriptEvent
 import com.shamim.remotemonitor.analysis.TemporalLabelTracker
 import com.shamim.remotemonitor.analysis.TranscriberProviderId
+import com.shamim.remotemonitor.analysis.TranscriptCleaner
 import com.shamim.remotemonitor.analysis.TranscriptLanguageMode
+import com.shamim.remotemonitor.analysis.TranscriptQualityClassifier
+import com.shamim.remotemonitor.analysis.TranscriptQualityFlag
 import com.shamim.remotemonitor.analysis.TranscriptionCombineMode
 import com.shamim.remotemonitor.analysis.TransportKind
 import com.shamim.remotemonitor.analysis.VadUtterance
@@ -177,6 +180,19 @@ data class LiveFaceTrack(
     val receivedAtMs: Long,
 )
 
+@androidx.compose.runtime.Immutable
+data class TelemetryFreshness(
+    val lastUpdatedEpochMs: Long,
+    val ageMs: Long,
+    val isStale: Boolean,
+    val transportModeLabel: String,
+    val batteryThermalSummary: String,
+) {
+    companion object {
+        const val DEFAULT_STALE_THRESHOLD_MS: Long = 8_000L
+    }
+}
+
 data class ViewerUiState(
     val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
     val connectedAddress: String = "",
@@ -263,7 +279,58 @@ data class ViewerUiState(
     val diagnosticsStatus: String = "",
     val alertsSnoozedUntilMs: Long = 0L,
     val liveFaceTracks: Map<Int, LiveFaceTrack> = emptyMap(),
-)
+) {
+    fun telemetryFreshness(
+        nowEpochMs: Long = System.currentTimeMillis(),
+        staleThresholdMs: Long = TelemetryFreshness.DEFAULT_STALE_THRESHOLD_MS,
+    ): TelemetryFreshness {
+        val lastMs = maxOf(
+            lastTelemetryReceivedMs,
+            hostHealthTelemetry?.timestampMs ?: 0L,
+        )
+        val age = if (lastMs > 0L) (nowEpochMs - lastMs).coerceAtLeast(0L) else Long.MAX_VALUE
+        val stale = when {
+            connectionStatus != ConnectionStatus.CONNECTED -> lastMs > 0L && age > staleThresholdMs
+            lastMs <= 0L -> true
+            else -> age > staleThresholdMs
+        }
+        val peerHost = activePeerIp.substringBefore(':').ifBlank { connectedAddress.substringBefore(':') }.trim()
+        val transportLabel = when {
+            connectionStatus != ConnectionStatus.CONNECTED && !isReconnecting -> "Offline"
+            realTimeTransportState.isNotBlank() && !realTimeTransportState.equals("Offline", ignoreCase = true) ->
+                realTimeTransportState
+            peerHost.startsWith("100.") -> "Tailscale"
+            peerHost.startsWith("192.168.") || peerHost.startsWith("10.") || peerHost.startsWith("172.") -> "LAN"
+            peerHost == "127.0.0.1" || peerHost == "localhost" -> "Loopback (:5555)"
+            else -> if (connectionStatus == ConnectionStatus.CONNECTED) "Connected" else "Offline"
+        }
+        val healthTel = hostHealthTelemetry
+        val legacyTel = telemetry
+        val batPct = healthTel?.batteryPercent ?: legacyTel?.batteryPercent
+        val charging = healthTel?.isCharging ?: legacyTel?.isCharging
+        val tempC = healthTel?.batteryTempC ?: legacyTel?.batteryTempC
+        val thermal = healthTel?.thermalStatus
+        val batThermal = buildList {
+            if (batPct != null && batPct >= 0) {
+                add("${batPct}%${if (charging == true) " ⚡" else ""}")
+            }
+            if (tempC != null && tempC > 0f) {
+                add(String.format(Locale.US, "%.1f°C", tempC))
+            }
+            if (!thermal.isNullOrBlank() && thermal != "NONE") {
+                add("Thermal $thermal")
+            }
+        }.joinToString(" • ").ifBlank { "Health pending" }
+
+        return TelemetryFreshness(
+            lastUpdatedEpochMs = lastMs,
+            ageMs = if (lastMs > 0L) age else -1L,
+            isStale = stale,
+            transportModeLabel = transportLabel,
+            batteryThermalSummary = batThermal,
+        )
+    }
+}
 
 class ViewerClient private constructor(context: Context) {
     private val appContext = context.applicationContext
@@ -275,7 +342,19 @@ class ViewerClient private constructor(context: Context) {
     private val viewerPrefs = appContext.getSharedPreferences(VIEWER_PREFS, Context.MODE_PRIVATE)
     private val savedHostStore = SavedHostStore(appContext)
     private val audioPlayer = AudioPlayer()
-    private val h264Decoder = H264HardwareDecoder()
+    @Volatile
+    private var lastDecoderKeyFrameReqElapsedMs: Long = 0L
+    private val h264Decoder = H264HardwareDecoder(
+        onKeyFrameNeeded = {
+            val nowElapsed = SystemClock.elapsedRealtime()
+            if (nowElapsed - lastDecoderKeyFrameReqElapsedMs >= 1_000L) {
+                lastDecoderKeyFrameReqElapsedMs = nowElapsed
+                if (_uiState.value.connectionStatus == ConnectionStatus.CONNECTED && sessionAuthenticated) {
+                    sendCommand(CommandAction.REQUEST_KEYFRAME, "", logSend = false, silentAck = true)
+                }
+            }
+        },
+    )
     private val transportMonitor = TailscaleTransportMonitor(appContext)
 
     private val rtpReassembler = RtpFrameReassembler(
@@ -437,22 +516,77 @@ class ViewerClient private constructor(context: Context) {
     private val downloadingSegmentMeta = ConcurrentHashMap<String, ForensicSegmentInfo>()
     private val forensicAutoRetryCounts = ConcurrentHashMap<String, Int>()
     private val transcriptDigestLock = Any()
+    private val recentDirectDigestKeys = LinkedHashMap<String, Long>()
 
-    private fun saveTranscriptDigest(tsMs: Long, roomId: String?, summary: String, transcript: String) {
+    private fun saveTranscriptDigest(
+        tsMs: Long,
+        roomId: String?,
+        summary: String,
+        transcript: String,
+        qualityFlag: TranscriptQualityFlag? = null,
+        avgDbfs: Float? = null,
+        roomSource: String? = null,
+        isDirectAsrWrite: Boolean = false,
+    ) {
         runCatching {
+            val cleanedTranscript = TranscriptCleaner.stripDanglingTagLines(transcript)
+                .ifBlank { TranscriptCleaner.stripDanglingTagLines(summary) }
+            if (cleanedTranscript.isBlank() || cleanedTranscript.equals("[NO_SPEECH]", ignoreCase = true)) {
+                return
+            }
             val file = File(appContext.filesDir, "transcripts_digest.jsonl")
             synchronized(transcriptDigestLock) {
-                val jsonObj = JSONObject().apply {
-                    put("ts", tsMs)
-                    put("room", roomId ?: JSONObject.NULL)
-                    put("summary", summary)
-                    put("transcript", transcript)
+                val dedupKey = "${roomId.orEmpty()}|${cleanedTranscript.lowercase()}"
+                // Prune expired dedup entries (> 15s old)
+                val cutoffMs = tsMs - 15_000L
+                val iter = recentDirectDigestKeys.entries.iterator()
+                while (iter.hasNext()) {
+                    if (iter.next().value < cutoffMs) iter.remove()
                 }
+                if (isDirectAsrWrite) {
+                    recentDirectDigestKeys[dedupKey] = tsMs
+                } else {
+                    // Skip callback duplicate when transcribePcmWindow already persisted full acoustic metadata
+                    val prevTs = recentDirectDigestKeys[dedupKey]
+                    if (prevTs != null && kotlin.math.abs(tsMs - prevTs) <= 15_000L) {
+                        return
+                    }
+                    // Also skip if an appended multi-turn transcript's latest turn was just written directly
+                    val lastTurn = cleanedTranscript.lineSequence().lastOrNull()?.trim().orEmpty()
+                    if (lastTurn.isNotEmpty()) {
+                        val turnKey = "${roomId.orEmpty()}|${lastTurn.lowercase()}"
+                        val prevTurnTs = recentDirectDigestKeys[turnKey]
+                        if (prevTurnTs != null && kotlin.math.abs(tsMs - prevTurnTs) <= 15_000L) {
+                            return
+                        }
+                    }
+                }
+
+                val resolvedFlag = qualityFlag ?: TranscriptQualityClassifier.classify(
+                    text = cleanedTranscript,
+                    languageMode = _uiState.value.transcriberConfig.languageMode,
+                    avgDbfs = avgDbfs ?: _uiState.value.audioLevelDb,
+                )
+                val resolvedDb = avgDbfs ?: _uiState.value.audioLevelDb
+                val resolvedSource = roomSource?.takeIf { it.isNotBlank() }
+                    ?: if (isDirectAsrWrite) "MID_ROOM:LIVE_PERSON" else "REMOTE_SYNC"
+                val jsonObj = buildTranscriptDigestJson(
+                    tsMs = tsMs,
+                    roomId = roomId,
+                    summary = summary,
+                    transcript = cleanedTranscript,
+                    qualityFlag = resolvedFlag,
+                    avgDbfs = resolvedDb,
+                    roomSource = resolvedSource,
+                )
                 file.appendText(jsonObj.toString() + "\n", Charsets.UTF_8)
                 val lines = file.readLines(Charsets.UTF_8)
                 if (lines.size > 200) {
-                    val trimmed = lines.takeLast(200)
-                    file.writeText(trimmed.joinToString("\n", postfix = "\n"), Charsets.UTF_8)
+                    val trimmed = lines.takeLast(200).joinToString("\n", postfix = "\n")
+                    com.shamim.remotemonitor.storage.AtomicFileOps.writeBytesAtomically(
+                        file,
+                        trimmed.toByteArray(Charsets.UTF_8),
+                    )
                 }
             }
         }.onFailure { err ->
@@ -1780,10 +1914,22 @@ class ViewerClient private constructor(context: Context) {
                         timestampMs = nowMs,
                     )
                     appendMonitorEvent(ev)
+                    val activeRoomId = adaptiveMemory.activeRoom().roomId
+                    val resolvedRoomSource = "${proximityEstimate.proximity.wireValue}:${structured?.sourceType?.wireValue ?: AudioSourceType.LIVE_PERSON.wireValue}"
+                    saveTranscriptDigest(
+                        tsMs = nowMs,
+                        roomId = activeRoomId,
+                        summary = res.summary.ifBlank { res.finalText.take(120) },
+                        transcript = res.finalText,
+                        qualityFlag = res.qualityFlag,
+                        avgDbfs = db,
+                        roomSource = resolvedRoomSource,
+                        isDirectAsrWrite = true,
+                    )
                     // Index spoken transcript in FamilyDatabase FTS5 so Family tab search returns hits.
                     awaitFusionSessionLogger()?.recordSpokenTranscript(
                         transcriptText = res.finalText,
-                        roomId = adaptiveMemory.activeRoom().roomId,
+                        roomId = activeRoomId,
                         timestampMs = nowMs,
                     )
                     // Grow vocabulary from spoken Bengali so the next cycle spells it exactly.
@@ -2875,13 +3021,14 @@ class ViewerClient private constructor(context: Context) {
             Log.w(TAG, "H.264 bitmap conversion failed: ${e.message}")
             return
         }
+        val codecLabel = h264Decoder.activeCodecLabel()
         _uiState.update { state ->
             state.copy(
                 cameraFrame = bitmap,
                 cameraFrameCount = state.cameraFrameCount + 1,
                 cameraFps = fps,
                 cameraFrameKb = kb,
-                cameraCodecLabel = "H.264 HW",
+                cameraCodecLabel = codecLabel,
             )
         }
     }
@@ -3316,9 +3463,14 @@ class ViewerClient private constructor(context: Context) {
             }
 
             is WireMessage.HostHealthTelemetry -> {
-                val prev = _uiState.value.hostHealthTelemetry
-                _uiState.update { it.copy(hostHealthTelemetry = message) }
                 val nowMs = System.currentTimeMillis()
+                val prev = _uiState.value.hostHealthTelemetry
+                _uiState.update {
+                    it.copy(
+                        hostHealthTelemetry = message,
+                        lastTelemetryReceivedMs = nowMs,
+                    )
+                }
                 val changed = prev == null ||
                     prev.thermalStatus != message.thermalStatus ||
                     prev.motionState != message.motionState ||
@@ -3809,8 +3961,11 @@ class ViewerClient private constructor(context: Context) {
             val nowMs = System.currentTimeMillis()
             var note = "Retention set to ${clamped}d"
             if (repo != null) {
+                val cutoffMs = nowMs - clamped * 86_400_000L
                 val links = runCatching { repo.pruneStaleForensicLinks(clamped, nowMs) }.getOrDefault(0)
-                runCatching { repo.closeStaleSessions(nowMs - clamped * 86_400_000L, nowMs) }
+                runCatching { repo.closeStaleSessions(cutoffMs, nowMs) }
+                runCatching { repo.pruneBoundedHistory() }
+                runCatching { repo.pruneTombstones(cutoffMs) }
                 var files = 0
                 synchronized(forensicStorageLock) {
                     runCatching {
@@ -4939,6 +5094,39 @@ class ViewerClient private constructor(context: Context) {
         internal const val FACE_TRACK_TTL_MS = 10_000L
         private val HEARTBEAT_INTERVAL = 5.seconds
         private val EMPTY_BYTES = ByteArray(0)
+
+        internal fun buildTranscriptDigestJson(
+            tsMs: Long,
+            roomId: String?,
+            summary: String,
+            transcript: String,
+            qualityFlag: TranscriptQualityFlag,
+            avgDbfs: Float?,
+            roomSource: String?,
+            forensicSegmentId: String? = null,
+        ): JSONObject {
+            val cleanTranscript = TranscriptCleaner.stripDanglingTagLines(transcript)
+            val safeDb = avgDbfs?.takeIf { it.isFinite() }?.let {
+                ((it.coerceIn(AudioDsp.SILENCE_DB, 0f) * 10f).roundToInt() / 10.0)
+            }
+            val safeSource = roomSource?.trim()?.takeIf { it.isNotEmpty() } ?: "MID_ROOM:LIVE_PERSON"
+            return JSONObject().apply {
+                put("ts", tsMs)
+                put("room", roomId?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+                put("summary", summary)
+                put("transcript", cleanTranscript)
+                put("qualityFlag", qualityFlag.name)
+                put("quality_flag", qualityFlag.name)
+                put("avgDbfs", safeDb ?: JSONObject.NULL)
+                put("avg_dbfs", safeDb ?: JSONObject.NULL)
+                put("roomSource", safeSource)
+                put("room_source", safeSource)
+                if (!forensicSegmentId.isNullOrBlank()) {
+                    put("forensicSegmentId", forensicSegmentId)
+                    put("forensic_segment_id", forensicSegmentId)
+                }
+            }
+        }
 
         @Volatile
         private var instance: ViewerClient? = null

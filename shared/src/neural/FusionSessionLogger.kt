@@ -92,11 +92,18 @@ class FusionSessionLogger(
                 }
             }
             if (recentId != null) {
+                val existing = repo.getInteraction(recentId)
+                val combinedTranscript = if (existing != null && existing.transcriptText.isNotBlank()) {
+                    "${existing.transcriptText}\n$clean"
+                } else {
+                    clean
+                }
                 repo.finishInteraction(
                     interactionId = recentId,
                     endedMs = timestampMs,
-                    summaryText = clean.take(120),
-                    transcriptText = clean,
+                    summaryText = combinedTranscript.take(120),
+                    transcriptText = combinedTranscript,
+                    nowMs = timestampMs,
                 )
                 synchronized(stateLock) { lastInteractionEndedMs = timestampMs }
             } else {
@@ -118,6 +125,7 @@ class FusionSessionLogger(
                     endedMs = timestampMs,
                     summaryText = clean.take(120),
                     transcriptText = clean,
+                    nowMs = timestampMs,
                 )
                 synchronized(stateLock) {
                     lastInteractionId = interaction.interactionId
