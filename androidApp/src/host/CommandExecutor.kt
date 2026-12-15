@@ -241,14 +241,14 @@ class CommandExecutor(
                 ?: return false to "No system alert tone available"
             val ringtone = RingtoneManager.getRingtone(appContext, uri)
                 ?: return false to "Could not load ringtone"
-            runCatching { activeRingtone.getAndSet(null)?.let { if (it.isPlaying) it.stop() } }
+            runCatching { activeRingtone.getAndSet(null)?.let { if (it.isPlaying) it.stop() } }.getOrNull()
             ringtone.play()
             activeRingtone.set(ringtone)
             scope.launch {
                 delay(3000L)
                 runCatching {
                     if (ringtone.isPlaying) ringtone.stop()
-                }
+                }.getOrNull()
                 activeRingtone.compareAndSet(ringtone, null)
             }
             true to "Playing 3s alert tone on host"

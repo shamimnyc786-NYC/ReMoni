@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import kotlinx.coroutines.CoroutineScope
@@ -36,6 +37,8 @@ class KonnectedKeepAliveAccessibilityService : AccessibilityService() {
 
     @Volatile
     private var lastReviveAttemptMs: Long = 0L
+    private var volumeUpPressCount = 0
+    private var firstVolumeUpPressMs = 0L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -53,6 +56,32 @@ class KonnectedKeepAliveAccessibilityService : AccessibilityService() {
                 executeReviveAction(action, reason = "accessibility_event")
             }
         }
+    }
+
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        if ((event.keyCode != KeyEvent.KEYCODE_VOLUME_UP) ||
+            (event.action != KeyEvent.ACTION_UP) ||
+            (event.repeatCount > 0)
+        ) {
+            return false
+        }
+
+        val nowMs = SystemClock.elapsedRealtime()
+        if ((volumeUpPressCount == 0) || (nowMs - firstVolumeUpPressMs > TRIPLE_VOLUME_WINDOW_MS)) {
+            volumeUpPressCount = 0
+            firstVolumeUpPressMs = nowMs
+        }
+        volumeUpPressCount++
+        if (volumeUpPressCount >= TRIPLE_VOLUME_PRESS_COUNT) {
+            volumeUpPressCount = 0
+            firstVolumeUpPressMs = 0L
+            val controller = HostController.getInstance(applicationContext)
+            if (controller.uiState.value.flashlightOn) {
+                controller.setFlashlight(enabled = false)
+            }
+        }
+        // Keep normal system volume behavior; the third press also acts as the quiet torch-off shortcut.
+        return false
     }
 
     override fun onInterrupt() {
@@ -82,7 +111,7 @@ class KonnectedKeepAliveAccessibilityService : AccessibilityService() {
             val initialAction = HostKeepAlivePolicy.shouldAutoRevive(
                 serviceRunning = HostMonitorService.isRunning,
                 serverRunning = HostController.getInstance(applicationContext).uiState.value.serverRunning,
-                userExplicitlyStopped = HostMonitorService.wasExplicitlyStopped,
+                userExplicitlyStopped = HostMonitorService.isStoppedByUser(applicationContext),
                 nowMs = SystemClock.elapsedRealtime(),
                 lastReviveAttemptMs = 0L,
             )
@@ -108,7 +137,7 @@ class KonnectedKeepAliveAccessibilityService : AccessibilityService() {
         return HostKeepAlivePolicy.shouldAutoRevive(
             serviceRunning = HostMonitorService.isRunning,
             serverRunning = serverRunning,
-            userExplicitlyStopped = HostMonitorService.wasExplicitlyStopped,
+            userExplicitlyStopped = HostMonitorService.isStoppedByUser(applicationContext),
             nowMs = nowMs,
             lastReviveAttemptMs = lastReviveAttemptMs,
         )
@@ -120,7 +149,7 @@ class KonnectedKeepAliveAccessibilityService : AccessibilityService() {
             HostKeepAlivePolicy.ReviveAction.NONE -> Unit
             HostKeepAlivePolicy.ReviveAction.START_SERVICE -> {
                 Log.i(TAG, "Stay-alive ($reason): reviving HostMonitorService")
-                HostMonitorService.startService(applicationContext)
+                HostMonitorService.startServiceAutomatically(applicationContext)
             }
             HostKeepAlivePolicy.ReviveAction.RESTART_SERVER -> {
                 Log.i(TAG, "Stay-alive ($reason): restarting TCP host server inside running service")
@@ -132,6 +161,8 @@ class KonnectedKeepAliveAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val TAG = "KonnectedKeepAliveA11y"
+        private const val TRIPLE_VOLUME_PRESS_COUNT = 3
+        private const val TRIPLE_VOLUME_WINDOW_MS = 1_800L
 
         @Volatile
         var isConnected: Boolean = false

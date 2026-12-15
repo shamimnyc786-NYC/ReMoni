@@ -19,7 +19,7 @@ class KonnectedDeviceAdminReceiver : DeviceAdminReceiver() {
     override fun onEnabled(context: Context, intent: Intent) {
         super.onEnabled(context, intent)
         Log.i(TAG, "KonnectedHost Device Admin enabled; ensuring HostMonitorService is active")
-        HostMonitorService.startService(context.applicationContext)
+        HostMonitorService.startServiceAutomatically(context.applicationContext)
     }
 
     override fun onDisableRequested(context: Context, intent: Intent): CharSequence {

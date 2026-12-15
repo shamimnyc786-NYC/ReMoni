@@ -63,9 +63,10 @@ fun ThermalBatterySurvivalSheet(
     onDismiss: () -> Unit,
     onApplySurvivalProfile: (stepDown720p: Boolean, blackoutDimmer: Boolean, pauseTelemetry: Boolean) -> Unit,
 ) {
+    @Suppress("DEPRECATION")
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var stepDown720p by remember(state.streamQuality, state.survivalProfileActive) {
-        mutableStateOf(state.streamQuality == StreamQuality.LOW || state.survivalProfileActive)
+        mutableStateOf((state.streamQuality == StreamQuality.LOW) || state.survivalProfileActive)
     }
     var blackoutDimmer by remember(state.blackoutDimmerEnabled) {
         mutableStateOf(state.blackoutDimmerEnabled)
@@ -174,7 +175,7 @@ fun ThermalBatterySurvivalSheet(
                 Icon(
                     StreamHubIcons.BatteryCharging,
                     contentDescription = "Apply survival profile",
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(18.dp),
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(

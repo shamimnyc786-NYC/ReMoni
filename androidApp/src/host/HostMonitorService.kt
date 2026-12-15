@@ -20,13 +20,12 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import com.shamim.remotemonitor.MainActivity
 import com.shamim.remotemonitor.R
-import com.shamim.remotemonitor.host.direct.DirectServer
-import java.io.IOException
 
 class HostMonitorService : Service(), LifecycleOwner {
     private val lifecycleRegistry = LifecycleRegistry(this)
@@ -51,7 +50,7 @@ class HostMonitorService : Service(), LifecycleOwner {
         val controller = HostController.getInstance(applicationContext)
         when (intent?.action) {
             ACTION_START -> {
-                wasExplicitlyStopped = false
+                setStoppedByUser(applicationContext, stopped = false)
                 isServiceRunning = true
                 lifecycleRegistry.currentState = Lifecycle.State.RESUMED
                 if (controller.uiState.value.connectedViewers > 0) {
@@ -64,7 +63,6 @@ class HostMonitorService : Service(), LifecycleOwner {
                 )
                 controller.attachServiceLifecycle(this, cameraFgsActive)
                 controller.startServer()
-                DirectServer.get(applicationContext).start()
                 return START_STICKY
             }
 
@@ -93,7 +91,7 @@ class HostMonitorService : Service(), LifecycleOwner {
                     intent.getParcelableExtra(EXTRA_PROJECTION_DATA)
                 }
                 if ((resultCode == Activity.RESULT_OK) && (projectionData != null)) {
-                    wasExplicitlyStopped = false
+                    setStoppedByUser(applicationContext, stopped = false)
                     isServiceRunning = true
                     lifecycleRegistry.currentState = Lifecycle.State.RESUMED
                     acquireWifiLock()
@@ -138,18 +136,22 @@ class HostMonitorService : Service(), LifecycleOwner {
             }
 
             ACTION_STOP -> {
-                wasExplicitlyStopped = true
+                setStoppedByUser(applicationContext, stopped = true)
                 isServiceRunning = false
                 controller.attachServiceLifecycle(null, hasCameraFgs = false)
                 controller.stopAll()
-                DirectServer.get(applicationContext).stop()
                 releaseWifiLock()
                 stopForegroundAndSelf()
                 return START_NOT_STICKY
             }
 
             else -> {
-                wasExplicitlyStopped = false
+                // Null-action starts are automatic (sticky restart, power events), never a user start.
+                if (isStoppedByUser(applicationContext)) {
+                    isServiceRunning = false
+                    stopForegroundAndSelf()
+                    return START_NOT_STICKY
+                }
                 isServiceRunning = true
                 lifecycleRegistry.currentState = Lifecycle.State.RESUMED
                 if (controller.uiState.value.connectedViewers > 0) {
@@ -160,7 +162,6 @@ class HostMonitorService : Service(), LifecycleOwner {
                 val cameraFgsActive = promoteForeground(withMediaProjection = false)
                 controller.attachServiceLifecycle(this, cameraFgsActive)
                 controller.startServer()
-                DirectServer.get(applicationContext).start()
                 return START_STICKY
             }
         }
@@ -168,7 +169,7 @@ class HostMonitorService : Service(), LifecycleOwner {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        if (!wasExplicitlyStopped) {
+        if (!isStoppedByUser(applicationContext)) {
             Log.i(TAG, "Task removed from recents; ensuring HostMonitorService stays alive")
             startService(applicationContext)
         }
@@ -340,7 +341,7 @@ class HostMonitorService : Service(), LifecycleOwner {
             return@withFgsPromoteWakeLock result.hasCameraFgsCapability
         }
 
-        if (foregroundPromoted && activeFgsTypeMask == desiredMask) {
+        if (foregroundPromoted && (activeFgsTypeMask == desiredMask)) {
             val nm = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
             if (nm != null) {
                 val now = SystemClock.elapsedRealtime()
@@ -444,9 +445,19 @@ class HostMonitorService : Service(), LifecycleOwner {
         @Volatile
         private var isServiceRunning: Boolean = false
 
-        @Volatile
-        var wasExplicitlyStopped: Boolean = false
-            private set
+        private const val STATE_PREFS = "host_service_state"
+        private const val KEY_STOPPED_BY_USER = "stopped_by_user"
+
+        /** Persisted so "Stop Server" survives process death and reboot until the user starts it again. */
+        fun isStoppedByUser(context: Context): Boolean =
+            context.applicationContext.getSharedPreferences(STATE_PREFS, MODE_PRIVATE)
+                .getBoolean(KEY_STOPPED_BY_USER, false)
+
+        private fun setStoppedByUser(context: Context, stopped: Boolean) {
+            if (isStoppedByUser(context) == stopped) return
+            context.applicationContext.getSharedPreferences(STATE_PREFS, MODE_PRIVATE)
+                .edit(commit = true) { putBoolean(KEY_STOPPED_BY_USER, stopped) }
+        }
 
         @Volatile
         var hasCameraFgsCapability: Boolean = false
@@ -463,6 +474,15 @@ class HostMonitorService : Service(), LifecycleOwner {
 
         private const val EXTRA_RESULT_CODE = "extra_result_code"
         private const val EXTRA_PROJECTION_DATA = "extra_projection_data"
+
+        /** For boot, watchdog and other automatic triggers: honours an earlier user stop. */
+        fun startServiceAutomatically(context: Context) {
+            if (isStoppedByUser(context)) {
+                Log.i(TAG, "Automatic start skipped: host was stopped by the user")
+                return
+            }
+            startService(context)
+        }
 
         fun startService(context: Context) {
             val intent = Intent(context, HostMonitorService::class.java).setAction(ACTION_START)

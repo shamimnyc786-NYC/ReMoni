@@ -242,7 +242,7 @@ class HostController private constructor(context: Context) {
         cameraStreamer.updateThermalState(
             telemetry.thermalHeadroom,
             telemetry.thermalStatus,
-            telemetry.batteryTempC
+            telemetry.batteryTempC,
         )
         if (hostServer.isRunning.value && (hostServer.connectedClients.value > 0)) {
             hostServer.broadcastMessage(telemetry)
@@ -265,12 +265,12 @@ class HostController private constructor(context: Context) {
                     camId to fps
                 }
             },
-            onSegmentSealed = { sealed ->
+            onSegmentSealed = { (segmentId) ->
                 if (hostServer.isRunning.value && (hostServer.connectedClients.value > 0)) {
                     scope.launch(Dispatchers.IO) {
                         val segments = forensicArchiver.listCompletedSegments()
                         hostServer.broadcastMessage(WireMessage.ForensicSegmentListSnapshot(segments))
-                        addLog("Forensic Auto-Push", "Notified Viewer of sealed ${sealed.segmentId} (${segments.size} total)")
+                        addLog("Forensic Auto-Push", "Notified Viewer of sealed $segmentId (${segments.size} total)")
                     }
                 }
             },
@@ -360,7 +360,6 @@ class HostController private constructor(context: Context) {
     private var syncBroadcastJob: Job? = null
 
     // Phase 3: fresh face embeddings by ByteTrack id for enrollment (includes manual-tap fallback).
-    @Suppress("DataClassContainsArray")
     private data class CachedFaceEmbedding(
         val trackId: Int,
         val embedding: FloatArray,
@@ -370,7 +369,32 @@ class HostController private constructor(context: Context) {
         val boxRight: Float,
         val boxBottom: Float,
         val timestampMs: Long,
-    )
+    ) {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            return (other is CachedFaceEmbedding) &&
+                    (trackId == other.trackId) &&
+                    embedding.contentEquals(other.embedding) &&
+                    (qualityScore == other.qualityScore) &&
+                    (boxLeft == other.boxLeft) &&
+                    (boxTop == other.boxTop) &&
+                    (boxRight == other.boxRight) &&
+                    (boxBottom == other.boxBottom) &&
+                    (timestampMs == other.timestampMs)
+        }
+
+        override fun hashCode(): Int {
+            var res = trackId
+            res = (31 * res) + embedding.contentHashCode()
+            res = (31 * res) + qualityScore.hashCode()
+            res = (31 * res) + boxLeft.hashCode()
+            res = (31 * res) + boxTop.hashCode()
+            res = (31 * res) + boxRight.hashCode()
+            res = (31 * res) + boxBottom.hashCode()
+            res = (31 * res) + timestampMs.hashCode()
+            return res
+        }
+    }
     private val recentFaceEmbeddings = HashMap<Int, CachedFaceEmbedding>()
     private val retentionTtlDaysKey = "retention_ttl_days"
 
@@ -380,7 +404,7 @@ class HostController private constructor(context: Context) {
         onVisualPresenceEvaluate = { visualObs ->
             val assessment = presenceFusionEngine.evaluate(visualObs)
             latestPresenceAssessment = assessment
-            if (assessment.suppressionReason != FalseAlarmSuppressionReason.NONE && visualObs.motionDetected) {
+            if ((assessment.suppressionReason != FalseAlarmSuppressionReason.NONE) && visualObs.motionDetected) {
                 diagnosticRingBuffer.info("Presence", assessment.summary, System.currentTimeMillis())
             }
             _uiState.update { it.copy(lastPresenceSummary = assessment.summary) }
@@ -406,8 +430,8 @@ class HostController private constructor(context: Context) {
             }
             val now = SystemClock.elapsedRealtime()
             if (hostServer.isRunning.value &&
-                _uiState.value.connectedViewers > 0 &&
-                now - lastMotionTelemetryPushMs >= MOTION_TELEMETRY_PUSH_INTERVAL_MS
+                (_uiState.value.connectedViewers > 0) &&
+                (now - lastMotionTelemetryPushMs >= MOTION_TELEMETRY_PUSH_INTERVAL_MS)
             ) {
                 lastMotionTelemetryPushMs = now
                 publishImmediateTelemetry()
@@ -429,6 +453,7 @@ class HostController private constructor(context: Context) {
                     cameraZoomRatio = info.zoomRatio,
                     cameraBrightnessMode = info.brightnessMode,
                     sceneBrightnessPercent = info.sceneBrightnessPercent,
+                    flashlightOn = info.flashlightOn,
                     availableCameras = info.catalog,
                 )
             }
@@ -651,12 +676,14 @@ class HostController private constructor(context: Context) {
                         val onCellular = ui.latestTelemetry?.networkType
                             ?.contains("Cellular", ignoreCase = true) == true
                         val liveActive = ui.cameraStreaming || ui.audioStreaming || ui.screenStreaming
-                        val (targetChunkBytes, paceMs) = when {
+                        val chunkPacing = when {
                             onCellular && liveActive -> FORENSIC_CELLULAR_LIVE_CHUNK_BYTES to FORENSIC_CELLULAR_LIVE_PACE_MS
                             onCellular -> FORENSIC_CELLULAR_IDLE_CHUNK_BYTES to FORENSIC_CELLULAR_IDLE_PACE_MS
                             liveActive -> FORENSIC_WIFI_LIVE_CHUNK_BYTES to FORENSIC_WIFI_LIVE_PACE_MS
                             else -> MonitorProtocol.FORENSIC_CHUNK_BYTES to FORENSIC_CHUNK_PACE_MS
                         }
+                        val targetChunkBytes = chunkPacing.first
+                        val paceMs = chunkPacing.second
                         val maxRead = targetChunkBytes.coerceIn(4 * 1024, chunkBuf.size)
                         val read = raf.read(chunkBuf, 0, maxRead)
                         if (read <= 0) break
@@ -824,7 +851,7 @@ class HostController private constructor(context: Context) {
     /** Phase 3: enroll a tapped face track (or freshest quality face) for [memberId]. */
     private suspend fun enrollFaceFromHost(
         memberId: String,
-        trackId: Int? = null
+        trackId: Int? = null,
     ): Pair<Boolean, String> {
         val repo = familyRepo ?: return false to "Family database unavailable on host"
         // Allow brief sync settlement when Viewer creates a brand-new member right before labeling.
@@ -940,16 +967,21 @@ class HostController private constructor(context: Context) {
                     return
                 }
                 _uiState.update { state ->
-                    val updated =
-                        state.motionSummary.copy(regions = state.motionSummary.regions.map { region ->
-                        if (region.id == message.trackId) region.copy(
-                            label = label,
-                            labelSource = "USER_TAUGHT",
-                            attributes = message.attributes.asSequence().take(8)
-                                .map { it.trim().take(80) }.toList(),
-                            confidence = 1f,
-                        ) else region
-                    })
+                    val updated = state.motionSummary.copy(
+                        regions = state.motionSummary.regions.map { region ->
+                            if (region.id == message.trackId) {
+                                region.copy(
+                                    label = label,
+                                    labelSource = "USER_TAUGHT",
+                                    attributes = message.attributes.asSequence().take(8)
+                                        .map { it.trim().take(80) }.toList(),
+                                    confidence = 1f,
+                                )
+                            } else {
+                                region
+                            }
+                        },
+                    )
                     state.copy(motionSummary = updated)
                 }
                 hostServer.broadcastMessage(
@@ -967,11 +999,15 @@ class HostController private constructor(context: Context) {
                     return
                 }
                 _uiState.update { state ->
-                    val updated = state.motionSummary.copy(regions = state.motionSummary.regions.map { region ->
-                        if (region.id == message.trackId && region.labelSource != "LOCAL") {
-                            region.copy(label = "Object", confidence = 0.55f, labelSource = "LOCAL", attributes = emptyList())
-                        } else region
-                    })
+                    val updated = state.motionSummary.copy(
+                        regions = state.motionSummary.regions.map { region ->
+                            if (region.id == message.trackId && region.labelSource != "LOCAL") {
+                                region.copy(label = "Object", confidence = 0.55f, labelSource = "LOCAL", attributes = emptyList())
+                            } else {
+                                region
+                            }
+                        },
+                    )
                     state.copy(motionSummary = updated)
                 }
                 publishImmediateTelemetry()
@@ -999,7 +1035,9 @@ class HostController private constructor(context: Context) {
             }
             is WireMessage.SyncBatch -> {
                 if (message.nodeId.isBlank() || message.nodeId == engine.nodeId()) return
-                val (rows, dropped) = SyncJson.rowsFromJsonLenient(message.rowsJson) ?: return
+                val syncResult = SyncJson.rowsFromJsonLenient(message.rowsJson) ?: return
+                val rows = syncResult.first
+                val dropped = syncResult.second
                 if (dropped > 0) {
                     Log.w(TAG, "Dropped $dropped malformed sync row(s) from viewer ${message.nodeId}")
                 }
@@ -1286,11 +1324,14 @@ class HostController private constructor(context: Context) {
         publishImmediateTelemetry()
     }
 
-    fun toggleFlashlight(): Pair<Boolean, String> {
-        val target = !_uiState.value.flashlightOn
-        val (ok, detail) = cameraStreamer.setTorch(target)
+    fun toggleFlashlight(): Pair<Boolean, String> = setFlashlight(!_uiState.value.flashlightOn)
+
+    fun setFlashlight(enabled: Boolean): Pair<Boolean, String> {
+        val torchResult = cameraStreamer.setTorch(enabled)
+        val ok = torchResult.first
+        val detail = torchResult.second
         if (ok) {
-            _uiState.update { it.copy(flashlightOn = target) }
+            _uiState.update { it.copy(flashlightOn = enabled) }
             addLog("Flashlight", detail)
             publishImmediateTelemetry()
         } else {
@@ -1609,7 +1650,9 @@ class HostController private constructor(context: Context) {
                             System.currentTimeMillis(),
                         )
                         audioStreamer.stop(notify = false)
-                        val (ok, msg) = audioStreamer.start()
+                        val startRes = audioStreamer.start()
+                        val ok = startRes.first
+                        val msg = startRes.second
                         if (ok) {
                             consecutiveAudioRecoveryFailures = 0
                         } else {
@@ -1830,17 +1873,20 @@ class HostController private constructor(context: Context) {
                     _uiState.update { it.copy(pairingPin = loaded) }
                 }
             }
+            Log.i("HostController", "Host pairing PIN loaded")
             return pairingPin.ifEmpty { loaded }
         }
     }
 
     private fun loadOrCreatePairingPin(): String {
         val stored = hostPrefs.getString(KEY_PAIRING_PIN, null)
-        val (plain, needsMigration) = com.shamim.remotemonitor.security.SecurePrefsCipher.open(
+        val cipherRes = com.shamim.remotemonitor.security.SecurePrefsCipher.open(
             appContext,
             stored,
             AAD_HOST_PAIRING_PIN,
         )
+        val plain = cipherRes.first
+        val needsMigration = cipherRes.second
         val existing = AuthHandshake.normalizePin(plain.orEmpty())
         if (existing.length >= 4) {
             if (needsMigration) persistPairingPin(existing)
@@ -2022,13 +2068,13 @@ class HostController private constructor(context: Context) {
                         writer.flush()
                         continue
                     }
-                    val (success, detail) = commandExecutor.execute(cmd)
+                    val ackResult = commandExecutor.execute(cmd)
                     val ack = org.json.JSONObject().apply {
-                        put("commandId", cmd.id)
-                        put("action", cmd.action.name)
-                        put("success", success)
-                        put("detail", detail)
-                        put("timestampMs", System.currentTimeMillis())
+                        put("commandId", ackResult.commandId)
+                        put("action", ackResult.action.name)
+                        put("success", ackResult.success)
+                        put("detail", ackResult.detail)
+                        put("timestampMs", ackResult.timestampMs)
                     }
                     writer.write(ack.toString() + "\n")
                     writer.flush()

@@ -18,7 +18,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 "BootCompletedReceiver",
                 "System trigger ($action). Starting HostMonitorService automatically..."
             )
-            HostMonitorService.startService(context.applicationContext)
+            HostMonitorService.startServiceAutomatically(context.applicationContext)
         }
     }
 }
