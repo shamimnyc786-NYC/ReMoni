@@ -6,6 +6,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
+import com.shamim.remotemonitor.viewer.ui.screens.dashboard.DashboardIcons
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -50,6 +51,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -78,6 +84,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -169,8 +176,13 @@ import com.shamim.remotemonitor.viewer.ui.screens.camera.FaceLabelDialog
 import com.shamim.remotemonitor.viewer.ui.screens.camera.enrichMotionSummaryWithFaces
 import com.shamim.remotemonitor.viewer.ui.screens.camera.hitTestRegion
 import com.shamim.remotemonitor.viewer.ui.screens.common.LiveCameraBitmapLeaf
+import com.shamim.remotemonitor.viewer.screens.KonnectedControlScreen
 import com.shamim.remotemonitor.viewer.ui.screens.dashboard.DashboardNavTab
 import com.shamim.remotemonitor.viewer.ui.screens.dashboard.ViewerDashboardRoute
+import com.shamim.remotemonitor.viewer.ui.screens.devices.DevicesScreen
+import com.shamim.remotemonitor.viewer.ui.screens.settings.SettingsScreen
+import com.shamim.remotemonitor.viewer.ui.screens.telemetry.TelemetryScreen
+import com.shamim.remotemonitor.viewer.ui.screens.zones.ZonesScreen
 import com.shamim.remotemonitor.viewer.ui.theme.BilingualCaptionPrimaryStyle
 import com.shamim.remotemonitor.viewer.ui.theme.BilingualCaptionSecondaryStyle
 import com.shamim.remotemonitor.viewer.ui.theme.KonnectedTheme
@@ -187,14 +199,12 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.time.Duration.Companion.milliseconds
 
-internal enum class ViewerTab(val title: String, val badge: String) {
-    TELEMETRY("Host", "H"),
-    AUDIO("Audio", "A"),
-    CAMERA("Camera", "C"),
-    SCREEN("Screen", "D"),
-    COMMANDS("Tools", "T"),
-    APPS("Apps", "P"),
-    FAMILY("Family", "F"),
+internal enum class ViewerTab(val title: String) {
+    HOME("Home"),
+    LIVE("Live"),
+    AUDIO("Audio"),
+    CONTROLS("Controls"),
+    FAMILY("Family"),
 }
 
 private enum class FullscreenOrientationMode {
@@ -210,9 +220,10 @@ internal fun ViewerScreen(
     initialPort: Int = MonitorProtocol.DEFAULT_PORT,
     connectTrigger: Int = 0,
     openFullscreenCameraTrigger: Int = 0,
-    initialTab: ViewerTab = ViewerTab.TELEMETRY,
+    initialTab: ViewerTab = ViewerTab.HOME,
     initialTabTrigger: Int = 0,
     allowInnerStitchDashboard: Boolean = true,
+    onOpenDestination: (ViewerDestination) -> Unit = {},
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -221,6 +232,9 @@ internal fun ViewerScreen(
     val state by client.uiState.collectAsState()
     var selectedTab by remember { mutableStateOf(initialTab) }
     var showDetailedTelemetry by remember { mutableStateOf(!allowInnerStitchDashboard) }
+    var showManagementSheet by remember { mutableStateOf(false) }
+    var liveSegment by remember { mutableIntStateOf(0) }
+    var controlsSegment by remember { mutableIntStateOf(0) }
     var isFullscreen by remember { mutableStateOf(false) }
     var orientationMode by remember { mutableStateOf(FullscreenOrientationMode.AUTO) }
     var fullscreenEnteredByRotation by remember { mutableStateOf(false) }
@@ -231,9 +245,6 @@ internal fun ViewerScreen(
     LaunchedEffect(initialTab, initialTabTrigger) {
         if (initialTabTrigger > 0) {
             selectedTab = initialTab
-            if (initialTab == ViewerTab.TELEMETRY && !allowInnerStitchDashboard) {
-                showDetailedTelemetry = true
-            }
         }
     }
 
@@ -257,7 +268,7 @@ internal fun ViewerScreen(
     }
 
     val sessionMounted = state.connectionStatus == ConnectionStatus.CONNECTED || state.hasActiveSession
-    val onVideoTab = sessionMounted && (selectedTab == ViewerTab.CAMERA || selectedTab == ViewerTab.SCREEN)
+    val onVideoTab = sessionMounted && (selectedTab == ViewerTab.LIVE)
 
     // Immersive fullscreen lock: hide status & nav bars with BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
     // and never drop out of fullscreen on transient Tailscale/Wi-Fi reconnections.
@@ -366,7 +377,8 @@ internal fun ViewerScreen(
     // Alert notification tap: jump straight into fullscreen Camera + Live CC.
     LaunchedEffect(openFullscreenCameraTrigger) {
         if (openFullscreenCameraTrigger > 0) {
-            selectedTab = ViewerTab.CAMERA
+            selectedTab = ViewerTab.LIVE
+            liveSegment = 0
             isFullscreen = true
             fullscreenEnteredByRotation = false
             orientationMode = FullscreenOrientationMode.AUTO
@@ -379,7 +391,7 @@ internal fun ViewerScreen(
         if (fullyDisconnected) {
             showDetailedTelemetry = false
         }
-        if (fullyDisconnected || (selectedTab != ViewerTab.CAMERA && selectedTab != ViewerTab.SCREEN)) {
+        if (fullyDisconnected || (selectedTab != ViewerTab.LIVE)) {
             isFullscreen = false
             orientationMode = FullscreenOrientationMode.AUTO
             fullscreenEnteredByRotation = false
@@ -402,7 +414,7 @@ internal fun ViewerScreen(
 
     val showStitchDashboard = allowInnerStitchDashboard &&
         sessionMounted &&
-        selectedTab == ViewerTab.TELEMETRY &&
+        selectedTab == ViewerTab.HOME &&
         !showDetailedTelemetry &&
         !isFullscreen
 
@@ -439,6 +451,14 @@ internal fun ViewerScreen(
                                             }
                                     },
                             )
+                            IconButton(
+                                onClick = { showManagementSheet = true },
+                            ) {
+                                Icon(
+                                    imageVector = DashboardIcons.Tune,
+                                    contentDescription = "Management & Settings",
+                                )
+                            }
                             if (state.connectionStatus != ConnectionStatus.DISCONNECTED || state.hasActiveSession) {
                                 TextButton(
                                     onClick = { client.disconnect() },
@@ -452,22 +472,24 @@ internal fun ViewerScreen(
                 }
             },
             bottomBar = {
-                if (sessionMounted && !isFullscreen && !showStitchDashboard) {
+                if (sessionMounted && !isFullscreen) {
                     NavigationBar {
                         ViewerTab.entries.forEach { tab ->
+                            val icon = when (tab) {
+                                ViewerTab.HOME -> DashboardIcons.Router
+                                ViewerTab.LIVE -> DashboardIcons.Videocam
+                                ViewerTab.AUDIO -> DashboardIcons.GraphicEq
+                                ViewerTab.CONTROLS -> DashboardIcons.Tune
+                                ViewerTab.FAMILY -> DashboardIcons.Person
+                            }
                             NavigationBarItem(
                                 selected = selectedTab == tab,
-                                onClick = {
-                                    if (tab == ViewerTab.TELEMETRY) {
-                                        showDetailedTelemetry = false
-                                    }
-                                    selectedTab = tab
-                                },
+                                onClick = { selectedTab = tab },
                                 icon = {
-                                    Text(
-                                        text = tab.badge,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(22.dp),
                                     )
                                 },
                                 label = {
@@ -484,7 +506,7 @@ internal fun ViewerScreen(
             },
         ) { innerPadding ->
             Box(
-                modifier = if (isFullscreen || showStitchDashboard) {
+                modifier = if (isFullscreen) {
                     Modifier.fillMaxSize()
                 } else {
                     Modifier
@@ -506,10 +528,11 @@ internal fun ViewerScreen(
                     )
                 } else {
                     when (selectedTab) {
-                        ViewerTab.TELEMETRY -> if (!showDetailedTelemetry) {
+                        ViewerTab.HOME -> {
                             ViewerDashboardRoute(
                                 onOpenLiveView = {
-                                    selectedTab = ViewerTab.CAMERA
+                                    selectedTab = ViewerTab.LIVE
+                                    liveSegment = 0
                                     isFullscreen = true
                                     fullscreenEnteredByRotation = false
                                     dismissedAutoFullscreenInLandscape = false
@@ -517,26 +540,82 @@ internal fun ViewerScreen(
                                 },
                                 onSelectNavTab = { navTab ->
                                     when (navTab) {
-                                        DashboardNavTab.HOST -> showDetailedTelemetry = false
-                                        DashboardNavTab.TELEMETRY -> showDetailedTelemetry = true
-                                        DashboardNavTab.ZONES -> selectedTab = ViewerTab.FAMILY
-                                        DashboardNavTab.DEVICES -> selectedTab = ViewerTab.APPS
-                                        DashboardNavTab.SETTINGS -> selectedTab = ViewerTab.COMMANDS
+                                        DashboardNavTab.HOST -> selectedTab = ViewerTab.HOME
+                                        DashboardNavTab.MONITOR -> {
+                                            selectedTab = ViewerTab.LIVE
+                                            liveSegment = 0
+                                        }
+                                        DashboardNavTab.ACTIVITY -> selectedTab = ViewerTab.AUDIO
+                                        DashboardNavTab.SETTINGS -> {
+                                            selectedTab = ViewerTab.CONTROLS
+                                            controlsSegment = 0
+                                        }
                                     }
                                 },
                                 onOpenProfileOrDisconnect = { client.disconnect() },
                             )
-                        } else {
-                            TelemetryTab(
-                                state = state,
-                                onPing = { client.sendCommand(CommandAction.PING, "") },
-                                onQuickListenAudio = {
-                                    selectedTab = ViewerTab.AUDIO
-                                    if (state.telemetry?.audioStreaming != true) {
-                                        client.toggleHostAmbientMic()
-                                    }
-                                },
-                            )
+                        }
+
+                        ViewerTab.LIVE -> {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                PrimaryTabRow(selectedTabIndex = liveSegment, modifier = Modifier.fillMaxWidth()) {
+                                    Tab(
+                                        selected = liveSegment == 0,
+                                        onClick = { liveSegment = 0 },
+                                        text = { Text("Camera Feed") },
+                                    )
+                                    Tab(
+                                        selected = liveSegment == 1,
+                                        onClick = { liveSegment = 1 },
+                                        text = { Text("Screen Share") },
+                                    )
+                                }
+                                if (liveSegment == 0) {
+                                    CameraTab(
+                                        state = state,
+                                        cameraFrameFlow = client.cameraFrameFlow,
+                                        isFullscreen = isFullscreen,
+                                        isDeviceLandscape = isDeviceLandscape,
+                                        orientationMode = orientationMode,
+                                        onToggleFullscreen = toggleFullscreen,
+                                        onToggleOrientationMode = toggleOrientationMode,
+                                        onRotate = client::rotateCameraQuarterTurn,
+                                        onToggleMic = client::toggleHostAmbientMic,
+                                        onSetLiveCaptions = client::setLiveCaptionsEnabled,
+                                        onTranscribeNow = {
+                                            uiScope.launch { client.transcribeRecentAudio() }
+                                        },
+                                        onSaveSnapshot = { saveSnapshotAction(false) },
+                                        onCommand = { action, msg -> client.sendCommand(action, msg) },
+                                        onRefreshFamily = client::refreshFamilyDirectory,
+                                        onTeachHudObject = client::teachHudObject,
+                                        onForgetHudObject = client::forgetHudObject,
+                                        onLabelFace = { region, existingMemberId, newName, role ->
+                                            client.labelFaceFromVideo(
+                                                trackId = region.id.takeIf { it > 0 },
+                                                existingMemberId = existingMemberId,
+                                                newMemberName = newName,
+                                                newMemberRole = role,
+                                                fallbackBox = region,
+                                            )
+                                        },
+                                        onShowMessage = { msg ->
+                                            uiScope.launch { snackbarHostState.showSnackbar(msg) }
+                                        },
+                                    )
+                                } else {
+                                    ScreenTab(
+                                        state = state,
+                                        isFullscreen = isFullscreen,
+                                        isDeviceLandscape = isDeviceLandscape,
+                                        orientationMode = orientationMode,
+                                        onToggleFullscreen = toggleFullscreen,
+                                        onToggleOrientationMode = toggleOrientationMode,
+                                        onSaveSnapshot = { saveSnapshotAction(true) },
+                                        onCommand = { action, msg -> client.sendCommand(action, msg) },
+                                    )
+                                }
+                            }
                         }
 
                         ViewerTab.AUDIO -> AudioTab(
@@ -668,61 +747,35 @@ internal fun ViewerScreen(
                             },
                         )
 
-                        ViewerTab.CAMERA -> CameraTab(
-                            state = state,
-                            cameraFrameFlow = client.cameraFrameFlow,
-                            isFullscreen = isFullscreen,
-                            isDeviceLandscape = isDeviceLandscape,
-                            orientationMode = orientationMode,
-                            onToggleFullscreen = toggleFullscreen,
-                            onToggleOrientationMode = toggleOrientationMode,
-                            onRotate = client::rotateCameraQuarterTurn,
-                            onToggleMic = client::toggleHostAmbientMic,
-                            onSetLiveCaptions = client::setLiveCaptionsEnabled,
-                            onTranscribeNow = {
-                                uiScope.launch {
-                                    client.transcribeRecentAudio()
+                        ViewerTab.CONTROLS -> {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                PrimaryTabRow(selectedTabIndex = controlsSegment, modifier = Modifier.fillMaxWidth()) {
+                                    Tab(
+                                        selected = controlsSegment == 0,
+                                        onClick = { controlsSegment = 0 },
+                                        text = { Text("Remote Actions") },
+                                    )
+                                    Tab(
+                                        selected = controlsSegment == 1,
+                                        onClick = { controlsSegment = 1 },
+                                        text = { Text("App Inventory") },
+                                    )
                                 }
-                            },
-                            onSaveSnapshot = { saveSnapshotAction(false) },
-                            onCommand = { action, msg -> client.sendCommand(action, msg) },
-                            onRefreshFamily = client::refreshFamilyDirectory,
-                            onTeachHudObject = client::teachHudObject,
-                            onForgetHudObject = client::forgetHudObject,
-                            onLabelFace = { region, existingMemberId, newName, role ->
-                                client.labelFaceFromVideo(
-                                    trackId = region.id.takeIf { it > 0 },
-                                    existingMemberId = existingMemberId,
-                                    newMemberName = newName,
-                                    newMemberRole = role,
-                                    fallbackBox = region,
-                                )
-                            },
-                            onShowMessage = { msg ->
-                                uiScope.launch { snackbarHostState.showSnackbar(msg) }
-                            },
-                        )
+                                if (controlsSegment == 0) {
+                                    CommandsTab(
+                                        state = state,
+                                        onToggleMic = client::toggleHostAmbientMic,
+                                        onCommand = { action, msg -> client.sendCommand(action, msg) },
+                                    )
+                                } else {
+                                    AppInventoryTab(
+                                        state = state,
+                                        onCommand = { action, msg -> client.sendCommand(action, msg) },
+                                    )
+                                }
+                            }
+                        }
 
-                        ViewerTab.SCREEN -> ScreenTab(
-                            state = state,
-                            isFullscreen = isFullscreen,
-                            isDeviceLandscape = isDeviceLandscape,
-                            orientationMode = orientationMode,
-                            onToggleFullscreen = toggleFullscreen,
-                            onToggleOrientationMode = toggleOrientationMode,
-                            onSaveSnapshot = { saveSnapshotAction(true) },
-                            onCommand = { action, msg -> client.sendCommand(action, msg) },
-                        )
-
-                        ViewerTab.COMMANDS -> CommandsTab(
-                            state = state,
-                            onToggleMic = client::toggleHostAmbientMic,
-                            onCommand = { action, msg -> client.sendCommand(action, msg) },
-                        )
-                        ViewerTab.APPS -> AppInventoryTab(
-                            state = state,
-                            onCommand = { action, msg -> client.sendCommand(action, msg) }
-                        )
                         ViewerTab.FAMILY -> {
                             LaunchedEffect(Unit) {
                                 client.refreshFamilyDirectory()
@@ -830,7 +883,117 @@ internal fun ViewerScreen(
             }
         }
     }
+
+    if (showManagementSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showManagementSheet = false },
+        ) {
+            ManagementSheetContent(
+                onDismiss = { showManagementSheet = false },
+                onOpenDestination = { destination ->
+                    showManagementSheet = false
+                    onOpenDestination(destination)
+                },
+            )
+        }
+    }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ManagementSheetContent(
+    onDismiss: () -> Unit,
+    onOpenDestination: (ViewerDestination) -> Unit,
+) {
+    var selectedSection by remember { mutableIntStateOf(0) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .fillMaxHeight(0.85f)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Host Management & Settings",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            IconButton(onClick = onDismiss) {
+                Icon(DashboardIcons.Close, contentDescription = "Close Sheet")
+            }
+        }
+
+        PrimaryTabRow(
+            selectedTabIndex = selectedSection,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Tab(
+                selected = selectedSection == 0,
+                onClick = { selectedSection = 0 },
+                text = { Text("Settings", maxLines = 1) },
+            )
+            Tab(
+                selected = selectedSection == 1,
+                onClick = { selectedSection = 1 },
+                text = { Text("Zones", maxLines = 1) },
+            )
+            Tab(
+                selected = selectedSection == 2,
+                onClick = { selectedSection = 2 },
+                text = { Text("Devices", maxLines = 1) },
+            )
+            Tab(
+                selected = selectedSection == 3,
+                onClick = { selectedSection = 3 },
+                text = { Text("Telemetry", maxLines = 1) },
+            )
+        }
+
+        Box(modifier = Modifier.weight(1f)) {
+            when (selectedSection) {
+                0 -> com.shamim.remotemonitor.viewer.ui.screens.settings.UnifiedSettingsRoute(
+                    onSelectNavTab = { tab -> onOpenDestination(tab.destination) },
+                    onOpenForensicRecordings = { onOpenDestination(ViewerDestination.FORENSIC_RECORDINGS) },
+                    onOpenHostDetails = { onOpenDestination(ViewerDestination.HOST_DETAILS) },
+                    onOpenMotionAlerts = { onOpenDestination(ViewerDestination.MOTION_ALERTS) },
+                    onOpenAdvancedTools = { onOpenDestination(ViewerDestination.ADVANCED_TOOLS) },
+                )
+                1 -> com.shamim.remotemonitor.viewer.ui.screens.zones.ZonesRoute(
+                    onBack = { selectedSection = 0 },
+                    onOpenLiveCaptions = { onOpenDestination(ViewerDestination.LIVE_CAPTIONS) },
+                    onOpenCameraControlDrawer = { onOpenDestination(ViewerDestination.LIVE_MONITOR) },
+                )
+                2 -> com.shamim.remotemonitor.viewer.ui.screens.devices.DevicesRoute(
+                    showBottomNav = false,
+                    onOpenHost = { onOpenDestination(ViewerDestination.HOST_DASHBOARD) },
+                    onOpenHostDetails = { onOpenDestination(ViewerDestination.HOST_DETAILS) },
+                    onOpenForensicRecordings = { onOpenDestination(ViewerDestination.FORENSIC_RECORDINGS) },
+                    onOpenTranscriptionSettings = { onOpenDestination(ViewerDestination.TRANSCRIPTION_SETTINGS) },
+                    onSelectNavTab = { tab -> onOpenDestination(tab.destination) },
+                )
+                3 -> com.shamim.remotemonitor.viewer.ui.screens.telemetry.TelemetryRoute(
+                    onSelectNavTab = { tab -> onOpenDestination(tab.destination) },
+                    onOpenForensicRecordings = { onOpenDestination(ViewerDestination.FORENSIC_RECORDINGS) },
+                    onOpenTranscriptionSettings = { onOpenDestination(ViewerDestination.TRANSCRIPTION_SETTINGS) },
+                    onOpenHostDetails = { onOpenDestination(ViewerDestination.HOST_DETAILS) },
+                )
+            }
+        }
+    }
+}
+
+private val DashboardNavTab.destination: ViewerDestination
+    get() = when (this) {
+        DashboardNavTab.HOST -> ViewerDestination.HOST_DASHBOARD
+        DashboardNavTab.MONITOR -> ViewerDestination.LIVE_MONITOR
+        DashboardNavTab.ACTIVITY -> ViewerDestination.ACTIVITY_FORENSICS
+        DashboardNavTab.SETTINGS -> ViewerDestination.UNIFIED_SETTINGS
+    }
 
 @Composable
 private fun ConnectScreen(
@@ -1533,23 +1696,35 @@ private fun AudioTab(
         displayedEvents.filter { it.type == eventFilter }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        WatchdogAlertsCard(
-            state = state,
-            onWatchdogEnabledChange = onWatchdogEnabledChange,
-            onAlertConfigChange = onAlertConfigChange,
-            onAddAlertKeyword = onAddAlertKeyword,
-            onRemoveAlertKeyword = onRemoveAlertKeyword,
-            onExportDiagnostics = onExportDiagnostics,
-        )
-        // Primary Ambient Sound Monitor Card
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    var audioSegment by remember { mutableIntStateOf(0) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        PrimaryTabRow(
+            selectedTabIndex = audioSegment,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Tab(
+                selected = audioSegment == 0,
+                onClick = { audioSegment = 0 },
+                text = { Text("Live Monitor & DSP") },
+            )
+            Tab(
+                selected = audioSegment == 1,
+                onClick = { audioSegment = 1 },
+                text = { Text("Timeline & Chronology") },
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (audioSegment == 0) {
+                // Primary Ambient Sound Monitor Card
+                ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1926,498 +2101,15 @@ private fun AudioTab(
                 },
             )
         }
-
-        // Adaptive Memory (Gold Standard) — Multi-Room Acoustic & Scene Intelligence on S22 Ultra
-        val mem = state.adaptiveMemory
-        val activeRoom = mem.activeRoom
-        val liveMotionSummary = remember(state.telemetry?.motionSummaryEncoded) {
-            MotionSceneSummary.decode(state.telemetry?.motionSummaryEncoded.orEmpty())
-        }
-        val liveIgnorableLabels = remember(liveMotionSummary, activeRoom.knownStaticBackground) {
-            val existingKeys = activeRoom.knownStaticBackground
-                .map { TemporalLabelTracker.normalizeSceneLabelKey(it) }
-                .toSet()
-            liveMotionSummary?.sceneLabels.orEmpty()
-                .map { TemporalLabelTracker.stripConfidenceSuffix(it) }
-                .filter { lbl ->
-                    val k = TemporalLabelTracker.normalizeSceneLabelKey(lbl)
-                    k.isNotEmpty() && !TemporalLabelTracker.isHumanSceneLabel(k) && k !in existingKeys
-                }
-                .distinctBy { TemporalLabelTracker.normalizeSceneLabelKey(it) }
-                .take(4)
-        }
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Adaptive Memory (Gold Standard)",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "Room-isolated acoustics & static objects • Global bilingual vocabulary & voiceprints",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                // Room Profile Switcher
-                Text(
-                    text = "Active Room Profile",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    mem.rooms.forEach { room ->
-                        val selected = room.roomId == mem.activeRoomId
-                        FilterChip(
-                            selected = selected,
-                            onClick = { if (!selected) onSwitchRoom(room.roomId) },
-                            label = {
-                                Text(
-                                    if (selected) "${room.displayName} ●" else room.displayName,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                        )
-                    }
-                    FilterChip(
-                        selected = false,
-                        onClick = {
-                            newRoomNameInput = ""
-                            showCreateRoomDialog = true
-                        },
-                        label = { Text("+ Room") },
-                    )
-                }
-
-                // Active Room Status Metrics
-                val baselineLabel = if (activeRoom.isAcousticBaselineReady) "Ready" else "Calibrating"
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    StatusPill(
-                        label = "Baseline: $baselineLabel",
-                        active = activeRoom.isAcousticBaselineReady,
-                    )
-                    StatusPill(
-                        label = "Global Terms: ${mem.vocabulary.size}",
-                        active = mem.vocabulary.isNotEmpty(),
-                    )
-                    StatusPill(
-                        label = "Corroborated: ${mem.corroboratedEventsCount}",
-                        active = mem.corroboratedEventsCount > 0,
-                    )
-                    if (mem.speakerRefinementsCount > 0) {
-                        StatusPill(
-                            label = "Voice Refinements: ${mem.speakerRefinementsCount}",
-                            active = true,
-                        )
-                    }
-                }
-
-                // Active room's suppressed static background objects
-                if (activeRoom.knownStaticBackground.isNotEmpty()) {
-                    Text(
-                        text = "${activeRoom.displayName} Suppressed Static Objects (tap to re-enable)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        activeRoom.knownStaticBackground.forEach { obj ->
-                            FilterChip(
-                                selected = true,
-                                onClick = { onRemoveStaticObject(obj) },
-                                label = { Text("$obj ×") },
-                            )
-                        }
-                    }
-                }
-
-                // Quick 1-tap ignore for currently visible non-human objects in active room
-                if (liveIgnorableLabels.isNotEmpty()) {
-                    Text(
-                        text = "Seen now in ${activeRoom.displayName} (tap to suppress as static background)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        liveIgnorableLabels.forEach { lbl ->
-                            FilterChip(
-                                selected = false,
-                                onClick = { onIgnoreStaticObject(lbl) },
-                                label = { Text("Ignore $lbl") },
-                            )
-                        }
-                    }
-                }
-
-                // Global bilingual vocabulary chips
-                if (mem.vocabulary.isNotEmpty()) {
-                    Text(
-                        text = "Global Bilingual Terms & Names (tap to remove)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        mem.vocabulary.take(16).forEach { entry ->
-                            val chipText = if (entry.mistakenAs.isNotBlank()) {
-                                "${entry.mistakenAs} → ${entry.term} ×"
-                            } else {
-                                "${entry.term} ×"
-                            }
-                            FilterChip(
-                                selected = false,
-                                onClick = { onRemoveVocabTerm(entry.term) },
-                                label = { Text(chipText, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            )
-                        }
-                    }
-                }
-
-                // Quick Actions Row
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    FilledTonalButton(
-                        onClick = {
-                            vocabTermInput = ""
-                            vocabMistakenInput = ""
-                            vocabHintInput = ""
-                            showAddTermDialog = true
-                        },
-                    ) {
-                        Text("+ Add Term")
-                    }
-                    OutlinedButton(onClick = { showResetRoomConfirm = true }) {
-                        Text("Reset Room")
-                    }
-                    if (mem.rooms.size > 1) {
-                        TextButton(onClick = { onDeleteRoom(activeRoom.roomId) }) {
-                            Text("Delete ${activeRoom.displayName}")
-                        }
-                    }
-                }
-
-                if (state.adaptiveMemoryStatus.isNotBlank()) {
-                    Text(
-                        text = state.adaptiveMemoryStatus,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-        }
-
-        if (showCreateRoomDialog) {
-            AlertDialog(
-                onDismissRequest = { showCreateRoomDialog = false },
-                title = { Text("Create Room Profile") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "Each room keeps its own 3-band acoustic baseline and suppressed static objects while sharing global voiceprints and bilingual terms.",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        OutlinedTextField(
-                            value = newRoomNameInput,
-                            onValueChange = { newRoomNameInput = it },
-                            label = { Text("Room Name (e.g. Nursery, Office)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        enabled = newRoomNameInput.trim().isNotEmpty(),
-                        onClick = {
-                            onCreateRoom(newRoomNameInput.trim())
-                            showCreateRoomDialog = false
-                        },
-                    ) {
-                        Text("Create Room")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showCreateRoomDialog = false }) {
-                        Text("Cancel")
-                    }
-                },
-            )
-        }
-
-        if (showAddTermDialog) {
-            AlertDialog(
-                onDismissRequest = { showAddTermDialog = false },
-                title = { Text("Add Bilingual Term / Correction") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "Saved globally across all rooms for Gold Fusion & Gemini adjudication (never sent to Whisper).",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        OutlinedTextField(
-                            value = vocabTermInput,
-                            onValueChange = { vocabTermInput = it },
-                            label = { Text("Correct Term or Name (e.g. শামীম, Shamim)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
-                            value = vocabMistakenInput,
-                            onValueChange = { vocabMistakenInput = it },
-                            label = { Text("Often Misheard As (optional)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
-                            value = vocabHintInput,
-                            onValueChange = { vocabHintInput = it },
-                            label = { Text("Meaning / Note (optional)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        enabled = vocabTermInput.trim().isNotEmpty(),
-                        onClick = {
-                            onAddVocabTerm(
-                                vocabTermInput.trim(),
-                                vocabMistakenInput.trim(),
-                                vocabHintInput.trim(),
-                            )
-                            showAddTermDialog = false
-                        },
-                    ) {
-                        Text("Save Term")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showAddTermDialog = false }) {
-                        Text("Cancel")
-                    }
-                },
-            )
-        }
-
-        if (showResetRoomConfirm) {
-            AlertDialog(
-                onDismissRequest = { showResetRoomConfirm = false },
-                title = { Text("Reset ${activeRoom.displayName} Memory?") },
-                text = {
-                    Text(
-                        text = "This clears only ${activeRoom.displayName}'s acoustic baseline and suppressed static objects. Other rooms, enrolled voiceprints, and global bilingual terms will be preserved.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            onResetActiveRoom()
-                            showResetRoomConfirm = false
-                        },
-                    ) {
-                        Text("Reset Room")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showResetRoomConfirm = false }) {
-                        Text("Cancel")
-                    }
-                },
-            )
-        }
-
-        // Forensic Archive Sync (Galaxy A56 -> Galaxy S22 Ultra)
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Forensic Archive Sync (A56 → S22)",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "Direct phone-to-phone SHA-256 verified 60s lossless WAV sync",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onRefreshForensicSegments,
-                        enabled = state.connectionStatus == ConnectionStatus.CONNECTED,
-                    ) {
-                        Text("Refresh")
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Auto-sync new 60s segments in background",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Switch(
-                        checked = state.autoSyncForensicEnabled,
-                        onCheckedChange = onAutoSyncForensicChange,
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Prune segment on A56 after SHA-256 ✓",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Switch(
-                        checked = state.deleteHostAfterVerify,
-                        onCheckedChange = onDeleteHostAfterVerifyChange,
-                    )
-                }
-
-                if (state.forensicSyncStatus.isNotBlank()) {
-                    Text(
-                        text = state.forensicSyncStatus,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (state.forensicSyncStatus.contains("mismatch", ignoreCase = true) ||
-                            state.forensicSyncStatus.contains("failed", ignoreCase = true)
-                        ) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        },
-                    )
-                }
-
-                if (state.forensicSegments.isEmpty()) {
-                    Text(
-                        text = "Tap Refresh to fetch sealed 60-second WAV segments stored on Galaxy A56.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    state.forensicSegments.take(8).forEachIndexed { idx, seg ->
-                        if (idx > 0) HorizontalDivider()
-                        val isVerified = seg.segmentId in state.verifiedSegmentIds
-                        val isDownloading = state.activeDownloadSegmentId == seg.segmentId
-                        val partialBytes = state.partialSegmentBytes[seg.segmentId] ?: 0L
-                        val hasPartial = !isVerified && partialBytes in 1L until seg.sizeBytes
-                        val sizeMb = seg.sizeBytes.toFloat() / (1024f * 1024f)
-                        val durSec = ((seg.endUtcMs - seg.startUtcMs).coerceAtLeast(0L) / 1000L)
-
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "${formatLocalTime(seg.startUtcMs)} • ${durSec}s • ${String.format(Locale.US, "%.2f", sizeMb)} MB",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                    Text(
-                                        text = "${seg.segmentId} • sha256:${seg.sha256.take(10)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    if (isVerified) {
-                                        StatusPill(label = "Verified ✓", active = true)
-                                        FilledTonalButton(onClick = { onExportForensicSegment(seg.segmentId) }) {
-                                            Text("Export")
-                                        }
-                                    } else {
-                                        FilledTonalButton(
-                                            onClick = { onDownloadForensicSegment(seg.segmentId) },
-                                            enabled = state.connectionStatus == ConnectionStatus.CONNECTED &&
-                                                (state.activeDownloadSegmentId == null || isDownloading),
-                                        ) {
-                                            Text(
-                                                when {
-                                                    isDownloading -> "${(state.downloadProgress * 100).roundToInt()}%"
-                                                    hasPartial -> "Resume"
-                                                    else -> "Download"
-                                                },
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            if (isDownloading) {
-                                LinearProgressIndicator(
-                                    progress = { state.downloadProgress.coerceIn(0f, 1f) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(3.dp)),
-                                )
-                            } else if (hasPartial) {
-                                val pct = ((partialBytes.toFloat() / seg.sizeBytes.toFloat()) * 100f).roundToInt()
-                                Text(
-                                    text = "Partial saved: ${partialBytes / 1024}/${seg.sizeBytes / 1024} KB ($pct%) — tap Resume",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.secondary,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    } else {
+        WatchdogAlertsCard(
+            state = state,
+            onWatchdogEnabledChange = onWatchdogEnabledChange,
+            onAlertConfigChange = onAlertConfigChange,
+            onAddAlertKeyword = onAddAlertKeyword,
+            onRemoveAlertKeyword = onRemoveAlertKeyword,
+            onExportDiagnostics = onExportDiagnostics,
+        )
 
         // Motion & Sound Chronology Card (with Filter, Hold View, Bookmarks & Markdown Export)
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
@@ -2571,6 +2263,8 @@ private fun AudioTab(
 
         Spacer(modifier = Modifier.height(16.dp))
     }
+}
+}
 }
 
 @Composable
@@ -3335,49 +3029,64 @@ private fun ScreenTab(
     val controlsPane: @Composable (Modifier) -> Unit = { colModifier ->
         Column(
             modifier = colModifier,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                StatusPill(
-                    label = if (screenStreaming) "Screen Live" else "Not Sharing",
-                    active = screenStreaming,
-                )
-                if (screenStreaming) {
-                    Button(
-                        onClick = { onCommand(CommandAction.STOP_SCREEN, "") },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error,
-                        ),
-                    ) {
-                        Text("Stop Share")
-                    }
-                } else {
-                    Button(
-                        onClick = { onCommand(CommandAction.REQUEST_SCREEN_SHARE, "") },
-                    ) {
-                        Text("Request Screen Share")
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StatusPill(
+                        label = if (screenStreaming) "Screen Live" else "Not Sharing",
+                        active = screenStreaming,
+                    )
+                    if (screenStreaming) {
+                        Button(
+                            onClick = { onCommand(CommandAction.STOP_SCREEN, "") },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                            ),
+                        ) {
+                            Text("Stop Share")
+                        }
+                    } else {
+                        Button(
+                            onClick = { onCommand(CommandAction.REQUEST_SCREEN_SHARE, "") },
+                        ) {
+                            Text("Request Screen Share")
+                        }
                     }
                 }
                 FilledTonalButton(onClick = onToggleFullscreen) {
-                    Text("⛶ Fullscreen")
+                    Text("Fullscreen")
                 }
             }
 
-            StreamQualityAndSnapshotRow(
-                currentQuality = currentQuality,
-                hasFrame = state.screenFrame != null,
-                onSelectQuality = { q -> onCommand(CommandAction.SET_STREAM_QUALITY, q.name) },
-                onSaveSnapshot = onSaveSnapshot,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Quality: ",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                StreamQuality.entries.forEach { quality ->
+                    FilterChip(
+                        selected = currentQuality == quality,
+                        onClick = { onCommand(CommandAction.SET_STREAM_QUALITY, quality.name) },
+                        label = { Text(quality.label) },
+                    )
+                }
+            }
 
             Text(
-                text = "Screen frames: ${state.screenFrameCount} • Rotate phone sideways or tap Fullscreen",
+                text = "Screen frames: ${state.screenFrameCount}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -4411,13 +4120,14 @@ private fun CommandsTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // Audio & Motion Group
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "Quick Remote Actions & Volume",
+                    text = "Audio & Motion",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -4460,6 +4170,68 @@ private fun CommandsTab(
                         Text("+ Host Vol")
                     }
                 }
+            }
+        }
+
+        // Device & Alerts Group
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Device & Alerts",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilledTonalButton(
+                        onClick = { onCommand(CommandAction.VIBRATE, "") },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Vibrate")
+                    }
+                    FilledTonalButton(
+                        onClick = { onCommand(CommandAction.RING, "") },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Ring Alert")
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilledTonalButton(
+                        onClick = { onCommand(CommandAction.WAKE_SCREEN, "") },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Wake Screen")
+                    }
+                    OutlinedButton(
+                        onClick = { onCommand(CommandAction.TOGGLE_FLASHLIGHT, "") },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(if (state.telemetry?.flashlightOn == true) "Torch: ON" else "Toggle Torch")
+                    }
+                }
+            }
+        }
+
+        // Display & Diagnostics Group
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Display & Diagnostics",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -4470,42 +4242,6 @@ private fun CommandsTab(
                     ) {
                         val rtt = state.lastPingMs?.let { " (${it}ms)" }.orEmpty()
                         Text("Ping$rtt")
-                    }
-                    FilledTonalButton(
-                        onClick = { onCommand(CommandAction.VIBRATE, "") },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("Vibrate")
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FilledTonalButton(
-                        onClick = { onCommand(CommandAction.RING, "") },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("Ring Alert")
-                    }
-                    FilledTonalButton(
-                        onClick = { onCommand(CommandAction.WAKE_SCREEN, "") },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("Wake Screen")
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = { onCommand(CommandAction.TOGGLE_FLASHLIGHT, "") },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(
-                            if (state.telemetry?.flashlightOn == true) "Torch: ON" else "Toggle Torch",
-                        )
                     }
                     OutlinedButton(
                         onClick = { onCommand(CommandAction.REQUEST_SCREEN_SHARE, "") },

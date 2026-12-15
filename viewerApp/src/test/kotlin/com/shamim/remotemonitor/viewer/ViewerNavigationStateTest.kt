@@ -7,40 +7,51 @@ class ViewerNavigationStateTest {
     @Test
     fun nestedBackReturnsToTheScreenThatOpenedIt() {
         val state = ViewerNavigationState()
-            .open(ViewerDestination.TELEMETRY)
-            .open(ViewerDestination.HOST_DETAILS)
-            .open(ViewerDestination.FORENSIC_RECORDINGS)
-        assertEquals(ViewerDestination.HOST_DETAILS, state.back().current)
-        assertEquals(ViewerDestination.TELEMETRY, state.back().back().current)
+            .open(ViewerDestination.LIVE_MONITOR)
+            .open(ViewerDestination.ACTIVITY_FORENSICS)
+            .open(ViewerDestination.UNIFIED_SETTINGS)
+        assertEquals(ViewerDestination.ACTIVITY_FORENSICS, state.back().current)
+        assertEquals(ViewerDestination.LIVE_MONITOR, state.back().back().current)
     }
 
     @Test
     fun topLevelSwitchResetsNestedHistoryAndDoesNotDuplicateCurrentScreen() {
         val state = ViewerNavigationState()
-            .open(ViewerDestination.HOST_DETAILS)
-            .selectTopLevel(ViewerDestination.SETTINGS)
-            .open(ViewerDestination.TRANSCRIPTION_SETTINGS)
-            .open(ViewerDestination.TRANSCRIPTION_SETTINGS)
-        assertEquals(ViewerDestination.SETTINGS, state.back().current)
-        assertEquals(ViewerDestination.HOST_DASHBOARD, state.back().back().current)
-        assertEquals(ViewerDestination.HOST_DASHBOARD, state.back().back().back().current)
+            .open(ViewerDestination.ACTIVITY_FORENSICS)
+            .selectTopLevel(ViewerDestination.UNIFIED_SETTINGS)
+            .open(ViewerDestination.UNIFIED_SETTINGS)
+        assertEquals(ViewerDestination.DASHBOARD_HUB, state.back().current)
+        assertEquals(ViewerDestination.DASHBOARD_HUB, state.back().back().current)
     }
 
     @Test
     fun revisitingATopLevelTabPreservesItsNestedHistory() {
         val state = ViewerNavigationState()
-            .selectTopLevel(ViewerDestination.SETTINGS)
-            .open(ViewerDestination.TRANSCRIPTION_SETTINGS)
-            .selectTopLevel(ViewerDestination.SETTINGS)
-        assertEquals(ViewerDestination.TRANSCRIPTION_SETTINGS, state.current)
-        assertEquals(ViewerDestination.SETTINGS, state.back().current)
+            .selectTopLevel(ViewerDestination.UNIFIED_SETTINGS)
+            .open(ViewerDestination.UNIFIED_SETTINGS)
+            .selectTopLevel(ViewerDestination.UNIFIED_SETTINGS)
+        assertEquals(ViewerDestination.UNIFIED_SETTINGS, state.current)
     }
 
     @Test
     fun invalidRestoredDestinationsAreIgnored() {
         val state = ViewerNavigationState.restore(listOf("INVALID", "SETTINGS", "HOST_DETAILS"))
-        assertEquals(ViewerDestination.HOST_DETAILS, state.current)
-        assertEquals(ViewerDestination.SETTINGS, state.back().current)
-        assertEquals(ViewerDestination.HOST_DASHBOARD, state.back().back().current)
+        assertEquals(ViewerDestination.ACTIVITY_FORENSICS, state.current)
+        assertEquals(ViewerDestination.UNIFIED_SETTINGS, state.back().current)
+        assertEquals(ViewerDestination.DASHBOARD_HUB, state.back().back().current)
+    }
+
+    @Test
+    fun fullscreenAndSplitViewDestinationsAreNotShadowed() {
+        val state = ViewerNavigationState()
+            .open(ViewerDestination.LIVE_MONITOR)
+            .open(ViewerDestination.ADVANCED_TOOLS)
+        assertEquals(ViewerDestination.ADVANCED_TOOLS, state.current)
+        assertEquals(ViewerDestination.LIVE_MONITOR, state.back().current)
+
+        val splitState = ViewerNavigationState()
+            .open(ViewerDestination.LANDSCAPE_SPLIT_VIEW)
+        assertEquals(ViewerDestination.LANDSCAPE_SPLIT_VIEW, splitState.current)
+        assertEquals(ViewerDestination.DASHBOARD_HUB, splitState.back().current)
     }
 }

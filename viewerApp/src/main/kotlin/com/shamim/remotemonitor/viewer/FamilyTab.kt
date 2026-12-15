@@ -2,6 +2,7 @@ package com.shamim.remotemonitor.viewer
 
 import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -9,16 +10,23 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.shamim.remotemonitor.ui.StatusPill
+import com.shamim.remotemonitor.viewer.ui.screens.dashboard.DashboardIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -165,6 +173,10 @@ private fun MemberRow(
     onWipe: (String) -> Unit,
 ) {
     var aliasesText by remember(memberId) { mutableStateOf(aliases.joinToString(", ")) }
+    var showMenu by remember { mutableStateOf(value = false) }
+    var showConfirmDelete by remember { mutableStateOf(value = false) }
+    var showConfirmWipe by remember { mutableStateOf(value = false) }
+
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -176,13 +188,56 @@ private fun MemberRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(displayName, fontWeight = FontWeight.Bold)
-                Text(role.name, style = MaterialTheme.typography.labelMedium)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(role.name, style = MaterialTheme.typography.labelMedium)
+                    Box {
+                        IconButton(onClick = { showMenu = true }) {
+                            Icon(
+                                imageVector = DashboardIcons.Tune,
+                                contentDescription = "Member options",
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showMenu,
+                            onDismissRequest = { showMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Wipe Biometrics", color = MaterialTheme.colorScheme.error) },
+                                onClick = {
+                                    showMenu = false
+                                    showConfirmWipe = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete Member", color = MaterialTheme.colorScheme.error) },
+                                onClick = {
+                                    showMenu = false
+                                    showConfirmDelete = true
+                                },
+                            )
+                        }
+                    }
+                }
             }
-            Text(
-                "Voice: $voiceCount • Face: $faceCount",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.secondary,
-            )
+
+            // Status Badges
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatusPill(
+                    label = if (voiceCount > 0) "Voice: Enrolled ($voiceCount)" else "Voice: Not Enrolled",
+                    active = voiceCount > 0,
+                )
+                StatusPill(
+                    label = if (faceCount > 0) "Face: Enrolled ($faceCount)" else "Face: Not Enrolled",
+                    active = faceCount > 0,
+                )
+            }
+
             OutlinedTextField(
                 value = aliasesText,
                 onValueChange = { aliasesText = it },
@@ -194,15 +249,59 @@ private fun MemberRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                OutlinedButton(onClick = { onEnrollVoice(memberId) }) { Text("Enroll voice") }
-                OutlinedButton(onClick = { onEnrollFace(memberId) }) { Text("Enroll face") }
-                OutlinedButton(onClick = { onSaveAliases(memberId, aliasesText) }) { Text("Save aliases") }
-                OutlinedButton(onClick = { onWipe(memberId) }) { Text("Wipe bio") }
-                TextButton(onClick = { onDeleteMember(memberId) }) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
-                }
+                OutlinedButton(onClick = { onEnrollVoice(memberId) }) { Text("Enroll Voice") }
+                OutlinedButton(onClick = { onEnrollFace(memberId) }) { Text("Enroll Face") }
+                OutlinedButton(onClick = { onSaveAliases(memberId, aliasesText) }) { Text("Save Aliases") }
             }
         }
+    }
+
+    if (showConfirmWipe) {
+        AlertDialog(
+            onDismissRequest = { showConfirmWipe = false },
+            title = { Text("Wipe Biometrics for $displayName?") },
+            text = { Text("This will delete all enrolled voice and face templates for $displayName.") },
+            confirmButton = {
+                Button(
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                    ),
+                    onClick = {
+                        onWipe(memberId)
+                        showConfirmWipe = false
+                    },
+                ) {
+                    Text("Wipe Biometrics")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmWipe = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showConfirmDelete) {
+        AlertDialog(
+            onDismissRequest = { showConfirmDelete = false },
+            title = { Text("Delete Member $displayName?") },
+            text = { Text("This will permanently delete $displayName and all associated biometric profiles.") },
+            confirmButton = {
+                Button(
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                    ),
+                    onClick = {
+                        onDeleteMember(memberId)
+                        showConfirmDelete = false
+                    },
+                ) {
+                    Text("Delete Member")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmDelete = false }) { Text("Cancel") }
+            },
+        )
     }
 }
 
@@ -393,14 +492,16 @@ private fun MatrixCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                val names = state.familyMembers.associate { it.memberId to it.displayName }
-                state.familyMatrix.groupBy { it.dayStartMs }.toSortedMap().forEach { (day, cells) ->
+                val names = state.familyMembers.associateBy({ it.memberId }) { it.displayName }
+                state.familyMatrix.groupBy { it.dayStartMs }.toSortedMap().forEach { entry ->
+                    val day = entry.key
+                    val cells = entry.value
                     Text(
                         formatDay(day),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.secondary,
                     )
-                    cells.sortedByDescending { it.totalWeight }.take(12).forEach { cell ->
+                    cells.asSequence().sortedByDescending { it.totalWeight }.take(12).forEach { cell ->
                         val from = names[cell.fromMemberId] ?: cell.fromMemberId.take(8)
                         val to = names[cell.toMemberId] ?: cell.toMemberId.take(8)
                         Text(
@@ -434,6 +535,7 @@ private fun RetentionCard(
                 "Keep forensic media for ${sliderValue.toInt()} days (structured metadata is always kept).",
                 style = MaterialTheme.typography.bodySmall,
             )
+            @Suppress("DEPRECATION")
             Slider(
                 value = sliderValue,
                 onValueChange = { sliderValue = it },

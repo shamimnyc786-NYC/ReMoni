@@ -89,7 +89,7 @@ class ViewerUnitTest {
                 ),
                 TranscriberProviderId.FREE_LLM_API to ProviderEndpointConfig(
                     enabled = true,
-                    baseUrl = "http://127.0.0.1:31415/v1",
+                    baseUrl = "http://127.0.0.1:3001/v1",
                     transport = OpenAiAudioTransport.WHISPER_ENDPOINT,
                 ),
                 TranscriberProviderId.HUGGING_FACE to ProviderEndpointConfig(
@@ -133,7 +133,7 @@ class ViewerUnitTest {
         val seededWithoutGemini = MultiProviderTranscriber.applyLocalBuildDefaults(
             base = TranscriberConfig(primaryProvider = TranscriberProviderId.FREE_LLM_API),
             defaultGeminiKey = "",
-            defaultFreeLlmUrl = "http://100.85.150.91:31415/v1",
+            defaultFreeLlmUrl = "http://127.0.0.1:3001/v1",
             defaultFreeLlmKey = "freellmapi-test",
             defaultHfKey = "hf_test",
             defaultNvidiaKey = "nvapi-test",
@@ -144,7 +144,7 @@ class ViewerUnitTest {
         assertEquals(listOf(TranscriberProviderId.NVIDIA), seededWithoutGemini.activeReadyProviders())
         assertFalse(seededWithoutGemini.provider(TranscriberProviderId.FREE_LLM_API).enabled)
         assertEquals(
-            "http://100.85.150.91:31415/v1",
+            "http://127.0.0.1:3001/v1",
             seededWithoutGemini.provider(TranscriberProviderId.FREE_LLM_API).baseUrl,
         )
         assertEquals(
@@ -164,7 +164,7 @@ class ViewerUnitTest {
         val seededWithGemini = MultiProviderTranscriber.applyLocalBuildDefaults(
             base = TranscriberConfig(),
             defaultGeminiKey = "AIzaTestKey",
-            defaultFreeLlmUrl = "http://100.85.150.91:31415/v1",
+            defaultFreeLlmUrl = "http://127.0.0.1:3001/v1",
             defaultFreeLlmKey = "freellmapi-test",
             defaultHfKey = "",
             defaultNvidiaKey = "nvapi-test",
@@ -207,9 +207,9 @@ class ViewerUnitTest {
 
     @Test
     fun savedHostDisplayTitleAndAddressFormatting() {
-        val labeled = SavedHost(host = "100.85.150.91", port = 8765, label = "Living Room S22")
+        val labeled = SavedHost(host = "100.83.234.40", port = 8765, label = "Living Room S22")
         assertEquals("Living Room S22", labeled.displayTitle)
-        assertEquals("100.85.150.91:8765", labeled.addressText)
+        assertEquals("100.83.234.40:8765", labeled.addressText)
 
         val unlabeled = SavedHost(host = "192.168.1.50", port = 9000, label = "   ")
         assertEquals("192.168.1.50", unlabeled.displayTitle)
@@ -344,8 +344,8 @@ class ViewerUnitTest {
             MultiProviderTranscriber.normalizeOpenAiBaseUrl("https://api.example.com/v1/models"),
         )
         assertEquals(
-            "http://127.0.0.1:31415/v1",
-            MultiProviderTranscriber.normalizeOpenAiBaseUrl("http://127.0.0.1:31415"),
+            "http://127.0.0.1:3001/v1",
+            MultiProviderTranscriber.normalizeOpenAiBaseUrl("http://127.0.0.1:3001"),
         )
     }
 
@@ -354,14 +354,14 @@ class ViewerUnitTest {
         val seeded = MultiProviderTranscriber.applyLocalBuildDefaults(
             base = TranscriberConfig(),
             defaultGeminiKey = "",
-            defaultFreeLlmUrl = "http://127.0.0.1:31415/v1",
+            defaultFreeLlmUrl = "http://127.0.0.1:3001/v1",
             defaultFreeLlmKey = "",
             defaultHfKey = "",
             defaultNvidiaKey = "",
             defaultMuseKey = "",
         )
         assertEquals(
-            "http://127.0.0.1:31415/v1",
+            "http://127.0.0.1:3001/v1",
             seeded.provider(TranscriberProviderId.FREE_LLM_API).baseUrl,
         )
         assertEquals(
@@ -702,7 +702,7 @@ class ViewerUnitTest {
         assertTrue(MultiProviderTranscriber.isCleartextHttpAllowedHost("127.0.0.1"))
         assertTrue(MultiProviderTranscriber.isCleartextHttpAllowedHost("localhost"))
         assertTrue(MultiProviderTranscriber.isCleartextHttpAllowedHost("10.0.2.2"))
-        assertTrue(MultiProviderTranscriber.isCleartextHttpAllowedHost("100.85.150.91"))
+        assertTrue(MultiProviderTranscriber.isCleartextHttpAllowedHost("100.83.234.40"))
         assertTrue(MultiProviderTranscriber.isCleartextHttpAllowedHost("100.64.0.1"))
         assertTrue(MultiProviderTranscriber.isCleartextHttpAllowedHost("100.127.255.255"))
         assertFalse(MultiProviderTranscriber.isCleartextHttpAllowedHost("192.168.1.50"))

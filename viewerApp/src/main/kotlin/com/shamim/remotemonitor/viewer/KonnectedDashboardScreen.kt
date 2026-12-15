@@ -11,7 +11,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -40,8 +39,8 @@ data class KonnectedDashboardUiState(
     val fps: Float = 14.2f,
     val frameKb: Int = 32,
     val recentDevices: List<ConnectedDeviceItem> = listOf(
-        ConnectedDeviceItem("A56 Host (android-device)", "android-device:8765", true),
-        ConnectedDeviceItem("Viewer Controller", "100.85.157.74:8765", false),
+        ConnectedDeviceItem("A56 Host (android-device)", "android-device:8765", isOnline = true),
+        ConnectedDeviceItem("Viewer Controller", "100.83.234.40:8765", isOnline = false),
     ),
 )
 
@@ -64,7 +63,6 @@ sealed interface KonnectedDashboardAction {
 /**
  * Stateless Jetpack Compose screen implementation for Konnected Dashboard matching Material 3.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KonnectedDashboardScreen(
     state: KonnectedDashboardUiState,

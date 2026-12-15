@@ -92,7 +92,7 @@ class H264HardwareDecoder {
             lastCsdMimeType = mimeType
             lastCsdWidth = targetW
             lastCsdHeight = targetH
-        } else if (lastCsd != null && (lastCsdMimeType != mimeType || lastCsdWidth != targetW || lastCsdHeight != targetH)) {
+        } else if ((lastCsd != null) && ((lastCsdMimeType != mimeType) || (lastCsdWidth != targetW) || (lastCsdHeight != targetH))) {
             // Do not replay SPS/PPS/VPS captured for a different codec or resolution.
             lastCsd = null
             lastCsdMimeType = ""
@@ -111,11 +111,11 @@ class H264HardwareDecoder {
             // Only replay cached CSD when it matches the active codec & dimensions and the current
             // access unit isn't already a codec config packet.
             val cached = lastCsd
-            if (cached != null &&
-                lastCsdMimeType == mimeType &&
-                lastCsdWidth == targetW &&
-                lastCsdHeight == targetH &&
-                !unit.isCodecConfig
+            if ((cached != null) &&
+                (lastCsdMimeType == mimeType) &&
+                (lastCsdWidth == targetW) &&
+                (lastCsdHeight == targetH) &&
+                (!unit.isCodecConfig)
             ) {
                 runCatching { queueInput(cached, 0L, MediaCodec.BUFFER_FLAG_CODEC_CONFIG) }
             }
@@ -151,7 +151,7 @@ class H264HardwareDecoder {
             val wasHardware = !preferSoftwareCodec
             Log.w(
                 TAG,
-                "Video decode error ($mimeType ${targetW}x${targetH}, sw=$preferSoftwareCodec); resetting decoder: ${t.message}",
+                "Video decode error ($mimeType ${targetW}x$targetH, sw=$preferSoftwareCodec); resetting decoder: ${t.message}",
             )
             releaseInternal()
             if (wasHardware) {
@@ -161,11 +161,11 @@ class H264HardwareDecoder {
                 if ((unit.isCodecConfig || unit.isKeyFrame) && configure(mimeType, targetW, targetH)) {
                     return runCatching {
                         val cached = lastCsd
-                        if (cached != null &&
-                            lastCsdMimeType == mimeType &&
-                            lastCsdWidth == targetW &&
-                            lastCsdHeight == targetH &&
-                            !unit.isCodecConfig
+                        if ((cached != null) &&
+                            (lastCsdMimeType == mimeType) &&
+                            (lastCsdWidth == targetW) &&
+                            (lastCsdHeight == targetH) &&
+                            (!unit.isCodecConfig)
                         ) {
                             queueInput(cached, 0L, MediaCodec.BUFFER_FLAG_CODEC_CONFIG)
                         }
@@ -218,7 +218,7 @@ class H264HardwareDecoder {
                         MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible,
                     )
                     setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, (width * height).coerceAtLeast(256 * 1024))
-                    if (!useSoftware && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    if ((!useSoftware) && (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)) {
                         setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
                         setInteger(MediaFormat.KEY_LATENCY, 0)
                     }
@@ -234,10 +234,10 @@ class H264HardwareDecoder {
                 if (useSoftware) {
                     preferSoftwareCodec = true
                 }
-                Log.i(TAG, "Video decoder ready ($mimeType via ${decoder.name}, sw=$useSoftware): ${width}x${height}")
+                Log.i(TAG, "Video decoder ready ($mimeType via ${decoder.name}, sw=$useSoftware): ${width}x$height")
                 return true
             } catch (t: Throwable) {
-                Log.w(TAG, "Video decoder init failed ($mimeType ${width}x${height}, sw=$useSoftware): ${t.message}")
+                Log.w(TAG, "Video decoder init failed ($mimeType ${width}x$height, sw=$useSoftware): ${t.message}")
                 releaseInternal()
             }
         }
@@ -245,18 +245,12 @@ class H264HardwareDecoder {
     }
 
     private fun createDecoder(mimeType: String, useSoftware: Boolean): MediaCodec {
-        if (useSoftware) {
-            val swName = findSoftwareDecoderName(mimeType)
-            if (swName != null) {
-                return MediaCodec.createByCodecName(swName)
-            }
+        val name = if (useSoftware) findSoftwareDecoderName(mimeType) else findLowLatencyHardwareDecoderName(mimeType)
+        return if (name != null) {
+            MediaCodec.createByCodecName(name)
         } else {
-            val hwName = findLowLatencyHardwareDecoderName(mimeType)
-            if (hwName != null) {
-                return MediaCodec.createByCodecName(hwName)
-            }
+            MediaCodec.createDecoderByType(mimeType)
         }
-        return MediaCodec.createDecoderByType(mimeType)
     }
 
     private fun findLowLatencyHardwareDecoderName(mimeType: String): String? {
@@ -279,9 +273,9 @@ class H264HardwareDecoder {
             if (isSw) continue
 
             val caps = runCatching { info.getCapabilitiesForType(mimeType) }.getOrNull() ?: continue
-            val lowLatencyFeat = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && caps.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)
-            val lowLatencyName = lower.contains("low_latency") || lower.contains("lowlatency")
-            val hwAccel = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || info.isHardwareAccelerated
+            val lowLatencyFeat = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) && caps.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)
+            val lowLatencyName = (lower.contains("low_latency")) || (lower.contains("lowlatency"))
+            val hwAccel = (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) || info.isHardwareAccelerated
 
             var score = 0
             if (lowLatencyFeat) score += 100
@@ -308,12 +302,11 @@ class H264HardwareDecoder {
             MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
         }.getOrNull().orEmpty()
 
-        for (target in preferredNames) {
-            val match = infos.firstOrNull { info ->
+        preferredNames.firstNotNullOfOrNull { target ->
+            infos.firstOrNull { info ->
                 !info.isEncoder && info.name.equals(target, ignoreCase = true)
-            }
-            if (match != null) return match.name
-        }
+            }?.name
+        }?.let { return it }
 
         return infos.firstOrNull { info ->
             if (info.isEncoder) return@firstOrNull false
@@ -387,7 +380,7 @@ class H264HardwareDecoder {
                     allowBlockingWait = true
                 }
                 outIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                    if (latestBitmap != null || attempt >= 1) break
+                    if ((latestBitmap != null) || (attempt >= 1)) break
                 }
                 else -> break
             }
@@ -396,16 +389,16 @@ class H264HardwareDecoder {
     }
 
     private fun yuvImageToBitmap(image: Image): Bitmap? {
-        if (image.format != ImageFormat.YUV_420_888 &&
-            image.format != ImageFormat.NV21 &&
-            image.format != ImageFormat.YV12
+        if ((image.format != ImageFormat.YUV_420_888) &&
+            (image.format != ImageFormat.NV21) &&
+            (image.format != ImageFormat.YV12)
         ) {
             return null
         }
         val crop = image.cropRect
         val width = crop.width().coerceAtLeast(1)
         val height = crop.height().coerceAtLeast(1)
-        if (width.toLong() * height.toLong() > 8_000_000L) return null
+        if ((width.toLong() * height.toLong()) > 8_000_000L) return null
 
         val planes = image.planes
         if (planes.size < 3) return null
@@ -446,14 +439,14 @@ class H264HardwareDecoder {
             val vRowOffset = uvRow * vRowStride
             for (col in 0 until width) {
                 val srcX = cropLeft + col
-                val yIdx = yRowOffset + srcX * yPixelStride
+                val yIdx = yRowOffset + (srcX * yPixelStride)
                 val uvCol = srcX shr 1
-                val uIdx = uRowOffset + uvCol * uPixelStride
-                val vIdx = vRowOffset + uvCol * vPixelStride
+                val uIdx = uRowOffset + (uvCol * uPixelStride)
+                val vIdx = vRowOffset + (uvCol * vPixelStride)
 
-                val yVal = if (yIdx in 0 until yLimit) (yBuf.get(yIdx).toInt() and 0xFF) else 0
-                val uVal = if (uIdx in 0 until uLimit) (uBuf.get(uIdx).toInt() and 0xFF) - 128 else 0
-                val vVal = if (vIdx in 0 until vLimit) (vBuf.get(vIdx).toInt() and 0xFF) - 128 else 0
+                val yVal = if ((yIdx in 0 until yLimit)) (yBuf[yIdx].toInt() and 0xFF) else 0
+                val uVal = if ((uIdx in 0 until uLimit)) (uBuf[uIdx].toInt() and 0xFF) - 128 else 0
+                val vVal = if ((vIdx in 0 until vLimit)) (vBuf[vIdx].toInt() and 0xFF) - 128 else 0
 
                 val c = (yVal - 16).coerceAtLeast(0)
                 val r = ((298 * c + 409 * vVal + 128) shr 8).coerceIn(0, 255)

@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,7 +61,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Stitch `transcription_settings` screen:
- * `#121316` background, 56dp provider radio cards for FreeLLMAPI (`100.85.150.91:31415`, `AUTH OK`),
+ * `#121316` background, 56dp provider radio cards for FreeLLMAPI (`127.0.0.1:3001`, `AUTH OK`),
  * Gemini API (`gemini-2.5-flash`, `KEY READY`), and Local Whisper (`whisper-small-bn`),
  * plus 64dp switches for Bengali-to-English Verbatim Mode & Strict Silence Gating (VAD).
  */
@@ -82,7 +81,7 @@ fun TranscriptionSettingsRoute(
         snackbarHostState = snackbarHostState,
         onBack = onBack,
         onSelectProvider = { id ->
-            client.setProviderEnabled(id, true)
+            client.setProviderEnabled(id, enabled = true)
             client.setPrimaryProvider(id)
         },
         onUpdateFreeLlmUrl = { url ->
@@ -91,7 +90,7 @@ fun TranscriptionSettingsRoute(
         },
         onTestProvider = { id ->
             scope.launch {
-                val (_, msg) = client.testTranscriberProvider(id)
+                val msg = client.testTranscriberProvider(id).second
                 snackbarHostState.showSnackbar(msg)
             }
         },
@@ -105,7 +104,6 @@ fun TranscriptionSettingsRoute(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TranscriptionSettingsScreen(
     state: ViewerUiState,
@@ -118,21 +116,20 @@ fun TranscriptionSettingsScreen(
     onToggleStrictVad: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val ext = KonnectedThemeTokens.colors
     val cfg = state.transcriberConfig
     val freeLlmCfg = cfg.provider(TranscriberProviderId.FREE_LLM_API)
     val geminiCfg = cfg.provider(TranscriberProviderId.GOOGLE_GEMINI)
-    val whisperCfg = cfg.provider(TranscriberProviderId.HUGGING_FACE)
+    val whisperModel = cfg.provider(TranscriberProviderId.HUGGING_FACE).model
 
     var freeLlmUrlInput by remember(freeLlmCfg.baseUrl) {
         mutableStateOf(
-            freeLlmCfg.baseUrl.ifBlank { "http://100.85.150.91:31415/v1" },
+            freeLlmCfg.baseUrl.ifBlank { "http://127.0.0.1:3001/v1" },
         )
     }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = ext.telemetryBg,
+        containerColor = KonnectedThemeTokens.colors.telemetryBg,
         contentColor = MaterialTheme.colorScheme.onSurface,
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -158,8 +155,8 @@ fun TranscriptionSettingsScreen(
                     )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = ext.telemetryBg,
-                    scrolledContainerColor = ext.telemetryCard,
+                    containerColor = KonnectedThemeTokens.colors.telemetryBg,
+                    scrolledContainerColor = KonnectedThemeTokens.colors.telemetryCard,
                 ),
             )
         },
@@ -182,41 +179,38 @@ fun TranscriptionSettingsScreen(
 
                     ProviderRadioCard(
                         title = "FreeLLMAPI Router",
-                        endpoint = freeLlmCfg.baseUrl.ifBlank { "100.85.150.91:31415" },
+                        endpoint = freeLlmCfg.baseUrl.ifBlank { "127.0.0.1:3001" },
                         badge = state.providerTestStatuses[TranscriberProviderId.FREE_LLM_API]?.take(
-                            16
+                            16,
                         )
                             ?: if (freeLlmCfg.isConfigured(TranscriberProviderId.FREE_LLM_API)) "AUTH OK" else "CONFIG",
                         selected = cfg.primaryProvider == TranscriberProviderId.FREE_LLM_API,
                         isTesting = state.testingProvider == TranscriberProviderId.FREE_LLM_API,
                         onSelect = { onSelectProvider(TranscriberProviderId.FREE_LLM_API) },
-                        onTest = { onTestProvider(TranscriberProviderId.FREE_LLM_API) },
-                    )
+                    ) { onTestProvider(TranscriberProviderId.FREE_LLM_API) }
 
                     ProviderRadioCard(
                         title = "Gemini API",
                         endpoint = geminiCfg.model.ifBlank { "gemini-2.5-flash" },
                         badge = state.providerTestStatuses[TranscriberProviderId.GOOGLE_GEMINI]?.take(
-                            16
+                            16,
                         )
                             ?: if (geminiCfg.isConfigured(TranscriberProviderId.GOOGLE_GEMINI)) "KEY READY" else "ADD KEY",
                         selected = cfg.primaryProvider == TranscriberProviderId.GOOGLE_GEMINI,
                         isTesting = state.testingProvider == TranscriberProviderId.GOOGLE_GEMINI,
                         onSelect = { onSelectProvider(TranscriberProviderId.GOOGLE_GEMINI) },
-                        onTest = { onTestProvider(TranscriberProviderId.GOOGLE_GEMINI) },
-                    )
+                    ) { onTestProvider(TranscriberProviderId.GOOGLE_GEMINI) }
 
                     ProviderRadioCard(
                         title = "Local Whisper",
-                        endpoint = "whisper-small-bn • ${whisperCfg.model.ifBlank { "whisper-large-v3-turbo" }}",
+                        endpoint = "whisper-small-bn • ${whisperModel.ifBlank { "whisper-large-v3-turbo" }}",
                         badge = state.providerTestStatuses[TranscriberProviderId.HUGGING_FACE]?.take(
-                            16
+                            16,
                         ) ?: "ON-PREM",
                         selected = cfg.primaryProvider == TranscriberProviderId.HUGGING_FACE,
                         isTesting = state.testingProvider == TranscriberProviderId.HUGGING_FACE,
                         onSelect = { onSelectProvider(TranscriberProviderId.HUGGING_FACE) },
-                        onTest = { onTestProvider(TranscriberProviderId.HUGGING_FACE) },
-                    )
+                    ) { onTestProvider(TranscriberProviderId.HUGGING_FACE) }
                 }
             }
 
@@ -224,10 +218,10 @@ fun TranscriptionSettingsScreen(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    color = ext.telemetryCard,
+                    color = KonnectedThemeTokens.colors.telemetryCard,
                     border = BorderStroke(
                         1.dp,
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                     ),
                 ) {
                     Column(
@@ -255,8 +249,8 @@ fun TranscriptionSettingsScreen(
                         ) {
                             OutlinedButton(
                                 onClick = {
-                                    freeLlmUrlInput = "http://100.85.150.91:31415/v1"
-                                    onUpdateFreeLlmUrl("http://100.85.150.91:31415/v1")
+                                    freeLlmUrlInput = "http://127.0.0.1:3001/v1"
+                                    onUpdateFreeLlmUrl("http://127.0.0.1:3001/v1")
                                 },
                                 modifier = Modifier
                                     .weight(1f)
@@ -266,7 +260,7 @@ fun TranscriptionSettingsScreen(
                                 Text(
                                     "Use Tailscale Default",
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             Button(
@@ -274,8 +268,8 @@ fun TranscriptionSettingsScreen(
                                 modifier = Modifier.heightIn(min = 48.dp),
                                 shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = ext.tealCta,
-                                    contentColor = ext.onTealCta,
+                                    containerColor = KonnectedThemeTokens.colors.tealCta,
+                                    contentColor = KonnectedThemeTokens.colors.onTealCta,
                                 ),
                             ) {
                                 Text("Save", fontWeight = FontWeight.Bold)
@@ -289,10 +283,10 @@ fun TranscriptionSettingsScreen(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    color = ext.telemetryCard,
+                    color = KonnectedThemeTokens.colors.telemetryCard,
                     border = BorderStroke(
                         1.dp,
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                     ),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -319,15 +313,15 @@ fun TranscriptionSettingsScreen(
                                 checked = cfg.contextCarryoverEnabled,
                                 onCheckedChange = onToggleVerbatimMode,
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = ext.onTealCta,
-                                    checkedTrackColor = ext.tealCta,
+                                    checkedThumbColor = KonnectedThemeTokens.colors.onTealCta,
+                                    checkedTrackColor = KonnectedThemeTokens.colors.tealCta,
                                 ),
                             )
                         }
                         HorizontalDivider(
                             color = MaterialTheme.colorScheme.outlineVariant.copy(
-                                alpha = 0.35f
-                            )
+                                alpha = 0.35f,
+                            ),
                         )
                         Row(
                             modifier = Modifier
@@ -352,8 +346,8 @@ fun TranscriptionSettingsScreen(
                                 checked = cfg.vadTrimEnabled,
                                 onCheckedChange = onToggleStrictVad,
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = ext.onTealCta,
-                                    checkedTrackColor = ext.tealCta,
+                                    checkedThumbColor = KonnectedThemeTokens.colors.onTealCta,
+                                    checkedTrackColor = KonnectedThemeTokens.colors.tealCta,
                                 ),
                             )
                         }
@@ -374,18 +368,17 @@ private fun ProviderRadioCard(
     onSelect: () -> Unit,
     onTest: () -> Unit,
 ) {
-    val ext = KonnectedThemeTokens.colors
     Surface(
         onClick = onSelect,
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp),
         shape = RoundedCornerShape(16.dp),
-        color = if (selected) ext.navPillActive.copy(alpha = 0.42f) else ext.telemetryCard,
+        color = if (selected) KonnectedThemeTokens.colors.navPillActive.copy(alpha = 0.42f) else KonnectedThemeTokens.colors.telemetryCard,
         border = BorderStroke(
             width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) ext.tealCta else MaterialTheme.colorScheme.outlineVariant.copy(
-                alpha = 0.45f
+            color = if (selected) KonnectedThemeTokens.colors.tealCta else MaterialTheme.colorScheme.outlineVariant.copy(
+                alpha = 0.45f,
             ),
         ),
     ) {
@@ -398,7 +391,7 @@ private fun ProviderRadioCard(
             RadioButton(
                 selected = selected,
                 onClick = onSelect,
-                colors = RadioButtonDefaults.colors(selectedColor = ext.tealCta),
+                colors = RadioButtonDefaults.colors(selectedColor = KonnectedThemeTokens.colors.tealCta),
             )
             Spacer(modifier = Modifier.width(4.dp))
             Column(
@@ -418,12 +411,12 @@ private fun ProviderRadioCard(
                     )
                     Surface(
                         shape = CircleShape,
-                        color = ext.navPillActive,
+                        color = KonnectedThemeTokens.colors.navPillActive,
                     ) {
                         Text(
                             text = if (isTesting) "TESTING..." else badge,
                             style = MonoSmStyle,
-                            color = ext.tealConfidence,
+                            color = KonnectedThemeTokens.colors.tealConfidence,
                             maxLines = 1,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         )

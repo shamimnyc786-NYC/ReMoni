@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Button
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
@@ -50,6 +52,7 @@ private enum class ConfigTab(val label: String) {
     PIPELINE("Pipeline"),
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GoldStandardTranscriberCard(
     state: ViewerUiState,
@@ -188,17 +191,22 @@ fun GoldStandardTranscriberCard(
                 }
             }
 
-            // Expandable Multi-Provider Configuration Drawer
+            // Multi-Provider Configuration Modal Sheet
             if (showConfig) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                ModalBottomSheet(
+                    onDismissRequest = { showConfig = false },
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        Text(
+                            text = "Transcriber Settings & API Configuration",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -472,12 +480,14 @@ private fun ProviderConfigEditor(
             TranscriberProviderId.HUGGING_FACE -> "hf_..."
             TranscriberProviderId.NVIDIA -> "nvapi-..."
         }
+        @Suppress("DEPRECATION")
+        val visTransform = if (revealKeys) VisualTransformation.None else PasswordVisualTransformation()
         OutlinedTextField(
             value = cfg.apiKey,
             onValueChange = onApiKeyChange,
             label = { Text(keyLabel) },
             placeholder = { Text(keyHint) },
-            visualTransformation = if (revealKeys) VisualTransformation.None else PasswordVisualTransformation(),
+            visualTransformation = visTransform,
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -485,7 +495,7 @@ private fun ProviderConfigEditor(
         // Base URL field (for Muse AI, FreeLLMAPI, NVIDIA, Hugging Face, and custom Gemini proxy)
         val urlPlaceholder = when (id) {
             TranscriberProviderId.MUSE_AI -> "https://api.meta.ai/v1"
-            TranscriberProviderId.FREE_LLM_API -> "http://127.0.0.1:31415/v1"
+            TranscriberProviderId.FREE_LLM_API -> "http://127.0.0.1:3001/v1"
             TranscriberProviderId.NVIDIA -> "https://integrate.api.nvidia.com/v1"
             TranscriberProviderId.HUGGING_FACE -> "https://router.huggingface.co/hf-inference/models"
             TranscriberProviderId.GOOGLE_GEMINI -> "https://generativelanguage.googleapis.com"

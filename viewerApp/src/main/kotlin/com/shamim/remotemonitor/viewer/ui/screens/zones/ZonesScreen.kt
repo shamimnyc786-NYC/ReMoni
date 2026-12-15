@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -119,6 +120,8 @@ fun ZonesRoute(
         onToggleMotionAlert = {
             client.sendCommand(CommandAction.TOGGLE_MOTION, "")
         },
+        onSwitchRoom = { id -> client.switchRoomProfile(id) },
+        onRemoveStaticObject = { label -> client.removeIgnoredStaticObject(label) },
         modifier = modifier,
     )
 }
@@ -135,6 +138,8 @@ fun ZonesScreen(
     onToggleMic: () -> Unit,
     onCaptureSnapshot: () -> Unit,
     onToggleMotionAlert: () -> Unit,
+    onSwitchRoom: (String) -> Unit = {},
+    onRemoveStaticObject: (String) -> Unit = {},
     modifier: Modifier = Modifier,
     cameraFrameFlow: StateFlow<ImageBitmap?>? = null,
 ) {
@@ -461,37 +466,90 @@ fun ZonesScreen(
                     }
                 }
 
-                Text(
-                    text = "Operate camera switch, microphone, snapshots, and motion alerts using the bottom dock. Host: $hostAddr.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = ext.captionSecondary,
+                // Adaptive Room Memory & Suppressed Objects Section
+                AdaptiveMemoryRoomSection(
+                    state = state,
+                    onSwitchRoom = onSwitchRoom,
+                    onRemoveStaticObject = onRemoveStaticObject,
                 )
 
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf(
-                        "Camera Switch",
-                        "Mic Talk",
-                        "Snapshot",
-                        "Motion Alert",
-                    ).forEach { chip ->
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFF2B2930),
-                            border = BorderStroke(1.dp, Color(0xFF49454F)),
-                        ) {
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AdaptiveMemoryRoomSection(
+    state: ViewerUiState,
+    onSwitchRoom: (String) -> Unit,
+    onRemoveStaticObject: (String) -> Unit,
+) {
+    val mem = state.adaptiveMemory
+    val activeRoom = mem.activeRoom
+    var showAllStatic by remember { mutableStateOf(false) }
+
+    androidx.compose.material3.ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "Adaptive Room Memory & Suppressed Objects",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+
+            // Room Profile Switcher
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                mem.rooms.forEach { room ->
+                    val selected = room.roomId == mem.activeRoomId
+                    androidx.compose.material3.FilterChip(
+                        selected = selected,
+                        onClick = { if (!selected) onSwitchRoom(room.roomId) },
+                        label = {
                             Text(
-                                text = chip,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = ext.captionPrimary,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                if (selected) "${room.displayName} ●" else room.displayName,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                        }
+                        },
+                    )
+                }
+            }
+
+            // Suppressed Static Background Objects Chips
+            val staticObjects = activeRoom.knownStaticBackground
+            if (staticObjects.isNotEmpty()) {
+                Text(
+                    text = "${activeRoom.displayName} Suppressed Static Objects (${staticObjects.size})",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val displayedObjects = if (showAllStatic || staticObjects.size <= 8) staticObjects else staticObjects.take(8)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    displayedObjects.forEach { obj ->
+                        androidx.compose.material3.FilterChip(
+                            selected = true,
+                            onClick = { onRemoveStaticObject(obj) },
+                            label = { Text("$obj ×", maxLines = 1) },
+                        )
+                    }
+                    if (staticObjects.size > 8) {
+                        androidx.compose.material3.FilterChip(
+                            selected = showAllStatic,
+                            onClick = { showAllStatic = !showAllStatic },
+                            label = { Text(if (showAllStatic) "Show Less" else "Show All (${staticObjects.size})") },
+                        )
                     }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
             }
         }
     }

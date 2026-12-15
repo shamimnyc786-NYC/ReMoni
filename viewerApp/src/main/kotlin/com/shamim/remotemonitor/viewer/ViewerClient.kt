@@ -2417,6 +2417,16 @@ class ViewerClient private constructor(context: Context) {
         startHeartbeatLoop(androidSocket.sessionId, androidSocket.output, androidSocket)
     }
 
+    private fun refuseUnencryptedSession(sessionId: Long) {
+        securityRejections.incrementAndGet()
+        userInitiatedDisconnect = true
+        handleDisconnect(
+            sessionId,
+            "Host did not establish an encrypted session. Check the pairing PIN and update KonnectedHost.",
+            isError = true,
+        )
+    }
+
     private suspend fun dispatchInboundWireFrame(
         sessionId: Long,
         out: DataOutputStream,
@@ -2434,6 +2444,17 @@ class ViewerClient private constructor(context: Context) {
                 System.currentTimeMillis(),
             )
             return
+        }
+        if (type != FrameType.SECURE_ENVELOPE && type != FrameType.HEARTBEAT) {
+            val message = if (type == FrameType.MESSAGE) {
+                runCatching { WireCodec.decodeMessage(payload) }.getOrNull()
+            } else {
+                null
+            }
+            if (!PayloadSecurityPolicy.isHandshakeMessage(message)) {
+                refuseUnencryptedSession(sessionId)
+                return
+            }
         }
         onHeartbeatReceived()
         when (type) {
@@ -2968,7 +2989,6 @@ class ViewerClient private constructor(context: Context) {
 
             is WireMessage.AuthResult -> {
                 if (message.authenticated) {
-                    sessionAuthenticated = true
                     val pin = activePairingPin.trim()
                     if (pin.isNotEmpty() &&
                         lastAuthNonce.isNotEmpty() &&
@@ -2982,6 +3002,7 @@ class ViewerClient private constructor(context: Context) {
                                 rxKey = keys.hostToViewerKey,
                             )
                             securePeerEstablished = true
+                            sessionAuthenticated = true
                         } finally {
                             keys.zeroize()
                         }
@@ -2994,6 +3015,8 @@ class ViewerClient private constructor(context: Context) {
                         runCatching { activeSecurityChannel?.close() }
                         activeSecurityChannel = null
                         securePeerEstablished = false
+                        refuseUnencryptedSession(sessionId)
+                        return
                     }
                     updateLinkHealthSummary()
                     sendCommand(CommandAction.PING, "", logSend = false, silentAck = true)
@@ -3402,15 +3425,13 @@ class ViewerClient private constructor(context: Context) {
 
     // ------------------------------------------------------------------ sync
 
-    private fun writeProtectedMessageLocked(out: DataOutputStream, message: WireMessage) {
+    /** Returns false without sending when the encrypted channel is not ready; never sends plaintext. */
+    private fun writeProtectedMessageLocked(out: DataOutputStream, message: WireMessage): Boolean {
         val channel = activeSecurityChannel
-        if (channel != null && sessionAuthenticated) {
-            val plain = WireCodec.encodeMessage(message)
-            val sealed = channel.seal(FrameType.MESSAGE, plain)
-            FrameSocket.writeFrame(out, FrameType.SECURE_ENVELOPE, sealed)
-        } else {
-            FrameSocket.writeMessage(out, message)
-        }
+        if (channel == null || !sessionAuthenticated) return false
+        val sealed = channel.seal(FrameType.MESSAGE, WireCodec.encodeMessage(message))
+        FrameSocket.writeFrame(out, FrameType.SECURE_ENVELOPE, sealed)
+        return true
     }
 
     fun teachHudObject(
@@ -3458,7 +3479,6 @@ class ViewerClient private constructor(context: Context) {
                 writeMutex.withLock {
                     writeProtectedMessageLocked(out, message)
                 }
-                true
             } catch (e: Exception) {
                 handleDisconnect(sessionId, "Send failed: ${e.message ?: "socket closed"}", isError = true)
                 false
@@ -4553,8 +4573,15 @@ class ViewerClient private constructor(context: Context) {
         }
         scope.launch(Dispatchers.IO) {
             try {
-                writeMutex.withLock {
+                val sent = writeMutex.withLock {
                     writeProtectedMessageLocked(out, command)
+                }
+                if (!sent) {
+                    pendingCommandTimes.remove(commandId)
+                    silentPingIds.remove(commandId)
+                    if (!silentAck) {
+                        addLog("Command", "${action.label} not sent: secure session not ready", isError = true)
+                    }
                 }
             } catch (e: Exception) {
                 handleDisconnect(sessionId, "Send failed: ${e.message ?: "socket closed"}", isError = true)
@@ -4584,10 +4611,14 @@ class ViewerClient private constructor(context: Context) {
         addLog("Sent: ${action.label}", message.ifBlank { "Waiting for host ACK..." })
         val written = withContext(Dispatchers.IO) {
             try {
-                writeMutex.withLock {
+                val sent = writeMutex.withLock {
                     writeProtectedMessageLocked(out, command)
                 }
-                true
+                if (!sent) {
+                    pendingCommandAcks.remove(commandId)
+                    pendingCommandTimes.remove(commandId)
+                }
+                sent
             } catch (e: Exception) {
                 pendingCommandAcks.remove(commandId)
                 pendingCommandTimes.remove(commandId)

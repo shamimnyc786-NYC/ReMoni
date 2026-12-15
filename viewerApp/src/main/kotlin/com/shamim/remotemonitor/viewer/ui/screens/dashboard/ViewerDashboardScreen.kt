@@ -9,12 +9,10 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,7 +28,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,8 +37,6 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -125,11 +119,16 @@ enum class DashboardEventFilter(val label: String) {
 }
 
 enum class DashboardNavTab(val label: String) {
-    HOST("Host"),
-    TELEMETRY("Telemetry"),
-    ZONES("Zones"),
-    DEVICES("Devices"),
-    SETTINGS("Settings"),
+    HOST("Hub"),
+    MONITOR("Live"),
+    ACTIVITY("Activity"),
+    SETTINGS("Settings");
+
+    companion object {
+        val TELEMETRY get() = ACTIVITY
+        val ZONES get() = MONITOR
+        val DEVICES get() = HOST
+    }
 }
 
 @Immutable
@@ -187,9 +186,9 @@ data class ViewerDashboardUiState(
     val filteredEvents: List<DashboardEventItem>
         get() = when (activeEventFilter) {
             DashboardEventFilter.ALL -> events
-            DashboardEventFilter.ALERTS -> events.filter {
-                (it.severity == DashboardEventSeverity.ALERT) ||
-                        (it.severity == DashboardEventSeverity.SECURITY)
+            DashboardEventFilter.ALERTS -> events.filter { item ->
+                (item.severity == DashboardEventSeverity.ALERT) ||
+                        (item.severity == DashboardEventSeverity.SECURITY)
             }
 
             DashboardEventFilter.SYSTEM -> events.filter { item ->
@@ -234,7 +233,7 @@ fun ViewerDashboardRoute(
     val viewerClient = remember(context) { ViewerClient.getInstance(context) }
     val viewerState by viewerClient.uiState.collectAsStateWithLifecycle()
     var eventFilter by rememberSaveable { mutableStateOf(DashboardEventFilter.ALL) }
-    var confirmForceLan by rememberSaveable { mutableStateOf(false) }
+    var confirmForceLan by rememberSaveable { mutableStateOf(value = false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -325,16 +324,17 @@ fun ViewerDashboardRoute(
                 title = { Text("Force LAN?") },
                 text = { Text("This can interrupt the current Tailscale connection while switching to LAN.") },
                 confirmButton = {
-                    androidx.compose.material3.TextButton(
+                    TextButton(
                         onClick = {
                             confirmForceLan = false
-                            val (_, msg) = viewerClient.forceLanFailover()
+                            val failoverRes = viewerClient.forceLanFailover()
+                            val msg = failoverRes.second
                             scope.launch { snackbarHostState.showSnackbar(msg) }
                         },
                     ) { Text("Switch") }
                 },
                 dismissButton = {
-                    androidx.compose.material3.TextButton(onClick = { confirmForceLan = false }) { Text("Cancel") }
+                    TextButton(onClick = { confirmForceLan = false }) { Text("Cancel") }
                 },
             )
         }
@@ -446,7 +446,7 @@ private fun mapViewerStateToDashboardUiState(
         )
     }.toList()
 
-    val mappedLogs = state.logs.take(6).mapIndexed { index, entry ->
+    val mappedLogs = state.logs.asSequence().take(6).mapIndexed { index, entry ->
         DashboardEventItem(
             id = "log_${entry.timestampMs}_$index",
             timeLabel = formatLocalTime(entry.timestampMs),
@@ -500,12 +500,12 @@ private fun mapViewerStateToDashboardUiState(
         events = combinedEvents,
         activeEventFilter = eventFilter,
         selectedNavTab = DashboardNavTab.HOST,
-        showFailoverBanner = state.isReconnecting ||
-                state.connectionStatus != ConnectionStatus.CONNECTED ||
-                (state.lastPingMs != null && state.lastPingMs >= 150L) ||
-                state.reconnectingNote.isNotBlank() ||
-                state.lastDisconnectReason.isNotBlank() ||
-                state.connectedAddress.startsWith("100."),
+        showFailoverBanner = ((state.isReconnecting) ||
+                (state.connectionStatus != ConnectionStatus.CONNECTED) ||
+                ((state.lastPingMs != null) && (state.lastPingMs >= 150L)) ||
+                (state.reconnectingNote.isNotBlank()) ||
+                (state.lastDisconnectReason.isNotBlank()) ||
+                (state.connectedAddress.startsWith("100."))),
         failoverBannerTitle = "Transport: ${state.realTimeTransportState} (${activePeerIp.ifBlank { "android-device" }})",
         failoverBannerSubtitle = if (state.lastDisconnectReason.isNotBlank()) {
             "Last disconnect reason: ${state.lastDisconnectReason}"
@@ -549,116 +549,85 @@ fun ViewerDashboardScreen(
     onAction: (ViewerDashboardAction) -> Unit,
     modifier: Modifier = Modifier,
     cameraFrameFlow: StateFlow<ImageBitmap?>? = null,
+    @Suppress("UNUSED_PARAMETER")
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        contentWindowInsets = WindowInsets.safeDrawing,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            HostDashboardTopBar(
-                title = state.title,
-                connectionBadge = state.connectionBadge,
-                onDiagnosticsClick = { onAction(ViewerDashboardAction.RequestDiagnostics) },
-                onProfileClick = { onAction(ViewerDashboardAction.OpenProfileOrDisconnect) },
-            )
-        },
-        bottomBar = {
-            HostDashboardBottomBar(
-                selectedTab = state.selectedNavTab,
-                onSelectTab = { tab -> onAction(ViewerDashboardAction.SelectNavTab(tab)) },
-            )
-        },
-    ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            if (state.showFailoverBanner) {
-                item(key = "tailscale_lan_failover_banner") {
-                    TailscaleLanFailoverBanner(
-                        title = state.failoverBannerTitle,
-                        subtitle = state.failoverBannerSubtitle,
-                        progress = state.failoverProgress,
-                        onForceLan = { onAction(ViewerDashboardAction.ForceLanFailover) },
-                    )
-                }
-            }
+    var bannerDismissed by remember { mutableStateOf(value = false) }
 
-            item(key = "host_identity") {
-                HostIdentityStrip(
-                    deviceName = state.hostDeviceName,
-                    hostAddress = state.hostAddress,
-                    connectionBadge = state.connectionBadge,
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (state.showFailoverBanner && !bannerDismissed) {
+            item(key = "tailscale_lan_failover_banner") {
+                TailscaleLanFailoverBanner(
+                    title = state.failoverBannerTitle,
+                    subtitle = state.failoverBannerSubtitle,
+                    progress = state.failoverProgress,
+                    onForceLan = { onAction(ViewerDashboardAction.ForceLanFailover) },
+                    onDismiss = { bannerDismissed = true },
                 )
             }
+        }
 
-            item(key = "host_quick_hub_links") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+        item(key = "host_identity") {
+            HostIdentityStrip(
+                deviceName = state.hostDeviceName,
+                hostAddress = state.hostAddress,
+                transportBadge = state.transportBadge,
+                connectionBadge = state.connectionBadge,
+            )
+        }
+
+        item(key = "host_quick_hub_links") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = { onAction(ViewerDashboardAction.OpenMotionAlerts) },
+                    modifier = Modifier.heightIn(min = 40.dp),
+                    shape = RoundedCornerShape(12.dp),
                 ) {
-                    FilledTonalButton(
-                        onClick = { onAction(ViewerDashboardAction.OpenCameraDrawer) },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Icon(
-                            DashboardIcons.Tune,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Lens Drawer")
-                    }
-                    FilledTonalButton(
-                        onClick = { onAction(ViewerDashboardAction.OpenMotionAlerts) },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Icon(
-                            DashboardIcons.NotificationsActive,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Alerts (${state.alertCount})")
-                    }
-                    FilledTonalButton(
-                        onClick = { onAction(ViewerDashboardAction.OpenForensicRecordings) },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Icon(
-                            DashboardIcons.Download,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Vault (${state.forensicCount})")
-                    }
-                    FilledTonalButton(
-                        onClick = { onAction(ViewerDashboardAction.OpenHostDetails) },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Icon(
-                            DashboardIcons.Dns,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Host Details")
-                    }
+                    Icon(
+                        DashboardIcons.NotificationsActive,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Alerts (${state.alertCount})")
+                }
+                FilledTonalButton(
+                    onClick = { onAction(ViewerDashboardAction.OpenForensicRecordings) },
+                    modifier = Modifier.heightIn(min = 40.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Icon(
+                        DashboardIcons.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Vault (${state.forensicCount})")
+                }
+                FilledTonalButton(
+                    onClick = { onAction(ViewerDashboardAction.OpenHostDetails) },
+                    modifier = Modifier.heightIn(min = 40.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Icon(
+                        DashboardIcons.Dns,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Host Details")
                 }
             }
+        }
 
             item(key = "host_diagnostics") {
                 HostDiagnosticsCard(state = state)
@@ -672,12 +641,39 @@ fun ViewerDashboardScreen(
                 )
             }
 
+            item(key = "live_stream_action_button") {
+                Button(
+                    onClick = { onAction(ViewerDashboardAction.OpenLiveView) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                    shape = MaterialTheme.shapes.medium,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = DashboardIcons.Videocam,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (state.isLiveStreaming) "Open Live Stream & Captions" else "Start Camera & View Live Stream",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
             item(key = "quick_controls") {
                 QuickHostControlsSection(
                     state = state,
                     onToggleTorch = { onAction(ViewerDashboardAction.ToggleTorch) },
                     onToggleAudio = { onAction(ViewerDashboardAction.ToggleAudioFeed) },
                     onCycleNightVision = { onAction(ViewerDashboardAction.CycleNightVision) },
+                    onOpenLiveView = { onAction(ViewerDashboardAction.OpenLiveView) },
                 )
             }
 
@@ -690,10 +686,9 @@ fun ViewerDashboardScreen(
                 )
             }
         }
-    }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@Suppress("unused")
 @Composable
 private fun HostDashboardTopBar(
     title: String,
@@ -778,6 +773,7 @@ private fun HostDashboardTopBar(
 private fun HostIdentityStrip(
     deviceName: String,
     hostAddress: String,
+    transportBadge: String = "",
     connectionBadge: DashboardConnectionBadge,
 ) {
     val accent = connectionAccentColor(connectionBadge)
@@ -791,6 +787,8 @@ private fun HostIdentityStrip(
     } else {
         LiveRegionMode.Polite
     }
+
+    val subtitle = if (transportBadge.isNotBlank()) "$hostAddress • $transportBadge" else hostAddress
 
     FlowRow(
         modifier = Modifier
@@ -820,18 +818,19 @@ private fun HostIdentityStrip(
                 )
                 Text(
                     text = deviceName,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = if (isLargeFont) 2 else 1,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
             Text(
-                text = hostAddress,
+                text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 fontFamily = FontFamily.Monospace,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = if (isLargeFont) 2 else 1,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -866,7 +865,6 @@ private fun HostIdentityStrip(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HostDiagnosticsCard(
     state: ViewerDashboardUiState,
@@ -1420,6 +1418,7 @@ private fun QuickHostControlsSection(
     onToggleTorch: () -> Unit,
     onToggleAudio: () -> Unit,
     onCycleNightVision: () -> Unit,
+    onOpenLiveView: () -> Unit,
 ) {
     val isLargeFont = rememberIsLargeFontScale()
     val nightVisionActive = state.nightVisionMode != CameraBrightnessMode.NORMAL
@@ -1469,6 +1468,15 @@ private fun QuickHostControlsSection(
                 onClick = onCycleNightVision,
                 modifier = itemModifier,
             )
+            QuickControlTile(
+                title = "Live Stream",
+                statusLabel = if (state.isLiveStreaming) "Live" else "Standby",
+                active = state.isLiveStreaming,
+                icon = DashboardIcons.Videocam,
+                semanticRole = Role.Button,
+                onClick = onOpenLiveView,
+                modifier = itemModifier,
+            )
         }
 
         if (isLargeFont) {
@@ -1479,37 +1487,56 @@ private fun QuickHostControlsSection(
                 tiles(Modifier.fillMaxWidth())
             }
         } else {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                QuickControlTile(
-                    title = "Torch",
-                    statusLabel = if (state.torchOn) "Active" else "Off",
-                    active = state.torchOn,
-                    icon = if (state.torchOn) DashboardIcons.FlashlightOn else DashboardIcons.FlashlightOff,
-                    semanticRole = Role.Switch,
-                    onClick = onToggleTorch,
-                    modifier = Modifier.weight(1f),
-                )
-                QuickControlTile(
-                    title = "Audio Feed",
-                    statusLabel = state.audioFeedStatusLabel,
-                    active = state.audioFeedActive,
-                    icon = if (state.audioFeedActive) DashboardIcons.VolumeUp else DashboardIcons.VolumeOff,
-                    semanticRole = Role.Switch,
-                    onClick = onToggleAudio,
-                    modifier = Modifier.weight(1f),
-                )
-                QuickControlTile(
-                    title = "Night Vision",
-                    statusLabel = nightVisionLabel,
-                    active = nightVisionActive,
-                    icon = DashboardIcons.NightsStay,
-                    semanticRole = Role.Button,
-                    onClick = onCycleNightVision,
-                    modifier = Modifier.weight(1f),
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    QuickControlTile(
+                        title = "Torch",
+                        statusLabel = if (state.torchOn) "Active" else "Off",
+                        active = state.torchOn,
+                        icon = if (state.torchOn) DashboardIcons.FlashlightOn else DashboardIcons.FlashlightOff,
+                        semanticRole = Role.Switch,
+                        onClick = onToggleTorch,
+                        modifier = Modifier.weight(1f),
+                    )
+                    QuickControlTile(
+                        title = "Audio Feed",
+                        statusLabel = state.audioFeedStatusLabel,
+                        active = state.audioFeedActive,
+                        icon = if (state.audioFeedActive) DashboardIcons.VolumeUp else DashboardIcons.VolumeOff,
+                        semanticRole = Role.Switch,
+                        onClick = onToggleAudio,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    QuickControlTile(
+                        title = "Night Vision",
+                        statusLabel = nightVisionLabel,
+                        active = nightVisionActive,
+                        icon = DashboardIcons.NightsStay,
+                        semanticRole = Role.Button,
+                        onClick = onCycleNightVision,
+                        modifier = Modifier.weight(1f),
+                    )
+                    QuickControlTile(
+                        title = "Live Stream",
+                        statusLabel = if (state.isLiveStreaming) "Live" else "Standby",
+                        active = state.isLiveStreaming,
+                        icon = DashboardIcons.Videocam,
+                        semanticRole = Role.Button,
+                        onClick = onOpenLiveView,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }
@@ -1677,7 +1704,7 @@ private fun LiveEventStreamCard(
 @Composable
 private fun EventStreamRow(item: DashboardEventItem) {
     val isLargeFont = rememberIsLargeFontScale()
-    val (icon, accentColor, containerColor) = when (item.severity) {
+    val eventVisuals = when (item.severity) {
         DashboardEventSeverity.POSITIVE -> Triple(
             DashboardIcons.CheckCircle,
             MaterialTheme.colorScheme.primary,
@@ -1708,6 +1735,9 @@ private fun EventStreamRow(item: DashboardEventItem) {
             MaterialTheme.colorScheme.surfaceVariant,
         )
     }
+    val icon = eventVisuals.first
+    val accentColor = eventVisuals.second
+    val containerColor = eventVisuals.third
 
     Row(
         modifier = Modifier
@@ -1777,6 +1807,7 @@ private fun TailscaleLanFailoverBanner(
     subtitle: String,
     progress: Float,
     onForceLan: () -> Unit,
+    onDismiss: (() -> Unit)? = null,
 ) {
     val ext = KonnectedThemeTokens.colors
     Surface(
@@ -1827,22 +1858,40 @@ private fun TailscaleLanFailoverBanner(
                     }
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                Button(
-                    onClick = onForceLan,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ext.tealCta,
-                        contentColor = ext.onTealCta,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 14.dp),
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "Force LAN",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                    )
+                    Button(
+                        onClick = onForceLan,
+                        modifier = Modifier.heightIn(min = 40.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ext.tealCta,
+                            contentColor = ext.onTealCta,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                    ) {
+                        Text(
+                            text = "Force LAN",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+                    onDismiss?.let { dismissAction ->
+                        IconButton(
+                            onClick = dismissAction,
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                DashboardIcons.Close,
+                                contentDescription = "Dismiss Banner",
+                                tint = ext.failoverText,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1865,7 +1914,9 @@ private fun TailscaleLanFailoverBanner(
 internal fun HostDashboardBottomBar(
     selectedTab: DashboardNavTab,
     onSelectTab: (DashboardNavTab) -> Unit,
+    enabled: Boolean = false,
 ) {
+    if (!enabled) return
     val ext = KonnectedThemeTokens.colors
     NavigationBar(
         containerColor = ext.telemetryCard,
@@ -1875,9 +1926,8 @@ internal fun HostDashboardBottomBar(
         DashboardNavTab.entries.forEach { tab ->
             val icon = when (tab) {
                 DashboardNavTab.HOST -> DashboardIcons.Router
-                DashboardNavTab.TELEMETRY -> DashboardIcons.MonitorHeart
-                DashboardNavTab.ZONES -> DashboardIcons.GridView
-                DashboardNavTab.DEVICES -> DashboardIcons.DeveloperBoard
+                DashboardNavTab.MONITOR -> DashboardIcons.Videocam
+                DashboardNavTab.ACTIVITY -> DashboardIcons.MonitorHeart
                 DashboardNavTab.SETTINGS -> DashboardIcons.Tune
             }
             NavigationBarItem(

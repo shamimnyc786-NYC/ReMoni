@@ -17,18 +17,22 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shamim.remotemonitor.protocol.CommandAction
 import com.shamim.remotemonitor.protocol.MonitorProtocol
 import com.shamim.remotemonitor.viewer.ui.screens.alerts.MotionAlertsRoute
+import com.shamim.remotemonitor.viewer.ui.screens.activity.ActivityForensicsRoute
 import com.shamim.remotemonitor.viewer.ui.screens.alerts.WatchdogAlertTriageDialog
 import com.shamim.remotemonitor.viewer.ui.screens.camera.CameraControlDrawerSheet
 import com.shamim.remotemonitor.viewer.ui.screens.captions.LandscapeSplitViewScreen
+import com.shamim.remotemonitor.viewer.ui.screens.captions.LiveMonitorRoute
 import com.shamim.remotemonitor.viewer.ui.screens.captions.LiveStreamBilingualCaptionsRoute
 import com.shamim.remotemonitor.viewer.ui.screens.captions.SpeakerDiarizationSheet
 import com.shamim.remotemonitor.viewer.ui.screens.dashboard.DashboardNavTab
+import com.shamim.remotemonitor.viewer.ui.screens.dashboard.DashboardHubRoute
 import com.shamim.remotemonitor.viewer.ui.screens.devices.DevicesRoute
 import com.shamim.remotemonitor.viewer.ui.screens.forensic.ForensicRecordingsRoute
 import com.shamim.remotemonitor.viewer.ui.screens.host.HostRoute
 import com.shamim.remotemonitor.viewer.ui.screens.hostdetails.HostDetailsRoute
 import com.shamim.remotemonitor.viewer.ui.screens.settings.SettingsRoute
 import com.shamim.remotemonitor.viewer.ui.screens.settings.TranscriptionSettingsRoute
+import com.shamim.remotemonitor.viewer.ui.screens.settings.UnifiedSettingsRoute
 import com.shamim.remotemonitor.viewer.ui.screens.telemetry.TelemetryRoute
 import com.shamim.remotemonitor.viewer.ui.screens.zones.ZonesRoute
 import com.shamim.remotemonitor.viewer.ui.theme.KonnectedTheme
@@ -90,6 +94,7 @@ class ViewerMainActivity : ComponentActivity() {
         setContent {
             val client = remember { ViewerClient.getInstance(this) }
             val isActivelyStreaming by client.isActivelyStreaming.collectAsStateWithLifecycle()
+            val uiState by client.uiState.collectAsStateWithLifecycle()
 
             LaunchedEffect(isActivelyStreaming) {
                 if (isActivelyStreaming) {
@@ -115,7 +120,7 @@ class ViewerMainActivity : ComponentActivity() {
             }
 
             val openFullscreenCamera: () -> Unit = {
-                advancedTab = ViewerTab.CAMERA
+                advancedTab = ViewerTab.LIVE
                 advancedTabTrigger += 1
                 fullscreenCameraTrigger += 1
                 openDestination(ViewerDestination.ADVANCED_TOOLS)
@@ -123,17 +128,76 @@ class ViewerMainActivity : ComponentActivity() {
 
             val handleNavTab: (DashboardNavTab) -> Unit = { tab ->
                 val destination = when (tab) {
-                    DashboardNavTab.HOST -> ViewerDestination.HOST_DASHBOARD
-                    DashboardNavTab.TELEMETRY -> ViewerDestination.TELEMETRY
-                    DashboardNavTab.ZONES -> ViewerDestination.ZONES
-                    DashboardNavTab.DEVICES -> ViewerDestination.DEVICES
-                    DashboardNavTab.SETTINGS -> ViewerDestination.SETTINGS
+                    DashboardNavTab.HOST -> ViewerDestination.DASHBOARD_HUB
+                    DashboardNavTab.MONITOR -> ViewerDestination.LIVE_MONITOR
+                    DashboardNavTab.ACTIVITY -> ViewerDestination.ACTIVITY_FORENSICS
+                    DashboardNavTab.SETTINGS -> ViewerDestination.UNIFIED_SETTINGS
                 }
                 navigation = navigation.selectTopLevel(destination)
             }
 
             KonnectedTheme {
                 when (activeDestination) {
+                    ViewerDestination.DASHBOARD_HUB -> {
+                        DashboardHubRoute(
+                            onSelectNavTab = handleNavTab,
+                            onOpenLiveView = { openDestination(ViewerDestination.LIVE_MONITOR) },
+                            onOpenLandscapeSplitView = { openDestination(ViewerDestination.LANDSCAPE_SPLIT_VIEW) },
+                            onOpenCameraControlDrawer = { showCameraDrawer = true },
+                            onOpenSpeakerDiarization = {
+                                speakerDiarizationCluster = uiState.latestStructuredTranscript?.speaker
+                                    ?.ifBlank { "Speaker 1" }
+                                    ?: uiState.detectedSessionSpeakers.firstOrNull()
+                                    ?: "Speaker 1"
+                            },
+                            onOpenWatchdogTriage = {
+                                val latest = uiState.monitorEvents.firstOrNull()
+                                pendingWatchdogTriage = WatchdogTriagePayload(
+                                    title = latest?.title?.ifBlank { "Watchdog Perimeter Alert" } ?: "Watchdog Perimeter Alert",
+                                    body = latest?.detail?.ifBlank { "Motion and Bengali voice activity detected on Host." }
+                                        ?: "Motion and Bengali voice activity detected on Host.",
+                                    badge = "MOTION + SPEECH",
+                                )
+                            },
+                            onOpenForensicRecordings = { openDestination(ViewerDestination.ACTIVITY_FORENSICS) },
+                            onOpenTranscriptionSettings = { openDestination(ViewerDestination.UNIFIED_SETTINGS) },
+                            onOpenMotionAlerts = { openDestination(ViewerDestination.ACTIVITY_FORENSICS) },
+                            onOpenHostDetails = { openDestination(ViewerDestination.ACTIVITY_FORENSICS) },
+                        )
+                    }
+                    ViewerDestination.LIVE_MONITOR -> {
+                        BackHandler { navigateBack() }
+                        LiveMonitorRoute(
+                            onSelectNavTab = handleNavTab,
+                            onOpenFullscreenCamera = openFullscreenCamera,
+                            onOpenTelemetryDetails = { openDestination(ViewerDestination.ACTIVITY_FORENSICS) },
+                            onOpenAudioSettings = { openDestination(ViewerDestination.UNIFIED_SETTINGS) },
+                            onDisconnect = { client.disconnect() },
+                            onBack = { navigateBack() },
+                            onOpenCameraDrawer = { showCameraDrawer = true },
+                            onOpenSpeakerDiarization = { speakerDiarizationCluster = it },
+                        )
+                    }
+                    ViewerDestination.ACTIVITY_FORENSICS -> {
+                        BackHandler { navigateBack() }
+                        ActivityForensicsRoute(
+                            onSelectNavTab = handleNavTab,
+                            onOpenTranscriptionSettings = { openDestination(ViewerDestination.UNIFIED_SETTINGS) },
+                            onOpenAlertTriage = { title, body, badge ->
+                                pendingWatchdogTriage = WatchdogTriagePayload(title, body, badge)
+                            },
+                        )
+                    }
+                    ViewerDestination.UNIFIED_SETTINGS -> {
+                        BackHandler { navigateBack() }
+                        UnifiedSettingsRoute(
+                            onSelectNavTab = handleNavTab,
+                            onOpenForensicRecordings = { openDestination(ViewerDestination.ACTIVITY_FORENSICS) },
+                            onOpenHostDetails = { openDestination(ViewerDestination.ACTIVITY_FORENSICS) },
+                            onOpenMotionAlerts = { openDestination(ViewerDestination.ACTIVITY_FORENSICS) },
+                            onOpenAdvancedTools = { openAdvancedTools(ViewerTab.AUDIO) },
+                        )
+                    }
                     ViewerDestination.HOST_DASHBOARD -> {
                         HostRoute(
                             onSelectNavTab = handleNavTab,
@@ -363,6 +427,7 @@ class ViewerMainActivity : ComponentActivity() {
                             initialTab = advancedTab,
                             initialTabTrigger = advancedTabTrigger,
                             allowInnerStitchDashboard = false,
+                            onOpenDestination = ::openDestination,
                         )
                     }
                 }
@@ -456,7 +521,7 @@ class ViewerMainActivity : ComponentActivity() {
         if (intent.getBooleanExtra(EXTRA_OPEN_FULLSCREEN_CAMERA, false)) {
             intent.removeExtra(EXTRA_OPEN_FULLSCREEN_CAMERA)
             pendingWatchdogTriage = null
-            advancedTab = ViewerTab.CAMERA
+            advancedTab = ViewerTab.LIVE
             advancedTabTrigger += 1
             openDestination(ViewerDestination.ADVANCED_TOOLS)
             fullscreenCameraTrigger += 1

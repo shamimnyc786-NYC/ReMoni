@@ -108,7 +108,7 @@ object MotionAndAudioExport {
                 for (ev in events.reversed()) {
                     val ts = timeFmt.format(Date(ev.timestampMs))
                     val extra = buildList {
-                        if (ev.audioLevelDb > AudioDsp.SILENCE_DB + 1f) {
+                        if (ev.audioLevelDb > (AudioDsp.SILENCE_DB + 1f)) {
                             add(String.format(Locale.US, "%.1f dBFS", ev.audioLevelDb))
                         }
                         if (ev.motionScore > 0f) {
@@ -284,7 +284,7 @@ object MotionAndAudioExport {
     }
 
     /**
-     * Exports an on-demand diagnostic bundle combining the Viewer [DiagnosticSnapshot]
+     * Exports an on-demand diagnostic bundle combining the Viewer [com.shamim.remotemonitor.diagnostics.DiagnosticSnapshot]
      * and optional latest Host diagnostic JSON payload to `Documents/RemoteMonitor/`.
      */
     fun exportDiagnosticBundle(
