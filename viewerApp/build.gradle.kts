@@ -1,6 +1,8 @@
 import com.android.build.api.variant.ApplicationAndroidComponentsExtension
 import com.android.build.api.variant.FilterConfiguration
+import java.io.File
 import java.util.Properties
+import java.util.concurrent.TimeUnit
 
 plugins {
     alias(libs.plugins.androidApplication)
@@ -104,7 +106,7 @@ val verifyViewerInstallTarget = tasks.register("verifyViewerInstallTarget") {
             if (isSoleHost) {
                 throw GradleException(
                     "BLOCKED DEPLOYMENT: :viewerApp (KonnectedMilon) must NEVER be installed on Sole Host " +
-                        "$rawModel ($serial / $soleHostIp). Select SM_S908U1 (100.85.157.74:5555) or emulator-5554."
+                        "$rawModel ($serial / $soleHostIp). Select SM_S908U1 (100.83.234.40:5555) or emulator-5554."
                 )
             }
         }
@@ -133,7 +135,7 @@ android {
 
         // Never bake developer API keys into release artifacts; see debug buildType below.
         buildConfigField("String", "DEFAULT_GEMINI_API_KEY", "\"\"")
-        buildConfigField("String", "DEFAULT_FREELLMAPI_BASE_URL", "\"http://127.0.0.1:31415/v1\"")
+        buildConfigField("String", "DEFAULT_FREELLMAPI_BASE_URL", "\"http://127.0.0.1:3001/v1\"")
         buildConfigField("String", "DEFAULT_FREELLMAPI_API_KEY", "\"\"")
         buildConfigField("String", "DEFAULT_HF_API_KEY", "\"\"")
         buildConfigField("String", "DEFAULT_NVIDIA_API_KEY", "\"\"")
@@ -167,7 +169,7 @@ android {
             buildConfigField(
                 "String",
                 "DEFAULT_FREELLMAPI_BASE_URL",
-                localPropString("transcriber.freellmapi.baseUrl", "http://127.0.0.1:31415/v1"),
+                localPropString("transcriber.freellmapi.baseUrl", "http://127.0.0.1:3001/v1"),
             )
             buildConfigField("String", "DEFAULT_FREELLMAPI_API_KEY", localPropString("transcriber.freellmapi.apiKey"))
             buildConfigField("String", "DEFAULT_HF_API_KEY", localPropString("transcriber.huggingface.apiKey"))
@@ -181,7 +183,6 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = signingConfigs.getByName("debug")
         }
     }
 }
@@ -246,8 +247,8 @@ tasks.register("deployKonnectedMilon") {
 dependencies {
     implementation(project(":shared"))
     implementation(libs.androidx.activity.compose)
-    implementation("androidx.navigation:navigation-compose:2.10.2")
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
+    implementation(libs.androidx.navigation.compose)
+    implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.glance.appwidget)
     implementation(libs.androidx.glance.material3)
     implementation(libs.androidx.datastore.preferences.core)
@@ -258,8 +259,4 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
     testImplementation(kotlin("test-junit"))
     testImplementation(libs.kotlinx.coroutines.test)
-    annotationProcessor(libs.room.compiler)
-    implementation(libs.room.runtime)
-    implementation(libs.room.ktx)
-    implementation(libs.tensorflow.lite)
 }
