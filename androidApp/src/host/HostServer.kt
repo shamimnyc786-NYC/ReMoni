@@ -11,7 +11,6 @@ import com.shamim.remotemonitor.protocol.FrameType
 import com.shamim.remotemonitor.protocol.H264AccessUnit
 import com.shamim.remotemonitor.protocol.MonitorProtocol
 import com.shamim.remotemonitor.protocol.PayloadSecurityPolicy
-import com.shamim.remotemonitor.protocol.VideoCodec
 import com.shamim.remotemonitor.protocol.WireCodec
 import com.shamim.remotemonitor.protocol.WireMessage
 import kotlinx.coroutines.CancellationException
@@ -104,13 +103,14 @@ class HostServer(
         return "securedViewers=$secured/${clients.size}, replayOrAuthRejects=${securityRejections.get()}"
     }
 
+    @Suppress("unused")
     fun getVideoSendStats(): String =
         "sentVideo=${sentVideoFrames.get()}, droppedVideo=${droppedVideoFrames.get()}, viewers=${clients.size}"
 
     fun start(
         preferredPort: Int = MonitorProtocol.DEFAULT_PORT,
         onStarted: (Int) -> Unit = {},
-        onError: (String) -> Unit = {},
+        @Suppress("UNUSED_PARAMETER") onError: (String) -> Unit = {},
     ) {
         if (!startingOrRunning.compareAndSet(false, true)) {
             if (_isRunning.value) {
@@ -312,7 +312,7 @@ class HostServer(
                 if (frame.type != FrameType.MESSAGE) {
                     FrameSocket.writeMessage(
                         session.output,
-                        WireMessage.AuthResult(false, "Authentication required"),
+                        WireMessage.AuthResult(authenticated = false, detail = "Authentication required"),
                     )
                     return false
                 }
@@ -320,7 +320,7 @@ class HostServer(
                 if (decoded !is WireMessage.AuthResponse) {
                     FrameSocket.writeMessage(
                         session.output,
-                        WireMessage.AuthResult(false, "Expected pairing code authentication"),
+                        WireMessage.AuthResult(authenticated = false, detail = "Expected pairing code authentication"),
                     )
                     return false
                 }
@@ -331,7 +331,7 @@ class HostServer(
                     Log.w(TAG, "Rejected unauthenticated client ${session.remoteLabel}")
                     FrameSocket.writeMessage(
                         session.output,
-                        WireMessage.AuthResult(false, "Invalid pairing PIN"),
+                        WireMessage.AuthResult(authenticated = false, detail = "Invalid pairing PIN"),
                     )
                     return false
                 }
@@ -345,9 +345,11 @@ class HostServer(
                 } finally {
                     keys.zeroize()
                 }
+                // The PIN is proven and keys exist: from here on neither side may use plaintext.
+                session.peerSupportsSecureEnvelope = true
                 FrameSocket.writeMessage(
                     session.output,
-                    WireMessage.AuthResult(true, "Authenticated|${SessionCrypto.PROTOCOL_CAPABILITY_TOKEN}"),
+                    WireMessage.AuthResult(authenticated = true, detail = "Authenticated|${SessionCrypto.PROTOCOL_CAPABILITY_TOKEN}"),
                 )
                 return true
             }
@@ -489,6 +491,8 @@ class HostServer(
                 if (nextFrame == null) break
 
                 val sec = session.securityChannel
+                // close() clears the channel; never fall back to plaintext for a secured session.
+                if (sec == null && session.peerSupportsSecureEnvelope) break
                 val outType: FrameType
                 val outPayload: ByteArray
                 if (sec != null &&
@@ -682,7 +686,7 @@ class HostServer(
             val ok = runCatching {
                 client.forensicChannel.send(frame)
                 true
-            }.getOrDefault(false)
+            }.getOrDefault(defaultValue = false)
             if (ok) {
                 delivered = true
             }

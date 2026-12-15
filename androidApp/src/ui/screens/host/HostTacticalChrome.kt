@@ -54,6 +54,8 @@ import com.shamim.remotemonitor.ui.theme.tacticalTextSecondary
 import com.shamim.remotemonitor.ui.theme.tacticalWarning
 
 enum class HostTacticalTab(val label: String) {
+    CONTROL_CENTER("Control"),
+    DIAGNOSTICS_SETUP("Diagnostics"),
     AGENT("Agent"),
     CONTROL("Control"),
     PAIRING("Pairing"),
@@ -217,9 +219,11 @@ fun HostTacticalBottomBar(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                HostTacticalTab.entries.forEach { tab ->
+                listOf(HostTacticalTab.CONTROL_CENTER, HostTacticalTab.DIAGNOSTICS_SETUP).forEach { tab ->
                     val isSelected = tab == selectedTab
                     val icon = when (tab) {
+                        HostTacticalTab.CONTROL_CENTER -> StreamHubIcons.Tune
+                        HostTacticalTab.DIAGNOSTICS_SETUP -> StreamHubIcons.Sensors
                         HostTacticalTab.AGENT -> StreamHubIcons.Hub
                         HostTacticalTab.CONTROL -> StreamHubIcons.Tune
                         HostTacticalTab.PAIRING -> StreamHubIcons.Lock

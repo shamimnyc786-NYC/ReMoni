@@ -19,6 +19,8 @@ data class NormalizedRect(
  * with zero-skew Exynos/Mali rowStride handling and exact coordinate projection for
  * Viewer's MotionHudCanvasOverlay.
  */
+data class RgbaInputImageResult(val inputImage: InputImage, val bitmap: Bitmap)
+
 class EglAnalysisBridge {
     private var cleanBitmap: Bitmap? = null
     private var tightlyPackedBuffer: java.nio.ByteBuffer? = null
@@ -28,7 +30,7 @@ class EglAnalysisBridge {
      * Converts an RGBA_8888 Image from CameraEglPipeline into a tightly packed ARGB_8888 Bitmap
      * suitable for InputImage.fromBitmap(bitmap, 0). Caller MUST invoke releaseGate() in finally.
      */
-    fun rgbaImageToInputImage(image: Image): Pair<InputImage, Bitmap> {
+    fun rgbaImageToInputImage(image: Image): RgbaInputImageResult {
         val width = image.width
         val height = image.height
         val plane = image.planes[0]
@@ -58,7 +60,7 @@ class EglAnalysisBridge {
                 val available = (bufLimit - rowStart).coerceIn(0, activeRowBytes)
                 if (available > 0) {
                     buffer.position(rowStart)
-                    buffer.get(rowScratch, 0, available)
+                    buffer[rowScratch, 0, available]
                     if (available < activeRowBytes) {
                         rowScratch.fill(0, available, activeRowBytes)
                     }
@@ -72,7 +74,7 @@ class EglAnalysisBridge {
         }
 
         // Rotation is 0 because CameraEglPipeline already applied orientation + mirror transforms
-        return InputImage.fromBitmap(target, 0) to target
+        return RgbaInputImageResult(InputImage.fromBitmap(target, 0), target)
     }
 
     fun release() {
@@ -83,7 +85,7 @@ class EglAnalysisBridge {
     }
 
     private fun obtainBitmap(existing: Bitmap?, w: Int, h: Int): Bitmap {
-        if (existing != null && !existing.isRecycled && existing.width == w && existing.height == h) {
+        if ((existing != null) && !existing.isRecycled && (existing.width == w) && (existing.height == h)) {
             return existing
         }
         existing?.recycle()
@@ -95,24 +97,26 @@ class EglAnalysisBridge {
          * Computes even-pixel analysis dimensions matching the encoder's aspect ratio
          * so CameraEglPipeline applies identical center-crop to both surfaces.
          */
+data class AnalysisDimensions(val analysisW: Int, val analysisH: Int)
+
         fun computeMatchedAnalysisSize(
             encoderWidth: Int,
             encoderHeight: Int,
             maxWidth: Int = 480,
-        ): Pair<Int, Int> {
+        ): AnalysisDimensions {
             val maxDim = maxWidth.coerceAtLeast(160)
             val encW = encoderWidth.coerceAtLeast(1)
             val encH = encoderHeight.coerceAtLeast(1)
             return if (encW >= encH) {
                 val w = maxDim and -2
-                val rawH = (w.toFloat() * encH / encW).roundToInt()
+                val rawH = ((w.toFloat() * encH) / encW).roundToInt()
                 val h = rawH.coerceIn(120, maxDim) and -2
-                w to h
+                AnalysisDimensions(w, h)
             } else {
                 val h = maxDim and -2
-                val rawW = (h.toFloat() * encW / encH).roundToInt()
+                val rawW = ((h.toFloat() * encW) / encH).roundToInt()
                 val w = rawW.coerceIn(120, maxDim) and -2
-                w to h
+                AnalysisDimensions(w, h)
             }
         }
 
@@ -164,14 +168,14 @@ class EglAnalysisBridge {
                     // Analysis cropped horizontally narrower than encoder -> map inside encoder X span
                     val visibleFractionX = analysisAspect / encoderAspect
                     val padX = (1f - visibleFractionX) * 0.5f
-                    nx1 = padX + nx1 * visibleFractionX
-                    nx2 = padX + nx2 * visibleFractionX
+                    nx1 = padX + (nx1 * visibleFractionX)
+                    nx2 = padX + (nx2 * visibleFractionX)
                 } else {
                     // Analysis cropped vertically shorter than encoder -> map inside encoder Y span
                     val visibleFractionY = encoderAspect / analysisAspect
                     val padY = (1f - visibleFractionY) * 0.5f
-                    ny1 = padY + ny1 * visibleFractionY
-                    ny2 = padY + ny2 * visibleFractionY
+                    ny1 = padY + (ny1 * visibleFractionY)
+                    ny2 = padY + (ny2 * visibleFractionY)
                 }
             }
 

@@ -32,6 +32,7 @@ data class HardwareVideoEncoderDiagnostics(
     val totalErrors: Long,
     val lastError: String,
 ) {
+    @Suppress("unused")
     fun compactSummary(): String =
         "encoder=${activeCodec.name} ${if (hardwareUnavailable) "UNAVAILABLE" else "${configuredWidth}x$configuredHeight@${configuredBitrateBps / 1000}k"} " +
             "pkts=$totalPacketsEmitted(cfg=$configPacketsEmitted,key=$keyFramesEmitted,p=$deltaFramesEmitted) " +
@@ -73,6 +74,7 @@ class HardwareVideoEncoder(
     private var surfaceDrainActive: Boolean = false
     private var surfaceDrainThread: Thread? = null
 
+    @Suppress("unused")
     val inputSurface: Surface?
         get() = surface
 
@@ -110,7 +112,7 @@ class HardwareVideoEncoder(
             {
                 val localInfo = MediaCodec.BufferInfo()
                 Log.i(TAG, "HardwareVideoEncoder surface drain loop started (${activeCodec.name} ${width}x$height)")
-                while (surfaceDrainActive && codec === activeCodecRef) {
+                while (surfaceDrainActive && (codec === activeCodecRef)) {
                     try {
                         if (pendingKeyFrameRequest) {
                             pendingKeyFrameRequest = false
@@ -132,7 +134,7 @@ class HardwareVideoEncoder(
                             consecutiveFailures = 0
                         }
                     } catch (e: Throwable) {
-                        if (!surfaceDrainActive || codec !== activeCodecRef) break
+                        if (!surfaceDrainActive || (codec !== activeCodecRef)) break
                         consecutiveFailures++
                         totalErrors++
                         lastError = e.message ?: "surface-drain-error"
@@ -157,7 +159,7 @@ class HardwareVideoEncoder(
         surfaceDrainActive = false
         val t = surfaceDrainThread
         surfaceDrainThread = null
-        if (t != null && t !== Thread.currentThread() && t.isAlive) {
+        if ((t != null) && (t !== Thread.currentThread()) && t.isAlive) {
             runCatching { t.join(300L) }
         }
     }
@@ -236,10 +238,10 @@ class HardwareVideoEncoder(
         val bitrate = (bitrateOverrideBps ?: bitrateForQuality(quality)).coerceIn(90_000, 12_000_000)
         val fps = (fpsOverride ?: fpsForQuality(quality)).coerceIn(2, 30)
 
-        val needReconfigure = codec == null ||
-            surface == null ||
-            targetW != configuredWidth ||
-            targetH != configuredHeight
+        val needReconfigure = (codec == null) ||
+            (surface == null) ||
+            (targetW != configuredWidth) ||
+            (targetH != configuredHeight)
 
         if (needReconfigure) {
             if (!configure(targetW, targetH, bitrate, fps)) {
@@ -314,7 +316,7 @@ class HardwareVideoEncoder(
                         setInteger(MediaFormat.KEY_CAPTURE_RATE, fps)
                         setInteger(MediaFormat.KEY_OPERATING_RATE, fps)
                         setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, KEY_FRAME_INTERVAL_SEC)
-                        if (useOptionalFeatures && selectedHw?.supportsCbr != false) {
+                        if (useOptionalFeatures && (selectedHw?.supportsCbr != false)) {
                             setInteger(
                                 MediaFormat.KEY_BITRATE_MODE,
                                 MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR,
@@ -334,7 +336,7 @@ class HardwareVideoEncoder(
                             selectedHw?.preferredProfile?.let { profile ->
                                 setInteger(MediaFormat.KEY_PROFILE, profile)
                             }
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && selectedHw?.supportsIntraRefresh == true) {
+                            if ((Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) && (selectedHw?.supportsIntraRefresh == true)) {
                                 setInteger(MediaFormat.KEY_INTRA_REFRESH_PERIOD, 30)
                             }
                         }
@@ -355,7 +357,7 @@ class HardwareVideoEncoder(
                     Log.i(
                         TAG,
                         "HardwareVideoEncoder ready ($codecName, hw=${selectedHw != null}, opt=$useOptionalFeatures): " +
-                            "${width}x${height} @ ${bitrate / 1000}kbps, codec=${codecType.name}",
+                            "${width}x$height @ ${bitrate / 1000}kbps, codec=${codecType.name}",
                     )
                     return true
                 } catch (t: Throwable) {
@@ -393,6 +395,7 @@ class HardwareVideoEncoder(
         info = bufferInfo,
     )
 
+    @Suppress("UNUSED_VARIABLE", "unused")
     private fun drainOutputWithInfo(
         activeCodecRef: MediaCodec,
         width: Int,
@@ -403,8 +406,7 @@ class HardwareVideoEncoder(
         var emittedCount = 0
         var timeoutUs = if (expectingKeyOrInitial) INITIAL_DEQUEUE_TIMEOUT_US else STEADY_DEQUEUE_TIMEOUT_US
         val codecFlag = if (activeCodec == VideoCodec.HEVC) H264AccessUnit.FLAG_CODEC_HEVC else 0
-        @Suppress("UNUSED_VARIABLE")
-        for (idx in 0 until MAX_DRAIN_ITERATIONS) {
+        for (drainStep in 0 until MAX_DRAIN_ITERATIONS) {
             val outIndex = activeCodecRef.dequeueOutputBuffer(info, timeoutUs)
             timeoutUs = 0L
             when {
@@ -428,11 +430,11 @@ class HardwareVideoEncoder(
                 outIndex >= 0 -> {
                     try {
                         val outBuf = activeCodecRef.getOutputBuffer(outIndex)
-                        if (outBuf != null && info.size > 0) {
+                        if ((outBuf != null) && (info.size > 0)) {
                             outBuf.position(info.offset)
                             outBuf.limit(info.offset + info.size)
                             val chunk = ByteArray(info.size)
-                            outBuf.get(chunk)
+                            outBuf[chunk]
 
                             val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
                             val isKey = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
@@ -451,7 +453,7 @@ class HardwareVideoEncoder(
                             } else {
                                 val payloadData = if (isKey) {
                                     val csd = cachedCsd
-                                    if (csd != null && !startsWithBytes(chunk, csd)) {
+                                    if ((csd != null) && !startsWithBytes(chunk, csd)) {
                                         ByteArray(csd.size + chunk.size).apply {
                                             csd.copyInto(this, destinationOffset = 0)
                                             chunk.copyInto(this, destinationOffset = csd.size)
@@ -487,14 +489,14 @@ class HardwareVideoEncoder(
         fun copyBuf(name: String): ByteArray? {
             val buf = fmt.getByteBuffer(name)?.duplicate() ?: return null
             if (buf.remaining() <= 0) return null
-            return ByteArray(buf.remaining()).also { buf.get(it) }
+            return ByteArray(buf.remaining()).also { buf[it] }
         }
         return if (activeCodec == VideoCodec.HEVC) {
             copyBuf("csd-0")
         } else {
             val b0 = copyBuf("csd-0")
             val b1 = copyBuf("csd-1")
-            if (b0 != null && b1 != null) {
+            if ((b0 != null) && (b1 != null)) {
                 ByteArray(b0.size + b1.size).apply {
                     b0.copyInto(this, destinationOffset = 0)
                     b1.copyInto(this, destinationOffset = b0.size)
@@ -508,9 +510,9 @@ class HardwareVideoEncoder(
     private fun emitPacket(width: Int, height: Int, flags: Int, ptsUs: Long, data: ByteArray) {
         if (data.isEmpty()) return
         totalPacketsEmitted++
-        if (!loggedFirstEncodedPacket && (flags and H264AccessUnit.FLAG_CODEC_CONFIG) == 0) {
+        if (!loggedFirstEncodedPacket && ((flags and H264AccessUnit.FLAG_CODEC_CONFIG) == 0)) {
             loggedFirstEncodedPacket = true
-            Log.i(TAG, "First encoded ${activeCodec.name} packet emitted: ${width}x${height}, size=${data.size}B")
+            Log.i(TAG, "First encoded ${activeCodec.name} packet emitted: ${width}x$height, size=${data.size}B")
         }
         val unit = EncodedAccessUnit(
             codec = activeCodec,
@@ -536,7 +538,7 @@ class HardwareVideoEncoder(
         totalErrors++
         val detail = t?.message ?: "unknown"
         lastError = "$phase: $detail"
-        Log.w(TAG, "HardwareVideoEncoder permanent failure during $phase for ${width}x${height}: $detail", t)
+        Log.w(TAG, "HardwareVideoEncoder permanent failure during $phase for ${width}x$height: $detail", t)
         onEncoderError(lastError)
         releaseInternal()
     }
@@ -573,11 +575,8 @@ class HardwareVideoEncoder(
             StreamQuality.HIGH -> 8_500_000
         }
 
-        fun fpsForQuality(quality: StreamQuality): Int = when (quality) {
-            StreamQuality.LOW -> 30
-            StreamQuality.MEDIUM -> 30
-            StreamQuality.HIGH -> 30
-        }
+        @Suppress("unused", "UNUSED_PARAMETER", "SameReturnValue")
+        fun fpsForQuality(quality: StreamQuality): Int = 30
     }
 }
 

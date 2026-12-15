@@ -141,7 +141,7 @@ class ForensicSegmentArchiver(
             val freeBytes = archiveDir.freeSpace
             val totalBytes = archiveDir.totalSpace
             val minFreeRequired = maxOf(50L * 1024L * 1024L, (totalBytes * 0.15).toLong())
-            if (totalBytes > 0 && freeBytes < minFreeRequired) {
+            if ((totalBytes > 0) && (freeBytes < minFreeRequired)) {
                 throw IOException("ENOSPC: Insufficient disk space (${freeBytes / (1024 * 1024)} MB free; minimum 15% or 50 MB required)")
             }
             val now = System.currentTimeMillis()
@@ -438,7 +438,7 @@ class ForensicSegmentArchiver(
         }
         val sidecar = File(archiveDir, "$segmentId.json")
         val deletedWav = runCatching { wavFile.delete() }.getOrDefault(false)
-        runCatching { sidecar.delete() }
+        runCatching { sidecar.delete() }.getOrNull()
         refreshStats()
         if (deletedWav) {
             Log.i(TAG, "Pruned verified forensic segment on Host: $segmentId")
@@ -458,8 +458,8 @@ class ForensicSegmentArchiver(
                 val oldest = wavFiles[idx++]
                 total -= oldest.length()
                 val sidecar = File(archiveDir, oldest.nameWithoutExtension + ".json")
-                runCatching { oldest.delete() }
-                runCatching { sidecar.delete() }
+                runCatching { oldest.delete() }.getOrNull()
+                runCatching { sidecar.delete() }.getOrNull()
             }
         }
     }

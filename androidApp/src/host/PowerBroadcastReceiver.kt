@@ -50,6 +50,7 @@ class PowerBroadcastReceiver : BroadcastReceiver() {
                     Log.i("PowerBroadcastReceiver", "Debounced ACTION_POWER_CONNECTED")
                     // Use a delayed post to avoid handling during camera-critical sections
                     Handler(Looper.getMainLooper()).post {
+                        if (HostMonitorService.isStoppedByUser(context)) return@post
                         val startIntent = Intent(context.applicationContext, HostMonitorService::class.java)
                         context.applicationContext.startService(startIntent)
                     }

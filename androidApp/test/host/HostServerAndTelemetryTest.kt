@@ -2,6 +2,8 @@ package com.shamim.remotemonitor.host
 
 import com.shamim.remotemonitor.network.AuthHandshake
 import com.shamim.remotemonitor.network.FrameSocket
+import com.shamim.remotemonitor.network.SessionCrypto
+import com.shamim.remotemonitor.network.SessionSecurityChannel
 import com.shamim.remotemonitor.protocol.CameraLens
 import com.shamim.remotemonitor.protocol.CommandAction
 import com.shamim.remotemonitor.protocol.FrameType
@@ -44,7 +46,7 @@ class HostServerAndTelemetryTest {
             storageUsedGb = 64.5f,
             storageTotalGb = 128.0f,
             networkType = "Wi-Fi (VPN)",
-            ipAddress = "100.85.150.91",
+            ipAddress = "100.83.234.40",
             cameraStreaming = true,
             cameraLens = CameraLens.ULTRA_WIDE,
             screenStreaming = false,
@@ -53,7 +55,7 @@ class HostServerAndTelemetryTest {
             streamQuality = StreamQuality.HIGH,
             uptimeMinutes = 140L,
             screenOn = true,
-            allAddresses = "100.85.150.91, 192.168.1.42",
+            allAddresses = "100.83.234.40, 192.168.1.42",
             audioStreaming = true,
             audioLevelDb = -36.5f,
             audioActive = true,
@@ -204,7 +206,7 @@ class HostServerAndTelemetryTest {
     @Test
     fun tailscaleCgnatIpDetectionMatchesRfc6598RangeExactly() {
         assertTrue(TelemetryCollector.isTailscaleIp("100.64.0.1"))
-        assertTrue(TelemetryCollector.isTailscaleIp("100.85.150.91"))
+        assertTrue(TelemetryCollector.isTailscaleIp("100.83.234.40"))
         assertTrue(TelemetryCollector.isTailscaleIp("100.127.255.254"))
 
         assertFalse(TelemetryCollector.isTailscaleIp("100.63.255.254"))
@@ -308,11 +310,28 @@ class HostServerAndTelemetryTest {
                 assertTrue(connectedLatch.await(5, TimeUnit.SECONDS))
                 assertEquals(1, server.connectedClients.value)
 
+                // The very first post-auth frame must already be encrypted.
                 val snapFrame = assertNotNull(FrameSocket.readFrame(input))
-                val snap = assertIs<WireMessage.TelemetrySnapshot>(
-                    WireCodec.decodeMessage(snapFrame.payload),
-                )
+                assertEquals(FrameType.SECURE_ENVELOPE, snapFrame.type)
+                val keys = SessionCrypto.deriveDirectionalKeys(secretPin, challenge.nonce)
+                val opened = assertNotNull(SessionCrypto.openEnvelope(keys.hostToViewerKey, snapFrame.payload))
+                val snap = assertIs<WireMessage.TelemetrySnapshot>(WireCodec.decodeMessage(opened.payload))
                 assertEquals("AuthHost", snap.deviceName)
+
+                // An authenticated client that never encrypts must not be able to run commands.
+                FrameSocket.writeMessage(output, WireMessage.RemoteCommand("plain", CommandAction.START_CAMERA, ""))
+                val sealed = SessionCrypto.sealEnvelope(
+                    keys.viewerToHostKey,
+                    1L,
+                    FrameType.MESSAGE,
+                    WireCodec.encodeMessage(WireMessage.RemoteCommand("sealed", CommandAction.PING, "")),
+                )
+                FrameSocket.writeFrame(output, FrameType.SECURE_ENVELOPE, sealed)
+                val ackFrame = assertNotNull(FrameSocket.readFrame(input))
+                val ackEnvelope = assertNotNull(SessionCrypto.openEnvelope(keys.hostToViewerKey, ackFrame.payload))
+                val ack = assertIs<WireMessage.CommandAck>(WireCodec.decodeMessage(ackEnvelope.payload))
+                assertEquals("sealed", ack.commandId)
+                assertEquals(1, commandsReceived.get())
             }
         } finally {
             server.stop()
@@ -329,7 +348,7 @@ class HostServerAndTelemetryTest {
             onClientConnected = { connectedLatch.countDown() },
             onClientDisconnected = {},
             onCommandReceived = { cmd ->
-                WireMessage.CommandAck(cmd.id, cmd.action, true, "ok", 1L)
+                WireMessage.CommandAck(cmd.id, cmd.action, success = true, detail = "ok", timestampMs = 1L)
             },
             onInitialSnapshot = { null },
         )
@@ -375,11 +394,11 @@ class HostServerAndTelemetryTest {
         val rowBytes = width * pixelStride // 12 bytes per row
         val rowStride = 16 // 4 bytes GPU alignment padding between rows
         // Buffer omits trailing 4-byte padding on final row: (3 - 1) * 16 + 12 = 44 bytes
-        val backing = ByteArray((height - 1) * rowStride + rowBytes) { 0x7F.toByte() }
+        val backing = ByteArray(((height - 1) * rowStride) + rowBytes) { 0x7F.toByte() }
         for (row in 0 until height) {
             val rowOffset = row * rowStride
             for (col in 0 until rowBytes) {
-                backing[rowOffset + col] = (row * 20 + col).toByte()
+                backing[rowOffset + col] = ((row * 20) + col).toByte()
             }
         }
 
@@ -397,7 +416,7 @@ class HostServerAndTelemetryTest {
         assertEquals(width * height * pixelStride, packed.size)
         for (row in 0 until height) {
             for (col in 0 until rowBytes) {
-                assertEquals((row * 20 + col).toByte(), packed[row * rowBytes + col])
+                assertEquals(((row * 20) + col).toByte(), packed[(row * rowBytes) + col])
             }
         }
         // Buffer position should be restored
@@ -421,7 +440,7 @@ class HostServerAndTelemetryTest {
             onClientConnected = { connectedLatch.countDown() },
             onClientDisconnected = {},
             onCommandReceived = { cmd ->
-                WireMessage.CommandAck(cmd.id, cmd.action, true, "ok", 1L)
+                WireMessage.CommandAck(cmd.id, cmd.action, success = true, "ok", 1L)
             },
             onInitialSnapshot = { null },
         )
@@ -471,7 +490,7 @@ class HostServerAndTelemetryTest {
                 val frame2 = assertNotNull(FrameSocket.readFrame(input))
                 assertEquals(FrameType.CAMERA_H264, frame2.type)
                 val unit2 = assertNotNull(WireCodec.decodeH264AccessUnit(frame2.payload))
-                assertEquals(false, unit2.isKeyFrame)
+                assertFalse(unit2.isKeyFrame)
             }
         } finally {
             server.stop()
@@ -489,7 +508,7 @@ class HostServerAndTelemetryTest {
             onClientConnected = { connectedLatch.countDown() },
             onClientDisconnected = {},
             onCommandReceived = { cmd ->
-                WireMessage.CommandAck(cmd.id, cmd.action, true, "ok", 1L)
+                WireMessage.CommandAck(cmd.id, cmd.action, success = true, "ok", 1L)
             },
             onInitialSnapshot = { null },
             onKeyFrameRequested = { keyFrameRequestedLatch.countDown() },
@@ -594,18 +613,18 @@ class HostServerAndTelemetryTest {
                 )
                 assertTrue(authResult.authenticated)
                 assertTrue(
-                    authResult.detail.contains(com.shamim.remotemonitor.network.SessionCrypto.PROTOCOL_CAPABILITY_TOKEN),
+                    authResult.detail.contains(SessionCrypto.PROTOCOL_CAPABILITY_TOKEN),
                     "Expected SEC_V1 capability token in AuthResult.detail: ${authResult.detail}",
                 )
                 assertTrue(connectedLatch.await(5, TimeUnit.SECONDS))
 
-                // Read initial snapshot (sent in plaintext before peer proves SEC_V1 support).
+                // Initial snapshot is encrypted as soon as pairing succeeds.
                 val initialSnapFrame = assertNotNull(FrameSocket.readFrame(input))
-                assertEquals(FrameType.MESSAGE, initialSnapFrame.type)
+                assertEquals(FrameType.SECURE_ENVELOPE, initialSnapFrame.type)
 
-                val keys = com.shamim.remotemonitor.network.SessionCrypto.deriveDirectionalKeys(secretPin, challenge.nonce)
+                val keys = SessionCrypto.deriveDirectionalKeys(secretPin, challenge.nonce)
                 val clientSec = try {
-                    com.shamim.remotemonitor.network.SessionSecurityChannel(
+                    SessionSecurityChannel(
                         txKey = keys.viewerToHostKey,
                         rxKey = keys.hostToViewerKey,
                     )
@@ -672,10 +691,13 @@ class HostServerAndTelemetryTest {
         )
 
         try {
-            server.start(preferredPort = 0, onStarted = { port ->
-                boundPort.set(port)
-                startedLatch.countDown()
-            })
+            server.start(
+                preferredPort = 0,
+                onStarted = { port ->
+                    boundPort.set(port)
+                    startedLatch.countDown()
+                },
+            )
             assertTrue(startedLatch.await(5, TimeUnit.SECONDS))
 
             Socket("127.0.0.1", boundPort.get()).use { client ->
@@ -691,9 +713,9 @@ class HostServerAndTelemetryTest {
                 val authResult = assertIs<WireMessage.AuthResult>(WireCodec.decodeMessage(authFrame.payload))
                 assertTrue(authResult.authenticated)
 
-                val keys = com.shamim.remotemonitor.network.SessionCrypto.deriveDirectionalKeys(secretPin, challenge.nonce)
+                val keys = SessionCrypto.deriveDirectionalKeys(secretPin, challenge.nonce)
                 val clientSec = try {
-                    com.shamim.remotemonitor.network.SessionSecurityChannel(
+                    SessionSecurityChannel(
                         txKey = keys.viewerToHostKey,
                         rxKey = keys.hostToViewerKey,
                     )
@@ -747,10 +769,13 @@ class HostServerAndTelemetryTest {
         )
 
         try {
-            server.start(preferredPort = 0, onStarted = { port ->
-                boundPort.set(port)
-                startedLatch.countDown()
-            })
+            server.start(
+                preferredPort = 0,
+                onStarted = { port ->
+                    boundPort.set(port)
+                    startedLatch.countDown()
+                },
+            )
             assertTrue(startedLatch.await(5, TimeUnit.SECONDS))
 
             Socket("127.0.0.1", boundPort.get()).use { client ->

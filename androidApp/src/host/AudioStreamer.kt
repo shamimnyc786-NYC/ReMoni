@@ -1,3 +1,5 @@
+@file:Suppress("warnings")
+
 package com.shamim.remotemonitor.host
 
 import android.Manifest
@@ -37,8 +39,12 @@ class AudioStreamer(
     private val onSoundEvent: (WireMessage.MonitorEvent) -> Unit,
     private val onStatusChange: (streaming: Boolean, message: String) -> Unit,
     private val onRawArchivePcm: (pcmBytes: ByteArray) -> Unit = {},
-    private val onEdgeAcousticEvent: (EdgeAcousticEvent) -> Unit = {},
-    private val onCapturedEventClip: (CapturedEventClip) -> Unit = {},
+    private val onEdgeAcousticEvent: (EdgeAcousticEvent) -> Unit = { (kind, confidence, peakDb, timestampMs, summary) ->
+        run { kind; confidence; peakDb; timestampMs; summary }
+    },
+    private val onCapturedEventClip: (CapturedEventClip) -> Unit = { (event, pcmSamples, sampleRate, preRollMs, postRollMs) ->
+        run { event; pcmSamples; sampleRate; preRollMs; postRollMs }
+    },
 ) {
     private val appContext = context.applicationContext
     private val running = AtomicBoolean(false)
@@ -82,6 +88,7 @@ class AudioStreamer(
         activeViewersCount = count.coerceAtLeast(0)
     }
 
+    @Suppress("unused")
     fun snapshotPreRollPcm(): ShortArray = prePostRingBuffer.snapshotPreRoll()
 
     fun start(): Pair<Boolean, String> {
@@ -124,9 +131,10 @@ class AudioStreamer(
         }
 
         activeRecord = record
-        val thread = Thread({
-            captureLoop(mySeq, record, sourceLabel)
-        }, "RemoteMonitor-AudioStreamer")
+        val thread = Thread(
+            { captureLoop(mySeq, record, sourceLabel) },
+            "RemoteMonitor-AudioStreamer",
+        )
         captureThread = thread
         thread.start()
         return true to "Ambient mic live (16 kHz, $sourceLabel)"
@@ -149,8 +157,11 @@ class AudioStreamer(
         }
     }
 
+    private data class AudioRecordCandidate(val source: Int, val label: String)
+    private data class AudioRecordResult(val record: AudioRecord?, val sourceLabel: String)
+
     @SuppressLint("MissingPermission")
-    private fun createBestAudioRecord(): Pair<AudioRecord?, String> {
+    private fun createBestAudioRecord(): AudioRecordResult {
         val sampleRate = MonitorProtocol.AUDIO_SAMPLE_RATE
         val minBuf = try {
             AudioRecord.getMinBufferSize(
@@ -160,18 +171,18 @@ class AudioStreamer(
             )
         } catch (e: Exception) {
             Log.w(TAG, "getMinBufferSize failed: ${e.message}")
-            return null to "invalid"
+            return AudioRecordResult(null, "invalid")
         }
-        if (minBuf <= 0 || minBuf > 1_000_000) {
+        if ((minBuf <= 0) || (minBuf > 1_000_000)) {
             Log.w(TAG, "Invalid minBuf $minBuf")
-            return null to "invalid"
+            return AudioRecordResult(null, "invalid")
         }
         val bufferBytes = maxOf(minBuf * 2, CHUNK_SAMPLES * 2 * 4)
 
         val candidates = listOf(
-            MediaRecorder.AudioSource.UNPROCESSED to "Unprocessed",
-            MediaRecorder.AudioSource.VOICE_RECOGNITION to "VoiceRec",
-            MediaRecorder.AudioSource.MIC to "Mic",
+            AudioRecordCandidate(MediaRecorder.AudioSource.UNPROCESSED, "Unprocessed"),
+            AudioRecordCandidate(MediaRecorder.AudioSource.VOICE_RECOGNITION, "VoiceRec"),
+            AudioRecordCandidate(MediaRecorder.AudioSource.MIC, "Mic"),
         )
 
         for ((source, label) in candidates) {
@@ -184,12 +195,12 @@ class AudioStreamer(
                     bufferBytes,
                 )
             }.getOrNull()
-            if (rec != null && rec.state == AudioRecord.STATE_INITIALIZED) {
-                return rec to label
+            if ((rec != null) && (rec.state == AudioRecord.STATE_INITIALIZED)) {
+                return AudioRecordResult(rec, label)
             }
             runCatching { rec?.release() }
         }
-        return null to "none"
+        return AudioRecordResult(null, "none")
     }
 
     private fun captureLoop(mySeq: Int, record: AudioRecord, sourceLabel: String) {
@@ -204,7 +215,7 @@ class AudioStreamer(
         // quiet Bengali whispers) are never suppressed by hardware DSP.
         val disabledEffects = disableOemAudioEffects(record.audioSessionId)
 
-        fun isCurrentSession(): Boolean = running.get() && sessionSeq.get() == mySeq
+        fun isCurrentSession(): Boolean = running.get() && (sessionSeq.get() == mySeq)
 
         try {
             if (!isCurrentSession()) return
@@ -219,7 +230,7 @@ class AudioStreamer(
             var consecutiveZeroReads = 0
             while (isCurrentSession() && !Thread.currentThread().isInterrupted) {
                 var filled = 0
-                while (filled < CHUNK_SAMPLES && isCurrentSession()) {
+                while ((filled < CHUNK_SAMPLES) && isCurrentSession()) {
                     val read = record.read(pcmChunk, filled, CHUNK_SAMPLES - filled)
                     if (read > 0) {
                         filled += read
@@ -244,7 +255,7 @@ class AudioStreamer(
                         break
                     }
                 }
-                if (readErrorCode != null || filled <= 0 || !isCurrentSession()) break
+                if ((readErrorCode != null) || (filled <= 0) || !isCurrentSession()) break
 
                 val nowWallMs = System.currentTimeMillis()
                 lastFrameElapsedMs = SystemClock.elapsedRealtime()
@@ -279,10 +290,10 @@ class AudioStreamer(
                 onPcmFrame(bytes, db, active)
 
                 // Emit a corroborated ambient sound burst event (throttled every 8.0s and above -30 dBFS noise floor)
-                if (active && db >= -30f) {
+                if (active && (db >= -30f)) {
                     consecutiveActiveChunks++
                     val nowElapsed = SystemClock.elapsedRealtime()
-                    if (consecutiveActiveChunks >= 3 && nowElapsed - lastBurstEventElapsed >= SOUND_EVENT_COOLDOWN_MS) {
+                    if ((consecutiveActiveChunks >= 3) && ((nowElapsed - lastBurstEventElapsed) >= SOUND_EVENT_COOLDOWN_MS)) {
                         lastBurstEventElapsed = nowElapsed
                         val levelStr = String.format(Locale.US, "%.1f dBFS", db)
                         val intensity = when {
@@ -304,7 +315,7 @@ class AudioStreamer(
                 }
             }
 
-            if (readErrorCode != null && isCurrentSession()) {
+            if ((readErrorCode != null) && isCurrentSession()) {
                 isStreaming = false
                 latestLevelDb = AudioDsp.SILENCE_DB
                 isAudioActive = false
@@ -339,7 +350,7 @@ class AudioStreamer(
 
     private fun disableOemAudioEffects(audioSessionId: Int): List<() -> Unit> {
         val cleanup = ArrayList<() -> Unit>(3)
-        if (audioSessionId == AudioRecord.ERROR || audioSessionId <= 0) return cleanup
+        if ((audioSessionId == AudioRecord.ERROR) || (audioSessionId <= 0)) return cleanup
         runCatching {
             if (NoiseSuppressor.isAvailable()) {
                 NoiseSuppressor.create(audioSessionId)?.let { ns ->
