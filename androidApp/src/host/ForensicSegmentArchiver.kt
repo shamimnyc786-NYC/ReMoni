@@ -197,14 +197,19 @@ class ForensicSegmentArchiver(
                 AtomicFileOps.atomicReplace(partFile, finalFile)
                 val sha256 = computeFileSha256(finalFile)
                 val (cameraId, fps) = metadataProvider()
+                val safeFps = if (fps.isFinite() && fps >= 0f) {
+                    (kotlin.math.round(fps * 10.0f) / 10.0)
+                } else {
+                    0.0
+                }
                 val sidecar = File(archiveDir, "$id.json")
                 val jsonObj = JSONObject().apply {
                     put("segment_id", id)
                     put("start_utc_ms", startMs)
                     put("end_utc_ms", endMs)
                     put("sha256", sha256)
-                    put("camera_id", cameraId)
-                    put("fps", String.format(Locale.US, "%.1f", fps).toDouble())
+                    put("camera_id", cameraId.ifBlank { "none" })
+                    put("fps", safeFps)
                     put("audio_sample_rate", sampleRate)
                     put("size_bytes", finalFile.length())
                 }
@@ -364,22 +369,36 @@ class ForensicSegmentArchiver(
             if (wavCanonical.parentFile != canonicalDir || !wavFile.isFile || wavFile.length() <= 44L) continue
             var parseErr: Throwable? = null
             val info = try {
-                val obj = JSONObject(sidecar.readText(Charsets.UTF_8))
+                val sidecarLen = sidecar.length()
+                if (sidecarLen !in 2L..MAX_SIDECAR_BYTES) {
+                    throw IllegalArgumentException("Invalid sidecar size ($sidecarLen B) for $stem.json")
+                }
+                val rawJson = sidecar.readText(Charsets.UTF_8).trim()
+                if (rawJson.isEmpty() || !rawJson.startsWith("{")) {
+                    throw IllegalArgumentException("Empty or non-object sidecar JSON for $stem.json")
+                }
+                val obj = JSONObject(rawJson)
                 val sha = obj.optString("sha256", "").trim().lowercase(Locale.US)
                 if (!ForensicSyncProtocol.isValidSha256(sha)) {
                     parseErr = IllegalArgumentException("Invalid sha256 in sidecar $stem.json")
                     null
                 } else {
                     val actualLen = wavFile.length()
+                    val startMs = obj.optLong("start_utc_ms", wavFile.lastModified()).coerceAtLeast(0L)
+                    val endMs = obj.optLong("end_utc_ms", wavFile.lastModified()).coerceAtLeast(startMs)
+                    val sr = obj.optInt("audio_sample_rate", MonitorProtocol.AUDIO_SAMPLE_RATE)
+                        .takeIf { it in 8_000..96_000 } ?: MonitorProtocol.AUDIO_SAMPLE_RATE
+                    val rawFps = obj.optDouble("fps", 0.0)
+                    val safeFps = if (rawFps.isFinite() && rawFps >= 0.0) rawFps.toFloat() else 0f
                     ForensicSegmentInfo(
-                        segmentId = obj.optString("segment_id", stem).ifBlank { stem },
-                        startUtcMs = obj.optLong("start_utc_ms", wavFile.lastModified()),
-                        endUtcMs = obj.optLong("end_utc_ms", wavFile.lastModified()),
+                        segmentId = obj.optString("segment_id", stem).trim().ifBlank { stem },
+                        startUtcMs = startMs,
+                        endUtcMs = endMs,
                         sha256 = sha,
                         sizeBytes = actualLen,
-                        audioSampleRate = obj.optInt("audio_sample_rate", MonitorProtocol.AUDIO_SAMPLE_RATE),
-                        cameraId = obj.optString("camera_id", "none"),
-                        fps = obj.optDouble("fps", 0.0).toFloat(),
+                        audioSampleRate = sr,
+                        cameraId = obj.optString("camera_id", "none").trim().ifBlank { "none" },
+                        fps = safeFps,
                     )
                 }
             } catch (t: Throwable) {
@@ -461,6 +480,20 @@ class ForensicSegmentArchiver(
                 runCatching { oldest.delete() }.getOrNull()
                 runCatching { sidecar.delete() }.getOrNull()
             }
+            // Enforce bounded quarantine retention so corrupt sidecars/.part artifacts never accumulate.
+            val quarantineDir = File(archiveDir, "failed_healed")
+            if (quarantineDir.isDirectory) {
+                val qFiles = quarantineDir.listFiles { f -> f.isFile }?.sortedBy { it.lastModified() }.orEmpty()
+                var qBytes = qFiles.sumOf { it.length() }
+                var qCount = qFiles.size
+                var qIdx = 0
+                while ((qCount > MAX_QUARANTINE_FILES || qBytes > MAX_QUARANTINE_BYTES) && qIdx < qFiles.size) {
+                    val qOld = qFiles[qIdx++]
+                    qBytes -= qOld.length()
+                    qCount--
+                    runCatching { qOld.delete() }
+                }
+            }
         }
     }
 
@@ -480,6 +513,9 @@ class ForensicSegmentArchiver(
         private const val TAG = "RemoteMonitorHost"
         private const val DEFAULT_SEGMENT_SECONDS = 60
         private const val DEFAULT_MAX_RING_BYTES = 200L * 1024L * 1024L // 200 MB ring buffer
+        private const val MAX_SIDECAR_BYTES = 64L * 1024L
+        private const val MAX_QUARANTINE_FILES = 16
+        private const val MAX_QUARANTINE_BYTES = 25L * 1024L * 1024L
         private const val MAX_QUEUE_CHUNKS = 64
         private const val OPEN_RETRY_BACKOFF_MS = 1_000L
         private const val MAX_RETRY_BACKOFF_MS = 30_000L

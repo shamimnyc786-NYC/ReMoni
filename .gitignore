@@ -60,3 +60,5 @@ motion-logger/integrate.pdf
 motion-logger/**/recordings/
 
 tools/.smtp_cred.xml
+hs_err_pid*.log
+replay_pid*.log

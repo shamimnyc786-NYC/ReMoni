@@ -949,20 +949,25 @@ class AdaptiveMemoryEngine {
 internal class SimpleJsonParser(private val src: String) {
     private var pos: Int = 0
 
-    fun parseValue(): Any? {
+    fun parseValue(depth: Int = 0): Any? {
+        if (depth > MAX_JSON_DEPTH) return null
         skipWhitespace()
         if (pos >= src.length) return null
-        return when (src[pos]) {
-            '{' -> parseObject()
-            '[' -> parseArray()
+        return when (val ch = src[pos]) {
+            '{' -> parseObject(depth + 1)
+            '[' -> parseArray(depth + 1)
             '"' -> parseString()
             't', 'f' -> parseBoolean()
             'n' -> parseNull()
-            else -> parseNumber()
+            '-', in '0'..'9' -> parseNumber()
+            else -> {
+                pos++ // Advance past unexpected garbage char so callers never spin
+                null
+            }
         }
     }
 
-    private fun parseObject(): Map<String, Any?> {
+    private fun parseObject(depth: Int): Map<String, Any?> {
         pos++ // '{'
         val map = LinkedHashMap<String, Any?>()
         skipWhitespace()
@@ -977,7 +982,9 @@ internal class SimpleJsonParser(private val src: String) {
             skipWhitespace()
             if (pos >= src.length || src[pos] != ':') break
             pos++ // ':'
-            val value = parseValue()
+            val beforePos = pos
+            val value = parseValue(depth)
+            if (pos == beforePos) break
             map[key] = value
             skipWhitespace()
             if (pos < src.length && src[pos] == ',') {
@@ -992,7 +999,7 @@ internal class SimpleJsonParser(private val src: String) {
         return map
     }
 
-    private fun parseArray(): List<Any?> {
+    private fun parseArray(depth: Int): List<Any?> {
         pos++ // '['
         val list = ArrayList<Any?>()
         skipWhitespace()
@@ -1001,7 +1008,10 @@ internal class SimpleJsonParser(private val src: String) {
             return list
         }
         while (pos < src.length) {
-            list.add(parseValue())
+            val beforePos = pos
+            val item = parseValue(depth)
+            if (pos == beforePos) break
+            list.add(item)
             skipWhitespace()
             if (pos < src.length && src[pos] == ',') {
                 pos++
@@ -1050,22 +1060,33 @@ internal class SimpleJsonParser(private val src: String) {
         return sb.toString()
     }
 
-    private fun parseBoolean(): Boolean {
-        return if (src.startsWith("true", pos)) {
-            pos += 4
-            true
-        } else {
-            pos += 5
-            false
+    private fun parseBoolean(): Boolean? {
+        return when {
+            src.startsWith("true", pos) -> {
+                pos += 4
+                true
+            }
+            src.startsWith("false", pos) -> {
+                pos += 5
+                false
+            }
+            else -> {
+                pos++
+                null
+            }
         }
     }
 
     private fun parseNull(): Any? {
-        if (src.startsWith("null", pos)) pos += 4
+        if (src.startsWith("null", pos)) {
+            pos += 4
+        } else {
+            pos++
+        }
         return null
     }
 
-    private fun parseNumber(): Number {
+    private fun parseNumber(): Number? {
         val start = pos
         if (pos < src.length && src[pos] == '-') pos++
         while (pos < src.length && src[pos].isDigit()) pos++
@@ -1082,14 +1103,19 @@ internal class SimpleJsonParser(private val src: String) {
             while (pos < src.length && src[pos].isDigit()) pos++
         }
         val token = src.substring(start, pos)
+        if (token.isEmpty() || token == "-") return null
         return if (isFloat) {
-            token.toDoubleOrNull() ?: 0.0
+            token.toDoubleOrNull()?.takeIf { it.isFinite() }
         } else {
-            token.toLongOrNull() ?: token.toDoubleOrNull() ?: 0L
+            token.toLongOrNull() ?: token.toDoubleOrNull()?.takeIf { it.isFinite() }
         }
     }
 
     private fun skipWhitespace() {
         while (pos < src.length && src[pos].isWhitespace()) pos++
+    }
+
+    companion object {
+        private const val MAX_JSON_DEPTH = 32
     }
 }

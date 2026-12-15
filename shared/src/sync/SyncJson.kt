@@ -48,19 +48,19 @@ object SyncJson {
         append("\"member\":\"").append(jsonEscape(t.memberId)).append("\",")
         append("\"modality\":\"").append(t.modality.name).append("\",")
         append("\"dim\":").append(t.embedding.size).append(",")
-        append("\"quality\":").append(t.qualityScore).append(",")
+        append("\"quality\":").append(if (t.qualityScore.isFinite()) t.qualityScore else 0f).append(",")
         if (t.roomId == null) {
             append("\"room\":null,")
         } else {
             append("\"room\":\"").append(jsonEscape(t.roomId)).append("\",")
         }
-        append("\"conf\":").append(t.sourceConfidence).append(",")
+        append("\"conf\":").append(if (t.sourceConfidence.isFinite()) t.sourceConfidence else 0f).append(",")
         append("\"created\":").append(t.createdAtMs).append(",")
         append("\"updated\":").append(t.updatedAtMs).append(",")
         append("\"embedding\":[")
         t.embedding.forEachIndexed { i, v ->
             if (i > 0) append(',')
-            append(v)
+            append(if (v.isFinite()) v else 0f)
         }
         append("]}")
     }
@@ -184,8 +184,8 @@ object SyncJson {
 
     fun roomFromJson(raw: String): SyncRoom? {
         val o = parseObj(raw) ?: return null
-        val id = (o["id"] as? String)?.takeIf { it.isNotBlank() } ?: return null
-        val name = (o["name"] as? String) ?: return null
+        val id = (o["id"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val name = (o["name"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val updated = (o["updated"] as? Number)?.toLong() ?: return null
         if (updated < 0) return null
         return SyncRoom(id, name, updated)
@@ -214,7 +214,7 @@ object SyncJson {
         val summary = (o["summary"] as? String) ?: return null
         val transcript = (o["transcript"] as? String) ?: return null
         val updated = (o["updated"] as? Number)?.toLong() ?: return null
-        if ((started < 0) || (updated < 0)) return null
+        if ((started < 0) || (updated < 0) || (ended != null && ended < started)) return null
         return SyncInteraction(
             id,
             if (!room.isNullOrEmpty()) room else null,
@@ -246,7 +246,7 @@ object SyncJson {
         val entered = (o["entered"] as? Number)?.toLong() ?: return null
         val exited = (o["exited"] as? Number)?.toLong()
         val updated = (o["updated"] as? Number)?.toLong() ?: return null
-        if (entered < 0 || updated < 0) return null
+        if (entered < 0 || updated < 0 || (exited != null && exited < entered)) return null
         return SyncPresenceSession(id, member, if (room != null && room.isNotEmpty()) room else null, if (track != null && track.isNotEmpty()) track else null, entered, exited, updated)
     }
 

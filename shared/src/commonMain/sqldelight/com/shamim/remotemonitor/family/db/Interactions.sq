@@ -12,11 +12,15 @@ CREATE TABLE interactions (
 );
 
 CREATE INDEX interactions_started ON interactions(started_at_ms);
+CREATE INDEX interactions_room_started ON interactions(room_id, started_at_ms);
+CREATE INDEX interactions_updated ON interactions(updated_at_ms);
 
 CREATE TABLE deleted_interactions (
   interaction_id TEXT PRIMARY KEY NOT NULL,
   deleted_at_ms INTEGER NOT NULL
 );
+
+CREATE INDEX deleted_interactions_deleted_at ON deleted_interactions(deleted_at_ms);
 
 CREATE TABLE interaction_participants (
   interaction_id TEXT NOT NULL REFERENCES interactions(interaction_id) ON DELETE CASCADE,
@@ -26,6 +30,8 @@ CREATE TABLE interaction_participants (
   speaking_ms INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (interaction_id, member_id, role)
 );
+
+CREATE INDEX interaction_participants_member ON interaction_participants(member_id);
 
 CREATE TABLE interaction_edges (
   edge_id TEXT PRIMARY KEY NOT NULL,
@@ -39,6 +45,8 @@ CREATE TABLE interaction_edges (
 );
 
 CREATE INDEX interaction_edges_from_to ON interaction_edges(from_member_id, to_member_id);
+CREATE INDEX interaction_edges_to ON interaction_edges(to_member_id);
+CREATE INDEX interaction_edges_interaction ON interaction_edges(interaction_id, timestamp_ms);
 CREATE INDEX interaction_edges_ts ON interaction_edges(timestamp_ms);
 
 -- FTS5 lives in this same file (after its base table) so schema creation
@@ -127,6 +135,17 @@ SELECT interaction_id AS interactionId, deleted_at_ms AS deletedAtMs
 FROM deleted_interactions
 WHERE deleted_at_ms > :sinceMs
 ORDER BY deleted_at_ms;
+
+pruneDeletedInteractionTombstones:
+DELETE FROM deleted_interactions WHERE deleted_at_ms < :olderThanMs;
+
+countInteractions:
+SELECT COUNT(*) FROM interactions;
+
+selectOldestInteractionIds:
+SELECT interaction_id FROM interactions
+ORDER BY started_at_ms ASC, interaction_id ASC
+LIMIT :limit;
 
 selectInteractionsUpdatedSince:
 SELECT
