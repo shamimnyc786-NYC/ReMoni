@@ -275,4 +275,42 @@ class InteractionGraphTest {
         assertEquals("Remote summary", lastSummary)
         assertEquals("Remote transcript", lastTranscript)
     }
+
+    @Test
+    fun boundedHistoryPruningAndPresenceSessionFkGuardEnforced() = runBlocking {
+        // 1. Remote presence session for non-existent member must return false instead of throwing FK violation
+        val orphanSession = com.shamim.remotemonitor.family.SyncPresenceSession(
+            sessionId = "sess-orphan",
+            memberId = "missing-member-id",
+            roomId = "bedroom",
+            trackId = null,
+            enteredAtMs = 1_000L,
+            exitedAtMs = 2_000L,
+            updatedAtMs = 2_000L,
+        )
+        assertEquals(false, repo.applyRemotePresenceSession(orphanSession))
+
+        // 2. Bounded interaction retention prunes oldest interactions + FTS entries cleanly
+        for (idx in 1..6) {
+            val created = repo.startInteraction(roomId = "bedroom", nowMs = idx * 1_000L)
+            repo.finishInteraction(
+                interactionId = created.interactionId,
+                endedMs = idx * 1_000L + 500L,
+                summaryText = "Turn $idx",
+                transcriptText = "বাক্য $idx",
+                nowMs = idx * 1_000L + 500L,
+            )
+        }
+        val pruned = repo.pruneBoundedHistory(maxInteractions = 3, maxClosedSessions = 3)
+        assertEquals(3, pruned)
+        val remaining = repo.recentInteractions(limit = 10)
+        assertEquals(3, remaining.size)
+        assertTrue(remaining.all { it.startedAtMs >= 4_000L })
+
+        // 3. Tombstone pruning includes deleted_interactions and deleted_rooms
+        repo.applyRemoteInteractionDelete("deleted-int-1", deletedAtMs = 500L)
+        repo.applyRemoteRoomDelete("deleted-room-1", deletedAtMs = 500L)
+        val prunedTombs = repo.pruneTombstones(olderThanMs = 1_000L)
+        assertTrue(prunedTombs >= 2)
+    }
 }

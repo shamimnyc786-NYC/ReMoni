@@ -259,4 +259,6 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
     testImplementation(kotlin("test-junit"))
     testImplementation(libs.kotlinx.coroutines.test)
+    // android.jar only ships org.json stubs; JVM unit tests need the real implementation.
+    testImplementation("org.json:json:20240303")
 }

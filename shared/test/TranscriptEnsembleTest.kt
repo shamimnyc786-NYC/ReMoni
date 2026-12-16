@@ -834,7 +834,7 @@ class TranscriptEnsembleTest {
             languageMode = TranscriptLanguageMode.BENGALI_ONLY,
         )
         assertFalse(collapsed.isNoSpeech)
-        assertEquals("আরাবি! তোমার নাম কি রকম আছে? Sound: footsteps", collapsed.text)
+        assertEquals("আরাবি! তোমার নাম কি রকম আছে?\nSound: footsteps", collapsed.text)
 
         // Real Nemotron Omni regression: consecutive ambient (-34 dBFS) multi-word echo of previous context
         val echoedAmbient = TranscriptCleaner.clean(
@@ -1194,5 +1194,173 @@ class TranscriptEnsembleTest {
         assertTrue(prompt.length <= 320)
         val lastWord = prompt.split(Regex("\\s+")).lastOrNull() ?: ""
         assertTrue(prompt.endsWith(lastWord))
+    }
+
+    @Test
+    fun cleanerStripsDanglingTagsMixedScriptStutterLoopsAndRomanizedBanglishWalls() {
+        // 1. Glued Bengali+Latin mixed-script token (e.g. কোথায়isko) dropped while inline Sound: cue stays intact
+        val inlineMixed = TranscriptCleaner.clean(
+            rawText = "Sound: loud door knock Speaker 1: কোথায়isko যাচ্ছো",
+            clipRmsDb = -24f,
+            languageMode = TranscriptLanguageMode.BENGALI_ONLY,
+            vadPeakProb = 0.88f,
+        )
+        assertFalse(inlineMixed.isNoSpeech)
+        assertEquals("Sound: loud door knock", inlineMixed.text)
+
+        // 2. 3x+ syllable/conjunct stutter loops (সিসিসি, আআআ, ক্ষাক্ষাক্ষা) rejected
+        for (stutter in listOf("সিসিসি", "আআআ", "ক্ষাক্ষাক্ষা")) {
+            val res = TranscriptCleaner.clean(
+                rawText = "Speaker 1: $stutter",
+                clipRmsDb = -26f,
+                languageMode = TranscriptLanguageMode.BENGALI_ONLY,
+                vadPeakProb = 0.85f,
+            )
+            assertTrue(res.isNoSpeech, "Stutter loop '$stutter' must be rejected")
+        }
+
+        // 3. Untranslated Romanized Banglish wall in BENGALI_ONLY mode (both primary & parenthetical) rejected
+        val banglishPrimary = TranscriptCleaner.clean(
+            rawText = "amar kotha tumi bolcho ekta dosh niye",
+            clipRmsDb = -24f,
+            languageMode = TranscriptLanguageMode.BENGALI_ONLY,
+            vadPeakProb = 0.90f,
+        )
+        assertTrue(banglishPrimary.isNoSpeech)
+
+        val banglishParen = TranscriptCleaner.clean(
+            rawText = "আমি আসছি (amar kotha tumi bolcho ekta dosh)",
+            clipRmsDb = -24f,
+            languageMode = TranscriptLanguageMode.BENGALI_ONLY,
+            vadPeakProb = 0.90f,
+        )
+        assertTrue(banglishParen.isNoSpeech)
+
+        // 4. Dangling empty Sound / Sound: / Speaker / Speaker 1: lines stripped cleanly
+        val withDangling = TranscriptCleaner.clean(
+            rawText = "Sound:\nSpeaker 1: আমি এখন আসছি (I am coming now)\nSound\nSpeaker 2:",
+            clipRmsDb = -24f,
+            languageMode = TranscriptLanguageMode.BENGALI_ONLY,
+            vadPeakProb = 0.90f,
+        )
+        assertFalse(withDangling.isNoSpeech)
+        assertEquals("Speaker 1: আমি এখন আসছি (I am coming now)", withDangling.text)
+    }
+
+    @Test
+    fun speechGateRejectsQuietImpulsiveFootstepTapsBeforeAsr() {
+        val sr = 16_000
+        // 3-second quiet room clip with two isolated 35ms soft taps (~-46 dBFS, < -38 dBFS alert threshold)
+        val quietTaps = ShortArray(sr * 3) { idx ->
+            val inTap1 = idx in (sr * 8 / 10) until (sr * 8 / 10 + 560)
+            val inTap2 = idx in (sr * 20 / 10) until (sr * 20 / 10 + 560)
+            if (inTap1 || inTap2) {
+                (sin(2.0 * PI * 420.0 * idx / sr) * 210.0).toInt().toShort()
+            } else {
+                0
+            }
+        }
+        val gated = AudioSpeechGate.analyzeAndTrim(quietTaps, sr, trimSilence = true)
+        assertFalse(
+            gated.hasSpeechOrSound,
+            "Isolated quiet impulsive taps (< -38 dBFS, < 60ms) must be gated before ASR",
+        )
+    }
+
+    @Test
+    fun transcriptQualityClassifierAndStructuredEventNeverLeaveUnknownAndSerializeMetadata() {
+        assertEquals(
+            com.shamim.remotemonitor.analysis.TranscriptQualityFlag.VERIFIED,
+            com.shamim.remotemonitor.analysis.TranscriptQualityClassifier.classify(
+                text = "Speaker 1: কেমন আছেন সবাই (How is everyone)",
+                languageMode = TranscriptLanguageMode.BENGALI_ONLY,
+                avgDbfs = -28.4f,
+                vadPeakProb = 0.91f,
+                agreementPercent = 92,
+                providerCount = 2,
+            ),
+        )
+        assertEquals(
+            com.shamim.remotemonitor.analysis.TranscriptQualityFlag.GARBLED,
+            com.shamim.remotemonitor.analysis.TranscriptQualityClassifier.classify(
+                text = "কোথায়isko যাচ্ছো",
+                languageMode = TranscriptLanguageMode.BENGALI_ONLY,
+                avgDbfs = -28f,
+            ),
+        )
+        assertEquals(
+            com.shamim.remotemonitor.analysis.TranscriptQualityFlag.SUSPECTED_FALLBACK,
+            com.shamim.remotemonitor.analysis.TranscriptQualityClassifier.classify(
+                text = "Hello how are you doing today",
+                languageMode = TranscriptLanguageMode.BENGALI_ONLY,
+                avgDbfs = -24f,
+                usedLanguageFailover = true,
+            ),
+        )
+        assertEquals(
+            com.shamim.remotemonitor.analysis.TranscriptQualityFlag.LOW_CONFIDENCE,
+            com.shamim.remotemonitor.analysis.TranscriptQualityClassifier.classify(
+                text = "হ্যাঁ",
+                languageMode = TranscriptLanguageMode.BENGALI_ONLY,
+                avgDbfs = -51.2f,
+                vadPeakProb = 0.36f,
+            ),
+        )
+
+        val ev = com.shamim.remotemonitor.analysis.StructuredTranscriptEvent.fromTranscript(
+            cleanedText = "কেমন আছেন (How are you)",
+            sourceType = com.shamim.remotemonitor.analysis.AudioSourceType.LIVE_PERSON,
+            speaker = "Speaker 1",
+            confidence = 0.92f,
+            rawRmsDb = -31.5f,
+            qualityFlag = com.shamim.remotemonitor.analysis.TranscriptQualityFlag.VERIFIED,
+            avgDbfs = -29.8f,
+            roomSource = "NEAR_FIELD:LIVE_PERSON",
+        )
+        val json = ev.toJson()
+        assertTrue(json.contains("\"quality_flag\":\"VERIFIED\""))
+        assertTrue(json.contains("\"avg_dbfs\":-29.8"))
+        assertTrue(json.contains("\"room_source\":\"NEAR_FIELD:LIVE_PERSON\""))
+    }
+
+    @Test
+    fun malformedJsonAndNonFiniteSyncPayloadsDegradeSafely() {
+        // Malformed / truncated / deeply-nested JSON must never hang or throw
+        val deepNested = "[".repeat(60) + "1" + "]".repeat(60)
+        val restored = com.shamim.remotemonitor.analysis.AdaptiveMemoryEngine.fromJson(deepNested)
+        assertTrue(restored.allRooms().isNotEmpty())
+        val garbageBoolNull = com.shamim.remotemonitor.analysis.AdaptiveMemoryEngine.fromJson("{\"rooms\":[truX, nulY, -]}")
+        assertTrue(garbageBoolNull.allRooms().isNotEmpty())
+
+        // Blank room display name rejected in SyncJson
+        assertEquals(null, com.shamim.remotemonitor.sync.SyncJson.roomFromJson("{\"id\":\"r1\",\"name\":\"   \",\"updated\":10}"))
+
+        // Non-finite floats sanitized on export so templateToJson -> templateFromJson round-trips cleanly
+        val tpl = com.shamim.remotemonitor.family.BiometricTemplate(
+            templateId = "t1",
+            memberId = "m1",
+            modality = com.shamim.remotemonitor.family.BiometricModality.VOICE_SPEAKER,
+            embedding = floatArrayOf(0.5f, Float.NaN, Float.POSITIVE_INFINITY),
+            qualityScore = Float.NaN,
+            roomId = "bedroom",
+            sourceConfidence = Float.NEGATIVE_INFINITY,
+            createdAtMs = 100L,
+            updatedAtMs = 200L,
+        )
+        val tplJson = com.shamim.remotemonitor.sync.SyncJson.templateToJson(tpl)
+        assertFalse(tplJson.contains("NaN"))
+        assertFalse(tplJson.contains("Infinity"))
+        val parsedTpl = com.shamim.remotemonitor.sync.SyncJson.templateFromJson(tplJson)
+        assertTrue(parsedTpl != null && parsedTpl.embedding.all { it.isFinite() })
+    }
+
+    @Test
+    fun cleanerUnwrapsSingleLineCodeFenceWithoutCrashing() {
+        val cleaned = TranscriptCleaner.clean(
+            rawText = "```আমরা কাল সকালে বাজারে যাব```",
+            clipRmsDb = -20f,
+            languageMode = TranscriptLanguageMode.BENGALI_ONLY,
+        )
+        assertEquals("আমরা কাল সকালে বাজারে যাব", cleaned.text)
     }
 }

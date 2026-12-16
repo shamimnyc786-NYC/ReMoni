@@ -519,4 +519,22 @@ class AdaptiveStreamControllerTest {
         )
         assertEquals(2, steppedDown.thermalStage)
     }
+
+    @Test
+    fun keyFrameBurstIsNotCongestionButRealBacklogStepsDown() {
+        fun bitrateWithPending(pending: Int): Int = AdaptiveStreamController().evaluate(
+            AdaptiveStreamInputs(
+                requestedQuality = StreamQuality.HIGH,
+                rttMs = 20L,
+                backpressure = StreamBackpressureSnapshot(activeViewers = 1, pendingVideoFrames = pending),
+                transport = TransportKind.WIFI,
+                nowMs = 1_000L,
+            ),
+        ).h264BitrateBps
+
+        val clear = bitrateWithPending(0)
+        assertEquals(clear, bitrateWithPending(2))
+        assertTrue(bitrateWithPending(3) < clear)
+        assertTrue(bitrateWithPending(5) < bitrateWithPending(3))
+    }
 }

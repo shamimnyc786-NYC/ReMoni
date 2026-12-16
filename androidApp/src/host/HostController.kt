@@ -1570,12 +1570,13 @@ class HostController private constructor(context: Context) {
                 try {
                     val snapshot = collectSnapshotAsync()
                     val ips = runCatching { FrameSocket.getLocalIpv4Addresses() }.getOrDefault(emptyList())
-                    val hasTailscaleIp = ips.any { it.startsWith("100.") }
+                    val hasTailscaleIp = ips.any { TelemetryCollector.isTailscaleIp(it) } || hostServer.hasTailscaleClient()
                     val transport = TransportKind.fromNetworkType(snapshot.networkType, hasTailscaleIp)
                     linkTransitionTracker.onTransportChanged(transport, snapshot.timestampMs)
 
                     // Pillar 1: Evaluate RTT, HostServer backpressure, transport, battery, and thermal tier.
                     val backpressure = hostServer.getBackpressureSnapshot()
+                    val healthTel = hostTelemetryCollector.telemetryState.value
                     val profile = adaptiveStreamController.evaluate(
                         AdaptiveStreamInputs(
                             requestedQuality = _uiState.value.streamQuality,
@@ -1586,6 +1587,8 @@ class HostController private constructor(context: Context) {
                             batteryPercent = snapshot.batteryPercent,
                             isCharging = snapshot.isCharging,
                             nowMs = snapshot.timestampMs,
+                            thermalHeadroom = healthTel.thermalHeadroom,
+                            thermalStatus = healthTel.thermalStatus,
                         ),
                     )
                     cameraStreamer.applyAdaptiveProfile(profile)
@@ -1971,6 +1974,28 @@ class HostController private constructor(context: Context) {
         val rtt = parts.getOrNull(0)?.trim()?.toLongOrNull()
         if (rtt != null && rtt in 0L..60_000L) {
             latestViewerRttMs = rtt
+            val st = _uiState.value
+            val snap = st.latestTelemetry
+            if (snap != null) {
+                val hasTs = st.localIps.any { TelemetryCollector.isTailscaleIp(it) } || hostServer.hasTailscaleClient()
+                val transport = TransportKind.fromNetworkType(snap.networkType, hasTs)
+                val healthTel = hostTelemetryCollector.telemetryState.value
+                val updatedProfile = adaptiveStreamController.evaluate(
+                    AdaptiveStreamInputs(
+                        requestedQuality = st.streamQuality,
+                        rttMs = rtt,
+                        backpressure = hostServer.getBackpressureSnapshot(),
+                        transport = transport,
+                        batteryTempC = snap.batteryTempC,
+                        batteryPercent = snap.batteryPercent,
+                        isCharging = snap.isCharging,
+                        nowMs = System.currentTimeMillis(),
+                        thermalHeadroom = healthTel.thermalHeadroom,
+                        thermalStatus = healthTel.thermalStatus,
+                    ),
+                )
+                cameraStreamer.applyAdaptiveProfile(updatedProfile)
+            }
         }
         val profile = adaptiveStreamController.currentProfile()
         return true to "Adaptive profile: ${profile.compactSummary()}"

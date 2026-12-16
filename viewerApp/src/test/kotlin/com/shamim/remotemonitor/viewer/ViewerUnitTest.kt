@@ -11,6 +11,7 @@ import com.shamim.remotemonitor.analysis.TranscriptLanguageMode
 import com.shamim.remotemonitor.protocol.MonitorProtocol
 import com.shamim.remotemonitor.protocol.MotionSceneSummary
 import com.shamim.remotemonitor.protocol.TrackedRegion
+import com.shamim.remotemonitor.protocol.WireMessage
 import com.shamim.remotemonitor.viewer.ui.screens.camera.enrichMotionSummaryWithFaces
 import com.shamim.remotemonitor.viewer.ui.screens.camera.hitTestRegion
 import kotlin.math.PI
@@ -1476,6 +1477,95 @@ class ViewerUnitTest {
         assertEquals("Person approaching from Left Zone", summary.activitySummary)
         assertEquals(8.4f, summary.boutDurationSec, 0.01f)
         assertEquals(84f, summary.peakScore, 0.01f)
+    }
+
+    @Test
+    fun buildTranscriptDigestJsonPopulatesExplicitQualityFlagAvgDbfsAndStripsDanglingTags() {
+        val json = ViewerClient.buildTranscriptDigestJson(
+            tsMs = 1_760_000_000_000L,
+            roomId = "bedroom",
+            summary = "Gold Fusion • 2/2 engines",
+            transcript = "Sound:\nSpeaker 1: কেমন আছেন (How are you)\nSound",
+            qualityFlag = com.shamim.remotemonitor.analysis.TranscriptQualityFlag.VERIFIED,
+            avgDbfs = -31.44f,
+            roomSource = "NEAR_FIELD:LIVE_PERSON",
+        )
+        assertEquals("VERIFIED", json.getString("qualityFlag"))
+        assertEquals("VERIFIED", json.getString("quality_flag"))
+        assertEquals(-31.4, json.getDouble("avgDbfs"), 0.05)
+        assertEquals("NEAR_FIELD:LIVE_PERSON", json.getString("roomSource"))
+        assertEquals("Speaker 1: কেমন আছেন (How are you)", json.getString("transcript"))
+    }
+
+    @Test
+    fun telemetryFreshnessDetectsStaleStateTransportModeAndBatteryThermalHealth() {
+        val freshTailscale = ViewerUiState(
+            connectionStatus = ConnectionStatus.CONNECTED,
+            activePeerIp = "100.80.120.118",
+            connectedAddress = "100.80.120.118:8765",
+            lastTelemetryReceivedMs = 10_000L,
+            hostHealthTelemetry = WireMessage.HostHealthTelemetry(
+                deviceModel = "SM-A566B",
+                batteryPercent = 82,
+                isCharging = true,
+                batteryTempC = 36.4f,
+                thermalStatus = "LIGHT",
+                timestampMs = 10_500L,
+            ),
+        ).telemetryFreshness(nowEpochMs = 14_000L)
+        assertFalse(freshTailscale.isStale)
+        assertEquals(10_500L, freshTailscale.lastUpdatedEpochMs)
+        assertEquals("Tailscale", freshTailscale.transportModeLabel)
+        assertTrue(freshTailscale.batteryThermalSummary.contains("82%"))
+        assertTrue(freshTailscale.batteryThermalSummary.contains("36.4°C"))
+        assertTrue(freshTailscale.batteryThermalSummary.contains("Thermal LIGHT"))
+
+        val staleConnected = ViewerUiState(
+            connectionStatus = ConnectionStatus.CONNECTED,
+            activePeerIp = "192.168.1.40",
+            lastTelemetryReceivedMs = 10_000L,
+        ).telemetryFreshness(nowEpochMs = 25_000L)
+        assertTrue(staleConnected.isStale)
+        assertEquals("LAN", staleConnected.transportModeLabel)
+
+        val offline = ViewerUiState(
+            connectionStatus = ConnectionStatus.DISCONNECTED,
+        ).telemetryFreshness(nowEpochMs = 25_000L)
+        assertEquals("Offline", offline.transportModeLabel)
+    }
+
+    @Test
+    fun decoderFailurePolicySoftResetsTransientErrorsBeforeDegradingToSoftware() {
+        assertEquals(
+            DecoderFailurePolicy.Action.SOFT_RESET,
+            DecoderFailurePolicy.classify(
+                isCodecException = true,
+                isTransient = true,
+                isRecoverable = false,
+                isIllegalState = false,
+                consecutiveSoftResets = 0,
+            ),
+        )
+        assertEquals(
+            DecoderFailurePolicy.Action.SOFT_RESET,
+            DecoderFailurePolicy.classify(
+                isCodecException = false,
+                isTransient = false,
+                isRecoverable = false,
+                isIllegalState = true,
+                consecutiveSoftResets = 2,
+            ),
+        )
+        assertEquals(
+            DecoderFailurePolicy.Action.DEGRADE_PATH,
+            DecoderFailurePolicy.classify(
+                isCodecException = true,
+                isTransient = true,
+                isRecoverable = true,
+                isIllegalState = false,
+                consecutiveSoftResets = DecoderFailurePolicy.MAX_CONSECUTIVE_SOFT_RESETS,
+            ),
+        )
     }
 }
 

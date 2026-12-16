@@ -37,6 +37,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.shamim.remotemonitor.analysis.FusionJudgePreference
+import com.shamim.remotemonitor.analysis.AudioDsp
 import com.shamim.remotemonitor.analysis.EnsembleTranscriptionResult
 import com.shamim.remotemonitor.analysis.OpenAiAudioTransport
 import com.shamim.remotemonitor.analysis.TranscriberProviderId

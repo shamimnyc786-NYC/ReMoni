@@ -10,6 +10,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.SystemClock
 import android.util.Log
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.edit
@@ -370,7 +371,7 @@ class ViewerClient private constructor(context: Context) {
                 ptsUs = unit.ptsUs,
                 data = unit.data
             )
-            handleCameraH264Frame(WireCodec.encodeH264AccessUnit(h264Unit))
+            enqueueCameraH264NonBlocking(WireCodec.encodeH264AccessUnit(h264Unit))
         }
     )
 
@@ -381,6 +382,7 @@ class ViewerClient private constructor(context: Context) {
     private var adaptiveMemory: AdaptiveMemoryEngine = AdaptiveMemoryEngine()
     private val _isActivelyStreaming = MutableStateFlow(false)
     val isActivelyStreaming: StateFlow<Boolean> = _isActivelyStreaming.asStateFlow()
+    @Volatile
     private var lastVideoFrameReceivedMs: Long = 0L
 
     // Phase 2: encrypted family DB + neural observation pipeline.
@@ -512,6 +514,13 @@ class ViewerClient private constructor(context: Context) {
     private val audioAnalysisQueue = Channel<ShortArray>(capacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val vadUtteranceQueue = Channel<VadUtterance>(capacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val forensicChunkQueue = Channel<ByteArray>(capacity = 32)
+    private val videoDecodeLock = Any()
+    private val h264DecodeQueue = H264IngressQueue(MAX_VIDEO_DECODE_QUEUE)
+    @Volatile
+    private var latestPendingCameraJpeg: ByteArray? = null
+    @Volatile
+    private var latestPendingScreenJpeg: ByteArray? = null
+    private val videoDecodeSignal = Channel<Unit>(capacity = Channel.CONFLATED)
     private val forensicSyncDir = File(appContext.filesDir, "forensic_synced")
     private val downloadingSegmentMeta = ConcurrentHashMap<String, ForensicSegmentInfo>()
     private val forensicAutoRetryCounts = ConcurrentHashMap<String, Int>()
@@ -877,6 +886,7 @@ class ViewerClient private constructor(context: Context) {
             logNetworkDiagnostics()
         }
         startBackgroundAudioAnalysisWorker()
+        startVideoDecodeWorker()
         startForensicChunkWorker()
         scope.launch(Dispatchers.IO) {
             scanLocalForensicCache()
@@ -2605,9 +2615,9 @@ class ViewerClient private constructor(context: Context) {
         onHeartbeatReceived()
         when (type) {
             FrameType.MESSAGE -> handleWireMessage(sessionId, out, payload)
-            FrameType.CAMERA_JPEG -> handleCameraFrame(payload)
-            FrameType.CAMERA_H264 -> handleCameraH264Frame(payload)
-            FrameType.SCREEN_JPEG -> handleScreenFrame(payload)
+            FrameType.CAMERA_JPEG -> enqueueCameraJpegNonBlocking(payload)
+            FrameType.CAMERA_H264 -> enqueueCameraH264NonBlocking(payload)
+            FrameType.SCREEN_JPEG -> enqueueScreenJpegNonBlocking(payload)
             FrameType.AUDIO_PCM -> handleAudioFrame(payload)
             FrameType.FORENSIC_CHUNK -> enqueueForensicChunkNonBlocking(payload)
             FrameType.HEARTBEAT -> Unit
@@ -2625,9 +2635,9 @@ class ViewerClient private constructor(context: Context) {
                     when (decrypted.innerFrameType) {
                         FrameType.MESSAGE -> handleWireMessage(sessionId, out, decrypted.payload)
                         FrameType.FORENSIC_CHUNK -> enqueueForensicChunkNonBlocking(decrypted.payload)
-                        FrameType.CAMERA_JPEG -> handleCameraFrame(decrypted.payload)
-                        FrameType.CAMERA_H264 -> handleCameraH264Frame(decrypted.payload)
-                        FrameType.SCREEN_JPEG -> handleScreenFrame(decrypted.payload)
+                        FrameType.CAMERA_JPEG -> enqueueCameraJpegNonBlocking(decrypted.payload)
+                        FrameType.CAMERA_H264 -> enqueueCameraH264NonBlocking(decrypted.payload)
+                        FrameType.SCREEN_JPEG -> enqueueScreenJpegNonBlocking(decrypted.payload)
                         FrameType.AUDIO_PCM -> handleAudioFrame(decrypted.payload)
                         FrameType.HEARTBEAT,
                         FrameType.SECURE_ENVELOPE,
@@ -2949,6 +2959,87 @@ class ViewerClient private constructor(context: Context) {
                 }
             }
             throw firstErr
+        }
+    }
+
+    private fun startVideoDecodeWorker() {
+        val decodeDispatcher = Dispatchers.Default.limitedParallelism(1)
+        scope.launch(decodeDispatcher) {
+            for (ignored in videoDecodeSignal) {
+                while (true) {
+                    val nextH264 = h264DecodeQueue.poll()
+                    var nextCamJpeg: ByteArray? = null
+                    var nextScreenJpeg: ByteArray? = null
+                    synchronized(videoDecodeLock) {
+                        if (nextH264 != null) {
+                            // H.264 first: JPEGs stay pending until the access-unit queue is drained.
+                        } else if (latestPendingCameraJpeg != null) {
+                            nextCamJpeg = latestPendingCameraJpeg
+                            latestPendingCameraJpeg = null
+                        } else if (latestPendingScreenJpeg != null) {
+                            nextScreenJpeg = latestPendingScreenJpeg
+                            latestPendingScreenJpeg = null
+                        }
+                    }
+                    if (nextH264 == null && nextCamJpeg == null && nextScreenJpeg == null) break
+                    // One bad frame must not kill the only decode worker and freeze video for good.
+                    runCatching {
+                        nextH264?.let { handleCameraH264Frame(it) }
+                        nextCamJpeg?.let { handleCameraFrame(it) }
+                        nextScreenJpeg?.let { handleScreenFrame(it) }
+                    }.onFailure { Log.w(TAG, "Video frame handling failed: ${it.message}") }
+                }
+            }
+        }
+    }
+
+    private fun clearVideoDecodeQueues() {
+        h264DecodeQueue.clear()
+        synchronized(videoDecodeLock) {
+            latestPendingCameraJpeg = null
+            latestPendingScreenJpeg = null
+        }
+    }
+
+    private fun enqueueCameraJpegNonBlocking(payload: ByteArray) {
+        if (payload.isEmpty() || payload.size > MonitorProtocol.MAX_FRAME_BYTES) return
+        lastVideoFrameReceivedMs = System.currentTimeMillis()
+        synchronized(videoDecodeLock) {
+            latestPendingCameraJpeg = payload
+        }
+        videoDecodeSignal.trySend(Unit)
+    }
+
+    private fun enqueueScreenJpegNonBlocking(payload: ByteArray) {
+        if (payload.isEmpty() || payload.size > MonitorProtocol.MAX_FRAME_BYTES) return
+        lastVideoFrameReceivedMs = System.currentTimeMillis()
+        synchronized(videoDecodeLock) {
+            latestPendingScreenJpeg = payload
+        }
+        videoDecodeSignal.trySend(Unit)
+    }
+
+    /**
+     * Enqueues an inbound H.264/HEVC access unit for off-socket decoding with zero TCP reader
+     * blocking and keyframe-aware queue coalescing (< 0.5s max buffer, instant catch-up on IDR).
+     */
+    private fun enqueueCameraH264NonBlocking(payload: ByteArray) {
+        if (payload.isEmpty() || payload.size > MonitorProtocol.MAX_FRAME_BYTES) return
+        lastVideoFrameReceivedMs = System.currentTimeMillis()
+        val outcome = h264DecodeQueue.offer(payload)
+        val requestIdr = outcome == H264IngressQueue.Outcome.OVERFLOW_NEED_KEY ||
+            outcome == H264IngressQueue.Outcome.DROPPED_WAITING_KEY
+
+        if (requestIdr) {
+            val nowElapsed = SystemClock.elapsedRealtime()
+            if (nowElapsed - lastDecoderKeyFrameReqElapsedMs >= 1_000L) {
+                lastDecoderKeyFrameReqElapsedMs = nowElapsed
+                if (_uiState.value.connectionStatus == ConnectionStatus.CONNECTED && sessionAuthenticated) {
+                    sendCommand(CommandAction.REQUEST_KEYFRAME, "", logSend = false, silentAck = true)
+                }
+            }
+        } else {
+            videoDecodeSignal.trySend(Unit)
         }
     }
 
@@ -4815,6 +4906,7 @@ class ViewerClient private constructor(context: Context) {
         failoverTransport.disconnect()
         setContinuousTranscribe(enabled = false)
         closeActiveSessionResourcesOnly()
+        clearVideoDecodeQueues()
         audioPlayer.stopAndReset()
         h264Decoder.release()
         lastCameraJpeg = null
@@ -4924,6 +5016,7 @@ class ViewerClient private constructor(context: Context) {
                 }
                 pendingStreamRecovery = true
             }
+            clearVideoDecodeQueues()
             audioPlayer.stopPlayback()
             h264Decoder.reset()
             requestedForensicListForSession = false
@@ -5079,8 +5172,9 @@ class ViewerClient private constructor(context: Context) {
         private const val MAX_FORENSIC_AUTO_RETRIES = 2
         private const val MAX_CONTINUOUS_TRANSCRIBE_FAILURES = 5
         private const val FORENSIC_AUTO_SYNC_MAX_PING_MS = 1_800L
-        private const val RTT_PROBE_NORMAL_INTERVAL_MS = 30_000L
-        private const val RTT_PROBE_DEFERRED_INTERVAL_MS = 15_000L
+        private const val RTT_PROBE_NORMAL_INTERVAL_MS = 10_000L
+        private const val RTT_PROBE_DEFERRED_INTERVAL_MS = 8_000L
+        private const val MAX_VIDEO_DECODE_QUEUE = 10
         internal const val CONNECT_TIMEOUT_MS = 10_000
         internal const val CANDIDATE_CONNECT_TIMEOUT_MS = 10_000L
         private const val BASE_RECONNECT_DELAY_MS = 500L

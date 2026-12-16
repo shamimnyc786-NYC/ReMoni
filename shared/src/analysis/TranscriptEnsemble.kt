@@ -827,7 +827,7 @@ object TranscriptCleaner {
     private val SPEAKER_PREFIX_STRIP_REGEX = Regex("(?i)^\\s*speaker\\s*\\d*\\s*:\\s*")
     private val SOUND_PREFIX_CHECK_REGEX = Regex("(?i)^\\s*(?:sound|noise)\\s*[:=]\\s*\\S+")
 
-    internal fun stripDanglingTagLines(input: String): String {
+    fun stripDanglingTagLines(input: String): String {
         if (input.isBlank()) return ""
         return TranscriptConsensus.normalizeStructuredLines(input)
             .filterNot { line -> DANGLING_TAG_REGEX.matches(line) }
@@ -907,8 +907,7 @@ object TranscriptCleaner {
         if (text.startsWith("```") && text.endsWith("```") && (text.length >= 6)) {
             text = text.removePrefix("```").removeSuffix("```").trim()
             val firstNewline = text.indexOf('\n')
-            val isLanguageTag = text.substring(0, firstNewline).all { it.isLetterOrDigit() }
-            if ((firstNewline in (1..16)).and(isLanguageTag)) {
+            if ((firstNewline in 1..16) && text.substring(0, firstNewline).all { it.isLetterOrDigit() }) {
                 text = text.substring(firstNewline + 1).trim()
             }
         }
@@ -917,7 +916,7 @@ object TranscriptCleaner {
             .replace(LEAKED_PROVIDER_PREFIX_REGEX, "")
             .replace(PROMPT_ARTIFACT_REGEX, "")
             .trim()
-        text = sanitizeStructuredBengaliAndNoise(text, languageMode)
+        text = sanitizeStructuredBengaliAndNoise(collapseInlineTaggedLoops(text), languageMode)
         if (text.isEmpty()) return CleanedTranscript("[NO_SPEECH]", isNoSpeech = true)
         if ((text.startsWith("\"") && text.endsWith("\"")) || (text.startsWith("'") && text.endsWith("'"))) {
             if (text.length >= 2) text = text.substring(1, text.length - 1).trim()
@@ -1096,6 +1095,19 @@ object TranscriptCleaner {
         }
         return false
     }
+
+    /**
+     * Collapses runaway "speech Sound: cue speech Sound: cue ..." loops while still on one line.
+     * Once split on inline tags the repeats land on different lines and no longer look like a loop.
+     */
+    private fun collapseInlineTaggedLoops(input: String): String =
+        input.lines().joinToString("\n") { line ->
+            if (TranscriptConsensus.normalizeStructuredLines(line).size > 1) {
+                collapseSingleLineRepetitionLoops(line)
+            } else {
+                line
+            }
+        }
 
     private fun collapseRepetitionLoops(input: String): String {
         val structuredLines = TranscriptConsensus.normalizeStructuredLines(input)
