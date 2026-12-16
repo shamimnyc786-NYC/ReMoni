@@ -41,6 +41,37 @@ function Format-HostAndLocalTime {
     return "$localStr (Local / BD $hostStr)"
 }
 
+# Maps a digest RoomSource token (e.g. "NEAR_FIELD:LIVE_PERSON", "BG_MEDIA", "REMOTE_SYNC")
+# to a short human origin tag so the reader can tell a person in the room from TV/radio.
+function Format-TranscriptOrigin([string]$RoomSource) {
+    if ([string]::IsNullOrWhiteSpace($RoomSource)) { return $null }
+    $src = $RoomSource.Trim()
+    $distance, $origin = ($src -split ':', 2)
+    if (-not $origin) { $origin = $distance; $distance = '' }
+    $originLabel = switch -regex ($origin.Trim().ToUpperInvariant()) {
+        'LIVE_PERSON|FOREGROUND|SPEAKER' { 'Live person' }
+        'BG_MEDIA|MEDIA|TV|RADIO'        { 'Background media (TV/radio)' }
+        'REMOTE_SYNC'                    { 'Remote-synced' }
+        default                          { $origin.Trim() }
+    }
+    $distanceLabel = switch -regex ($distance.Trim().ToUpperInvariant()) {
+        'NEAR_FIELD|NEAR' { 'near' }
+        'MID_ROOM|MID'    { 'mid-room' }
+        'FAR_FIELD|FAR'   { 'distant' }
+        default           { '' }
+    }
+    if ($distanceLabel) { "$originLabel, $distanceLabel" } else { $originLabel }
+}
+
+# Formats a dBFS loudness value into "-31.4 dBFS (normal speech)" style context.
+function Format-LoudnessContext($AvgDbfs) {
+    if ($null -eq $AvgDbfs) { return $null }
+    [double]$db = 0
+    if (-not [double]::TryParse([string]$AvgDbfs, [Globalization.NumberStyles]::Float, [cultureinfo]::InvariantCulture, [ref]$db)) { return $null }
+    $context = if ($db -ge -20) { 'loud/close' } elseif ($db -ge -35) { 'normal speech' } elseif ($db -ge -50) { 'quiet/distant' } else { 'very faint' }
+    "{0:0.0} dBFS ({1})" -f $db, $context
+}
+
 function Write-DigestFile([string]$Path, [string]$Content) {
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path))
     $tmp = "$Path.$([guid]::NewGuid()).tmp"
@@ -623,8 +654,30 @@ if ($aggregates.TranscriptQualityBreakdown) {
 }
 if ($aggregates.TranscriptState -eq "TranscriptsFound" -and $aggregates.Transcripts.Count -gt 0) {
     $bodyLines.Add("  - Count: $($aggregates.Transcripts.Count) new unique transcript(s).")
+    # Origin roll-up: how many utterances came from a live person vs. background media.
+    $livePerson = @($aggregates.Transcripts | Where-Object { (Format-TranscriptOrigin $_.RoomSource) -like 'Live person*' }).Count
+    $bgMedia    = @($aggregates.Transcripts | Where-Object { (Format-TranscriptOrigin $_.RoomSource) -like 'Background media*' }).Count
+    if ($livePerson -gt 0 -or $bgMedia -gt 0) {
+        $bodyLines.Add("  - Origin: Live person=$livePerson, Background media=$bgMedia")
+    }
+    # Loudest utterance pointer, so the reader knows the most prominent moment at a glance.
+    $loudest = $aggregates.Transcripts |
+        Where-Object { $null -ne (Format-LoudnessContext $_.AvgDbfs) } |
+        Sort-Object { [double]$_.AvgDbfs } -Descending | Select-Object -First 1
+    if ($loudest) {
+        $bodyLines.Add("  - Loudest: [$($loudest.TimeStr)] at $(Format-LoudnessContext $loudest.AvgDbfs)")
+    }
     foreach ($t in $aggregates.Transcripts) {
-        $bodyLines.Add("    * [$($t.TimeStr)] ($($t.Room)) [$($t.QualityFlag)]: $($t.Text)")
+        $meta = [System.Collections.Generic.List[string]]::new()
+        $meta.Add($t.QualityFlag)
+        $origin = Format-TranscriptOrigin $t.RoomSource
+        if ($origin) { $meta.Add($origin) }
+        $loud = Format-LoudnessContext $t.AvgDbfs
+        if ($loud) { $meta.Add($loud) }
+        $bodyLines.Add("    * [$($t.TimeStr)] ($($t.Room)) [$($meta -join ' | ')]: $($t.Text)")
+        if ($t.ForensicSegmentId) {
+            $bodyLines.Add("        Evidence: forensic segment $($t.ForensicSegmentId)")
+        }
     }
 } else {
     $bodyLines.Add("  - Retrieval State: $($aggregates.TranscriptState)")
