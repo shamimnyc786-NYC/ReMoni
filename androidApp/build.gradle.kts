@@ -139,7 +139,12 @@ android {
         versionName = "1.0"
         ndk {
             // x86_64 keeps native libs on the widget emulator (sdk_gphone64_x86_64) while arm64-v8a targets 64-bit physical devices.
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters.clear()
+            if (project.hasProperty("hostArm64Only")) {
+                abiFilters += "arm64-v8a"
+            } else {
+                abiFilters += listOf("arm64-v8a", "x86_64")
+            }
         }
     }
 
