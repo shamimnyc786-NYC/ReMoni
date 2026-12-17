@@ -62,3 +62,8 @@ motion-logger/**/recordings/
 tools/.smtp_cred.xml
 hs_err_pid*.log
 replay_pid*.log
+
+# scratch build output and binaries
+*.out
+build_output.txt
+app.apk.gz
