@@ -1,0 +1,38 @@
+Reusing configuration cache.
+> Task :acquireWorkspaceBuildLock
+> Task :shared:androidPreBuild
+> Task :shared:preAndroidMainBuild
+> Task :shared:convertXmlValueResourcesForAndroidMain NO-SOURCE
+> Task :shared:kmpPartiallyResolvedDependenciesChecker
+> Task :shared:convertXmlValueResourcesForCommonMain NO-SOURCE
+> Task :shared:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :shared:generateComposeResClass UP-TO-DATE
+> Task :shared:copyNonXmlValueResourcesForAndroidMain NO-SOURCE
+> Task :shared:generateAndroidMainEmptyResourceFiles UP-TO-DATE
+> Task :shared:generateExpectResourceCollectorsForCommonMain UP-TO-DATE
+> Task :shared:copyNonXmlValueResourcesForCommonMain UP-TO-DATE
+> Task :viewerApp:preBuild
+> Task :shared:prepareComposeResourcesTaskForAndroidMain NO-SOURCE
+> Task :viewerApp:preDebugBuild
+> Task :shared:generateResourceAccessorsForAndroidMain NO-SOURCE
+> Task :shared:generateCommonMainFamilyDatabaseInterface UP-TO-DATE
+> Task :shared:prepareComposeResourcesTaskForCommonMain UP-TO-DATE
+> Task :shared:copyAndroidMainComposeResourcesToAndroidAssets UP-TO-DATE
+> Task :shared:generateResourceAccessorsForCommonMain UP-TO-DATE
+> Task :viewerApp:generateDebugBuildConfig UP-TO-DATE
+> Task :viewerApp:generateDebugResources UP-TO-DATE
+> Task :shared:generateActualResourceCollectorsForAndroidMain UP-TO-DATE
+> Task :shared:packageAndroidMainResources UP-TO-DATE
+> Task :shared:parseAndroidMainLocalResources UP-TO-DATE
+> Task :viewerApp:packageDebugResources UP-TO-DATE
+> Task :shared:generateAndroidMainRFile UP-TO-DATE
+> Task :shared:compileAndroidMain UP-TO-DATE
+> Task :shared:bundleAndroidMainClassesToCompileJar UP-TO-DATE
+> Task :viewerApp:processDebugNavigationResources UP-TO-DATE
+> Task :viewerApp:parseDebugLocalResources UP-TO-DATE
+> Task :viewerApp:generateDebugRFile UP-TO-DATE
+> Task :viewerApp:compileDebugKotlin UP-TO-DATE
+
+BUILD SUCCESSFUL in 1s
+23 actionable tasks: 2 executed, 21 up-to-date
+Configuration cache entry reused.

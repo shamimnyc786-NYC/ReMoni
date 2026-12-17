@@ -26,8 +26,12 @@ import com.shamim.remotemonitor.analysis.CapturedEventClip
 import com.shamim.remotemonitor.analysis.EdgeAcousticEvent
 import com.shamim.remotemonitor.analysis.FalseAlarmSuppressionReason
 import com.shamim.remotemonitor.analysis.LinkTransitionTracker
+import com.shamim.remotemonitor.analysis.NonVerbalVocalizationCategory
+import com.shamim.remotemonitor.analysis.NonVerbalVocalizationEvent
 import com.shamim.remotemonitor.analysis.PresenceAssessment
 import com.shamim.remotemonitor.analysis.PresenceFusionEngine
+import com.shamim.remotemonitor.analysis.TemporalMultimodalCorrelator
+import com.shamim.remotemonitor.analysis.UnifiedHudState
 import com.shamim.remotemonitor.analysis.TransportKind
 import com.shamim.remotemonitor.diagnostics.DiagLevel
 import com.shamim.remotemonitor.diagnostics.DiagnosticRingBuffer
@@ -51,7 +55,6 @@ import com.shamim.remotemonitor.protocol.CameraBrightnessMode
 import com.shamim.remotemonitor.protocol.CameraLens
 import com.shamim.remotemonitor.protocol.CameraSourceInfo
 import com.shamim.remotemonitor.protocol.CommandAction
-import com.shamim.remotemonitor.protocol.ForensicChunkFrame
 import com.shamim.remotemonitor.protocol.FrameType
 import com.shamim.remotemonitor.protocol.MonitorProtocol
 import com.shamim.remotemonitor.protocol.MotionSceneSummary
@@ -122,7 +125,6 @@ data class HostUiState(
     val latestTelemetry: WireMessage.TelemetrySnapshot? = null,
     val logs: List<ActivityLogEntry> = emptyList(),
     val pairingPin: String = "",
-    val forensicArchive: ForensicArchiveStats = ForensicArchiveStats(),
     val adaptiveStreamSummary: String = "Nominal",
     val lastPresenceSummary: String = "",
     val imuAccelMps2: Float = 0f,
@@ -134,6 +136,7 @@ data class HostUiState(
     val pendingVideoFrames: Int = 0,
     val effectiveBitrateKbps: Int = 0,
     val effectiveFps: Int = 0,
+    val unifiedHudState: UnifiedHudState = UnifiedHudState(),
 )
 
 class HostController private constructor(context: Context) {
@@ -147,7 +150,6 @@ class HostController private constructor(context: Context) {
         } + Dispatchers.IO,
     )
     private var telemetryJob: Job? = null
-    private var forensicTransferJob: Job? = null
     private var cpuWakeLock: PowerManager.WakeLock? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastAudioUiUpdateMs: Long = 0L
@@ -158,6 +160,7 @@ class HostController private constructor(context: Context) {
     private val presenceFusionEngine = PresenceFusionEngine()
     private val linkTransitionTracker = LinkTransitionTracker()
     private val diagnosticRingBuffer = DiagnosticRingBuffer(capacity = 160)
+    private val multimodalCorrelator = TemporalMultimodalCorrelator()
     private var lastImuUiUpdateMs: Long = 0L
     private val imuMonitor = HostImuMonitor(appContext) { obs ->
         presenceFusionEngine.updateImu(obs)
@@ -251,32 +254,6 @@ class HostController private constructor(context: Context) {
     
     private val udpAdvertiser = UdpHostAdvertiser(appContext)
 
-    private val forensicArchiver: ForensicSegmentArchiver by lazy {
-        ForensicSegmentArchiver(
-            context = appContext,
-            metadataProvider = {
-                with(_uiState.value) {
-                    val camId = activeCameraKey.ifBlank { cameraLens.name }
-                    val fps = if (cameraStreaming && (streamQuality.cameraIntervalMs > 0L)) {
-                        1000f / streamQuality.cameraIntervalMs.toFloat()
-                    } else {
-                        0f
-                    }
-                    camId to fps
-                }
-            },
-            onSegmentSealed = { (segmentId) ->
-                if (hostServer.isRunning.value && (hostServer.connectedClients.value > 0)) {
-                    scope.launch(Dispatchers.IO) {
-                        val segments = forensicArchiver.listCompletedSegments()
-                        hostServer.broadcastMessage(WireMessage.ForensicSegmentListSnapshot(segments))
-                        addLog("Forensic Auto-Push", "Notified Viewer of sealed $segmentId (${segments.size} total)")
-                    }
-                }
-            },
-        )
-    }
-
     private val audioStreamer: AudioStreamer = AudioStreamer(
         context = appContext,
         onPcmFrame = { pcmBytes, levelDb, active ->
@@ -291,10 +268,16 @@ class HostController private constructor(context: Context) {
                     timestampMs = System.currentTimeMillis(),
                 ),
             )
+            val nowMs = System.currentTimeMillis()
+            multimodalCorrelator.updateAudio(levelDb = levelDb, vadActive = active, nowMs = nowMs)
             val now = SystemClock.elapsedRealtime()
             if ((now - lastAudioUiUpdateMs) >= 160L) {
                 lastAudioUiUpdateMs = now
-                _uiState.update { it.copy(audioLevelDb = levelDb, audioActive = active) }
+                _uiState.update { it.copy(
+                    audioLevelDb = levelDb,
+                    audioActive = active,
+                    unifiedHudState = multimodalCorrelator.buildUnifiedSnapshot(nowMs = nowMs),
+                )}
             }
         },
         onSoundEvent = { event ->
@@ -302,11 +285,6 @@ class HostController private constructor(context: Context) {
             broadcastOrQueueMonitorEvent(event)
         },
         onStatusChange = { streaming, message ->
-            if (streaming) {
-                forensicArchiver.start()
-            } else {
-                forensicArchiver.stop()
-            }
             _uiState.update {
                 it.copy(
                     audioStreaming = streaming,
@@ -318,9 +296,7 @@ class HostController private constructor(context: Context) {
             publishImmediateTelemetry()
             HostMonitorService.refreshForeground(appContext)
         },
-        onRawArchivePcm = { pcmBytes ->
-            forensicArchiver.offerRawPcmBytes(pcmBytes)
-        },
+        onRawArchivePcm = { pcmBytes -> },
         onEdgeAcousticEvent = { edgeEvent ->
             handleEdgeAcousticEvent(edgeEvent)
         },
@@ -418,6 +394,8 @@ class HostController private constructor(context: Context) {
         },
         onMotionState = { result ->
             val rawBrightness = cameraStreamer.getSceneBrightnessPercent()
+            val nowMs = System.currentTimeMillis()
+            multimodalCorrelator.updateMotion(result.summary, nowMs)
             _uiState.update {
                 it.copy(
                     motionDetected = result.moving,
@@ -426,6 +404,7 @@ class HostController private constructor(context: Context) {
                     motionActivitySummary = result.activitySummary,
                     motionSummary = result.summary,
                     sceneBrightnessPercent = rawBrightness.takeIf { p -> p > 0 } ?: result.sceneBrightnessPercent,
+                    unifiedHudState = multimodalCorrelator.buildUnifiedSnapshot(nowMs = nowMs),
                 )
             }
             val now = SystemClock.elapsedRealtime()
@@ -469,18 +448,6 @@ class HostController private constructor(context: Context) {
         cameraStreamer.setPreviewConsumerAttached(attached)
     }
 
-    private val screenCaptureManager: ScreenCaptureManager = ScreenCaptureManager(
-        context = appContext,
-        onFrame = { bytes ->
-            hostServer.broadcastMediaFrame(FrameType.SCREEN_JPEG, bytes)
-        },
-        onStopped = { reason ->
-            _uiState.update { it.copy(screenStreaming = false) }
-            addLog("Screen Share", reason)
-            publishImmediateTelemetry()
-        },
-    )
-
     private val commandExecutor: CommandExecutor = CommandExecutor(
         context = appContext,
         appInventoryManager = appInventoryManager,
@@ -500,31 +467,12 @@ class HostController private constructor(context: Context) {
         onSetCameraZoom = { zoom -> setCameraZoom(zoom) },
         onSetCameraBrightness = { mode -> setCameraBrightnessMode(mode) },
         onSetMotionSensitivity = { sensitivity -> setMotionSensitivity(sensitivity) },
-        onStopScreen = {
-            if (screenCaptureManager.isCapturing) {
-                HostMonitorService.stopScreenProjection(appContext)
-                true to "Screen share stopped"
-            } else {
-                true to "Screen share already stopped"
-            }
-        },
+        onStopScreen = { true to "Screen share removed" },
         onSetStreamQuality = { quality ->
             setStreamQuality(quality)
             true to "Stream quality set to ${quality.label}"
         },
-        onRequestScreenShare = {
-            if (screenCaptureManager.isCapturing) {
-                true to "Screen share is already active"
-            } else {
-                val emitted = _screenSharePromptRequests.tryEmit(Unit)
-                if (emitted) {
-                    addLog("Screen Share", "Viewer requested screen share - awaiting consent on host")
-                    true to "Prompted host device to approve screen share"
-                } else {
-                    false to "Open Host app on screen to approve screen share"
-                }
-            }
-        },
+        onRequestScreenShare = { true to "Screen share removed" },
         onStartAudio = { startAudio() },
         onStopAudio = {
             stopAudio()
@@ -535,33 +483,9 @@ class HostController private constructor(context: Context) {
             setMotionTracking(next)
             true to if (next) "Motion tracking enabled" else "Motion tracking disabled"
         },
-        onListForensicSegments = {
-            scope.launch(Dispatchers.IO) {
-                val segments = forensicArchiver.listCompletedSegments()
-                hostServer.broadcastMessage(WireMessage.ForensicSegmentListSnapshot(segments))
-                addLog("Forensic Sync", "Sent catalog of ${segments.size} sealed segments")
-            }
-            true to "Sending sealed forensic segments list..."
-        },
-        onFetchForensicSegment = { segmentId, offsetBytes ->
-            startForensicSegmentStream(segmentId, offsetBytes)
-        },
-        onAckForensicSegment = { segmentId, sha256, deleteAfterVerify ->
-            if (deleteAfterVerify) {
-                val deleted = withContext(Dispatchers.IO) {
-                    forensicArchiver.deleteVerifiedSegment(segmentId, sha256)
-                }
-                if (deleted) {
-                    addLog("Forensic Sync", "Verified & pruned $segmentId on Host")
-                    true to "Verified SHA-256 and deleted $segmentId from Host"
-                } else {
-                    false to "ACK received for $segmentId, but verified prune failed (mismatch or already removed)"
-                }
-            } else {
-                addLog("Forensic Sync", "Viewer verified $segmentId (sha256=${sha256.take(10)}...)")
-                true to "Verified ACK recorded for $segmentId"
-            }
-        },
+        onListForensicSegments = { false to "Forensic sync removed" },
+        onFetchForensicSegment = { _, _ -> false to "Forensic sync removed" },
+        onAckForensicSegment = { _, _, _ -> false to "Forensic sync removed" },
         onSetVideoCodec = { mode ->
             setVideoCodecMode(mode)
         },
@@ -620,102 +544,13 @@ class HostController private constructor(context: Context) {
         scope.launch {
             hostServer.connectedClients.collect { count ->
                 _uiState.update { it.copy(connectedViewers = count) }
-                cameraStreamer.updateActiveViewers(count, forensicActive = forensicArchiver.enabled)
+                cameraStreamer.updateActiveViewers(count)
                 activeHostMonitorService?.updateActiveViewers(count)
                 hostTelemetryCollector.setActiveViewers(count)
                 audioStreamer.setActiveViewers(count)
             }
         }
-
-        scope.launch(Dispatchers.IO) {
-            forensicArchiver.stats.collect { archiveStats ->
-                _uiState.update { it.copy(forensicArchive = archiveStats) }
-            }
-        }
         refreshTelemetryLocal()
-    }
-
-    fun setForensicArchiveEnabled(enabled: Boolean) {
-        scope.launch(Dispatchers.IO) {
-            forensicArchiver.enabled = enabled
-            if (enabled && audioStreamer.isStreaming) {
-                forensicArchiver.start()
-            } else if (!enabled) {
-                forensicArchiver.stop()
-            }
-            addLog("Forensic Archive", if (enabled) "Enabled 60s lossless WAV + SHA-256 ring buffer" else "Paused")
-        }
-    }
-
-    private fun startForensicSegmentStream(segmentId: String, offsetBytes: Long): Pair<Boolean, String> {
-        val wavFile = forensicArchiver.openSegmentForRead(segmentId)
-            ?: return false to "Forensic segment unavailable or still recording: $segmentId"
-        val totalBytes = wavFile.length()
-        if (offsetBytes !in 0L..totalBytes) {
-            return false to "Invalid resume offset $offsetBytes for $segmentId ($totalBytes bytes)"
-        }
-        val previousTransfer = forensicTransferJob
-        forensicTransferJob = scope.launch(Dispatchers.IO) {
-            // Serialize with the previous transfer: cancel-then-join inside the new job
-            // so two transfers never interleave chunks on the wire.
-            if (previousTransfer != null) {
-                previousTransfer.cancel()
-                runCatching { previousTransfer.join() }
-            }
-            val chunkBuf = ByteArray(MonitorProtocol.FORENSIC_CHUNK_BYTES)
-            var currentOffset = offsetBytes
-            try {
-                RandomAccessFile(wavFile, "r").use { raf ->
-                    raf.seek(currentOffset)
-                    while (isActive && hostServer.isRunning.value && hostServer.connectedClients.value > 0) {
-                        // Yield proactively whenever live audio/video/control queues are busy.
-                        while (isActive && hostServer.hasLiveTrafficBacklog()) {
-                            delay(FORENSIC_LIVE_YIELD_MS.milliseconds)
-                        }
-                        val ui = _uiState.value
-                        val onCellular = ui.latestTelemetry?.networkType
-                            ?.contains("Cellular", ignoreCase = true) == true
-                        val liveActive = ui.cameraStreaming || ui.audioStreaming || ui.screenStreaming
-                        val chunkPacing = when {
-                            onCellular && liveActive -> FORENSIC_CELLULAR_LIVE_CHUNK_BYTES to FORENSIC_CELLULAR_LIVE_PACE_MS
-                            onCellular -> FORENSIC_CELLULAR_IDLE_CHUNK_BYTES to FORENSIC_CELLULAR_IDLE_PACE_MS
-                            liveActive -> FORENSIC_WIFI_LIVE_CHUNK_BYTES to FORENSIC_WIFI_LIVE_PACE_MS
-                            else -> MonitorProtocol.FORENSIC_CHUNK_BYTES to FORENSIC_CHUNK_PACE_MS
-                        }
-                        val targetChunkBytes = chunkPacing.first
-                        val paceMs = chunkPacing.second
-                        val maxRead = targetChunkBytes.coerceIn(4 * 1024, chunkBuf.size)
-                        val read = raf.read(chunkBuf, 0, maxRead)
-                        if (read <= 0) break
-                        val payloadBytes = chunkBuf.copyOf(read)
-                        val encoded = WireCodec.encodeForensicChunk(
-                            ForensicChunkFrame(
-                                segmentId = segmentId,
-                                offsetBytes = currentOffset,
-                                totalBytes = totalBytes,
-                                data = payloadBytes,
-                            ),
-                        )
-                        val sent = hostServer.broadcastForensicChunk(encoded)
-                        if (!sent) break
-                        currentOffset += read.toLong()
-                        delay(paceMs.milliseconds)
-                    }
-                }
-                if (currentOffset >= totalBytes) {
-                    addLog("Forensic Sync", "Streamed $segmentId (${totalBytes / 1024} KB)")
-                } else {
-                    addLog("Forensic Sync", "Paused $segmentId at ${currentOffset / 1024}/${totalBytes / 1024} KB")
-                }
-            } catch (e: Exception) {
-                if (isActive) {
-                    addLog("Forensic Sync", "Transfer interrupted for $segmentId: ${e.message}", isError = true)
-                }
-            }
-        }
-        val offsetKb = offsetBytes / 1024L
-        val totalKb = totalBytes / 1024L
-        return true to "Streaming $segmentId from $offsetKb KB ($totalKb KB total)"
     }
 
     fun attachCameraLifecycle(owner: LifecycleOwner?) {
@@ -922,20 +757,11 @@ class HostController private constructor(context: Context) {
         val repo = familyRepo
         val nowMs = System.currentTimeMillis()
         val cutoff = nowMs - clamped * 86_400_000L
-        var files = 0
-        runCatching {
-            val segments = withContext(Dispatchers.IO) { forensicArchiver.listCompletedSegments() }
-            for (seg in segments) {
-                if (seg.endUtcMs < cutoff) {
-                    if (forensicArchiver.deleteVerifiedSegment(seg.segmentId, seg.sha256)) files++
-                }
-            }
-        }
         val links = runCatching { repo?.pruneStaleForensicLinks(clamped, nowMs) }.getOrNull() ?: 0
         runCatching { repo?.closeStaleSessions(cutoff, nowMs) }
         runCatching { repo?.pruneBoundedHistory() }
         runCatching { repo?.pruneTombstones(cutoff) }
-        return true to "Retention ${clamped}d applied: $files archive files, $links DB links pruned"
+        return true to "Retention ${clamped}d applied: $links DB links pruned"
     }
 
     // ------------------------------------------------------------------ sync
@@ -1122,13 +948,9 @@ class HostController private constructor(context: Context) {
         unregisterNetworkCallback()
         telemetryJob?.cancel()
         telemetryJob = null
-        forensicTransferJob?.cancel()
-        forensicTransferJob = null
         commandExecutor.release()
         audioStreamer.stop(notify = false)
-        forensicArchiver.stop()
         cameraStreamer.stop(notify = false)
-        screenCaptureManager.stop(notify = false)
         udpAdvertiser.stop()
         hostServer.stop()
         OrtSessionManager.closeAll()
@@ -1152,7 +974,6 @@ class HostController private constructor(context: Context) {
 
     fun setStreamQuality(quality: StreamQuality) {
         cameraStreamer.setQuality(quality)
-        screenCaptureManager.setQuality(quality)
         _uiState.update { it.copy(streamQuality = quality) }
         addLog("Stream Quality", "Changed to ${quality.label}")
         publishImmediateTelemetry()
@@ -1308,23 +1129,9 @@ class HostController private constructor(context: Context) {
         return result
     }
 
-    fun startScreenCapture(resultCode: Int, data: Intent): Boolean {
-        val started = screenCaptureManager.start(resultCode, data)
-        _uiState.update { it.copy(screenStreaming = started) }
-        if (started) {
-            addLog("Screen Share", "Screen streaming started (${_uiState.value.streamQuality.label})")
-            publishImmediateTelemetry()
-        } else {
-            addLog("Screen Share", "Failed to start MediaProjection", isError = true)
-        }
-        return started
-    }
+    fun startScreenCapture(resultCode: Int, data: Intent): Boolean = false
 
-    fun stopScreenCapture() {
-        screenCaptureManager.stop()
-        _uiState.update { it.copy(screenStreaming = false) }
-        publishImmediateTelemetry()
-    }
+    fun stopScreenCapture() { }
 
     fun toggleFlashlight(): Pair<Boolean, String> = setFlashlight(!_uiState.value.flashlightOn)
 
@@ -1637,6 +1444,14 @@ class HostController private constructor(context: Context) {
             }
         }
 
+        // Rolling single-file diagnostic snapshot every 5 min so ADB email digests always have fresh Host telemetry.
+        if (lastAutoDiagSnapshotElapsedMs == 0L || nowElapsed - lastAutoDiagSnapshotElapsedMs >= 300_000L) {
+            lastAutoDiagSnapshotElapsedMs = nowElapsed
+            scope.launch(Dispatchers.IO) {
+                writeRollingDiagnosticSnapshot()
+            }
+        }
+
         // Recover stalled or unexpectedly stopped ambient mic when desired (independent cooldown + backoff).
         if (desiredAudioStreaming && hasAudioPermission()) {
             val lastAudio = audioStreamer.lastFrameElapsedMs
@@ -1941,6 +1756,19 @@ class HostController private constructor(context: Context) {
                 timestampMs = edgeEvent.timestampMs,
             ),
         )
+
+        // Convert edge acoustic event to non-verbal vocalization for multimodal correlation
+        val vocalCategory = NonVerbalVocalizationCategory.fromAcousticEventKind(edgeEvent.kind)
+        val vocalEvent = NonVerbalVocalizationEvent(
+            id = "edge_${edgeEvent.kind.name.lowercase()}_${edgeEvent.timestampMs}",
+            category = vocalCategory,
+            label = edgeEvent.summary,
+            confidence = 0.85f,
+            timestampMs = edgeEvent.timestampMs,
+            snippet = edgeEvent.summary.take(80),
+        )
+        multimodalCorrelator.addVocalization(vocalEvent, nowMs = edgeEvent.timestampMs)
+
         diagnosticRingBuffer.info("EdgeAudio", "${edgeEvent.kind.name}: ${edgeEvent.summary}", edgeEvent.timestampMs)
     }
 
@@ -2020,7 +1848,6 @@ class HostController private constructor(context: Context) {
             },
             backpressureSummary = "droppedVideo=${bp.droppedVideoFrames}, droppedAudio=${bp.droppedAudioChunks}, stalledWrites=${bp.stalledWrites}, pendingVideo=${bp.pendingVideoFrames}",
             presenceAndAcousticSummary = "presence=${latestPresenceAssessment?.summary ?: "Idle"}, edgeClips=${savedEdgeClipsCount.get()}",
-            forensicSummary = "segments=${st.forensicArchive.segmentCount}, bytes=${st.forensicArchive.totalBytes}, enabled=${st.forensicArchive.enabled}",
             securitySummary = hostServer.getSecuritySummary(),
             rttStats = null,
             watchdogRecoveries = watchdogRecoveries,
@@ -2039,6 +1866,24 @@ class HostController private constructor(context: Context) {
         )
         diagnosticRingBuffer.info("Diag", "Sent on-demand diagnostic snapshot to viewer", snap.generatedAtUtcMs)
         return true to "Sent Host diagnostic snapshot (${snap.recentLogs.size} ring-buffer logs)"
+    }
+
+    @Volatile
+    private var lastAutoDiagSnapshotElapsedMs: Long = 0L
+
+    private fun writeRollingDiagnosticSnapshot() {
+        runCatching {
+            val snap = buildDiagnosticSnapshot()
+            val payload = snap.toJson()
+            AtomicFileOps.writeTextAtomically(File(appContext.filesDir, "HostDiagnostics_latest.json"), payload)
+            val extRoot = appContext.getExternalFilesDir(android.os.Environment.DIRECTORY_DOCUMENTS)
+            if (extRoot != null) {
+                AtomicFileOps.writeTextAtomically(
+                    File(File(extRoot, "RemoteMonitor"), "HostDiagnostics_latest.json"),
+                    payload,
+                )
+            }
+        }
     }
 
     fun exportDiagnosticSnapshot(): Pair<Boolean, String> {
@@ -2122,14 +1967,6 @@ class HostController private constructor(context: Context) {
         private const val KEY_PAIRING_PIN = "pairing_pin"
         private const val AAD_HOST_PAIRING_PIN = "remotemonitor_host_pairing_pin_v1"
         private const val MOTION_TELEMETRY_PUSH_INTERVAL_MS = 250L
-        private const val FORENSIC_CHUNK_PACE_MS = 18L
-        private const val FORENSIC_WIFI_LIVE_CHUNK_BYTES = 24 * 1024
-        private const val FORENSIC_WIFI_LIVE_PACE_MS = 45L
-        private const val FORENSIC_CELLULAR_IDLE_CHUNK_BYTES = 16 * 1024
-        private const val FORENSIC_CELLULAR_IDLE_PACE_MS = 75L
-        private const val FORENSIC_CELLULAR_LIVE_CHUNK_BYTES = 12 * 1024
-        private const val FORENSIC_CELLULAR_LIVE_PACE_MS = 180L
-        private const val FORENSIC_LIVE_YIELD_MS = 120L
         private const val MAX_OFFLINE_EVENTS = 20
         private const val MAX_EDGE_CLIPS = 10
         private const val MAX_RECENT_FACE_EMBEDDINGS = 64

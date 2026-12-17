@@ -1,0 +1,34 @@
+# Baseline profile for KonnectedHost (androidApp)
+# This file lists the classes and methods that should be kept during R8 shrinking
+# to ensure baseline performance characteristics are maintained.
+
+# Activity and Entry Points
+com.shamim.remotemonitor.MainActivity
+com.shamim.remotemonitor.host.HostController.*(main)
+com.shamim.remotemonitor.host.HostServer.*(main)
+
+# Camera related
+com.shamim.remotemonitor.host.camera.HardwareCameraHandler.*(open, startPreview, stopPreview, release)
+com.shamim.remotemonitor.host.camera.CameraXController.*(bindToLifecycle, start, stop)
+
+# Screen capture (inert, but keep method signatures)
+com.shamim.remotemonitor.host.ScreenCaptureManager.*(startCapture, stopCapture, takeScreenshot)
+
+# Networking and channels
+com.shamim.remotemonitor.host.HostServer$ClientSession.*(<init>, sendH264Frame, sendControlMessage, close)
+com.shamim.remotemonitor.network.WireCodec.*(encode, decode, startSession, closeSession)
+
+# Telemetry
+com.shamim.remotemonitor.telemetry.TelemetrySender.*(sendTelemetry, flush)
+
+# ViewModel and UI composition
+com.shamim.remotemonitor.host.HostViewModel.*(init, getStateFlow, onCleared)
+com.shamim.remotemonitor.composition.*(*, onStart, onStop, onDestroy)
+
+# Shared protocol
+com.shamim.remotemonitor.shared.protocol.WireMessage.*(*)
+com.shamim.remotemonitor.shared.protocol.WireCodec.*(Companion.forName, values)
+
+# Debug / utilities
+com.shamim.remotemonitor.BuildConfig.*(*)
+com.shamim.remotemonitor.R.*(*)

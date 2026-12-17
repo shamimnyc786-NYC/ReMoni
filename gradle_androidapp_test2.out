@@ -1,0 +1,263 @@
+Reusing configuration cache.
+> Task :acquireWorkspaceBuildLock
+> Task :androidApp:preBuild
+> Task :shared:androidPreBuild
+> Task :androidApp:preDebugBuild
+> Task :shared:preAndroidMainBuild
+> Task :shared:convertXmlValueResourcesForAndroidMain NO-SOURCE
+> Task :shared:convertXmlValueResourcesForCommonMain NO-SOURCE
+> Task :shared:kmpPartiallyResolvedDependenciesChecker
+> Task :shared:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :shared:copyNonXmlValueResourcesForAndroidMain NO-SOURCE
+> Task :shared:prepareComposeResourcesTaskForAndroidMain NO-SOURCE
+> Task :shared:generateAndroidMainEmptyResourceFiles UP-TO-DATE
+> Task :shared:copyNonXmlValueResourcesForCommonMain UP-TO-DATE
+> Task :shared:generateCommonMainFamilyDatabaseInterface UP-TO-DATE
+> Task :shared:generateResourceAccessorsForAndroidMain NO-SOURCE
+> Task :androidApp:generateDebugBuildConfig UP-TO-DATE
+> Task :shared:prepareComposeResourcesTaskForCommonMain UP-TO-DATE
+> Task :shared:generateComposeResClass UP-TO-DATE
+> Task :shared:generateExpectResourceCollectorsForCommonMain UP-TO-DATE
+> Task :androidApp:javaPreCompileDebug UP-TO-DATE
+> Task :shared:generateResourceAccessorsForCommonMain UP-TO-DATE
+> Task :shared:copyAndroidMainComposeResourcesToAndroidAssets UP-TO-DATE
+> Task :shared:writeAndroidMainAarMetadata UP-TO-DATE
+> Task :shared:generateActualResourceCollectorsForAndroidMain UP-TO-DATE
+> Task :androidApp:mapDebugSourceSetPaths UP-TO-DATE
+> Task :androidApp:generateDebugResources UP-TO-DATE
+> Task :shared:packageAndroidMainResources UP-TO-DATE
+> Task :androidApp:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :androidApp:extractDeepLinksDebug UP-TO-DATE
+> Task :shared:parseAndroidMainLocalResources UP-TO-DATE
+> Task :shared:processAndroidMainManifest UP-TO-DATE
+> Task :shared:generateAndroidMainRFile UP-TO-DATE
+> Task :androidApp:packageDebugResources UP-TO-DATE
+> Task :shared:mapAndroidMainSourceSetPaths UP-TO-DATE
+> Task :shared:compileAndroidMainLibraryResources UP-TO-DATE
+> Task :androidApp:preDebugUnitTestBuild
+> Task :androidApp:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :androidApp:generateDebugAssets
+> Task :shared:generateAndroidMainAssets
+> Task :shared:mergeAndroidMainAssets UP-TO-DATE
+> Task :shared:compileAndroidMain UP-TO-DATE
+> Task :shared:bundleAndroidMainClassesToCompileJar UP-TO-DATE
+> Task :shared:bundleAndroidMainClassesToRuntimeJar UP-TO-DATE
+> Task :shared:compressAndroidMainJavaRes UP-TO-DATE
+> Task :androidApp:mergeDebugAssets UP-TO-DATE
+> Task :androidApp:checkDebugAarMetadata UP-TO-DATE
+> Task :androidApp:mergeDebugResources UP-TO-DATE
+> Task :androidApp:processDebugMainManifest UP-TO-DATE
+> Task :androidApp:processDebugManifest UP-TO-DATE
+> Task :androidApp:processDebugManifestForPackage UP-TO-DATE
+> Task :androidApp:mergeDebugUnitTestManifest UP-TO-DATE
+> Task :androidApp:processDebugUnitTestManifest UP-TO-DATE
+> Task :androidApp:processDebugNavigationResources UP-TO-DATE
+> Task :androidApp:compileDebugNavigationResources UP-TO-DATE
+> Task :androidApp:parseDebugLocalResources UP-TO-DATE
+> Task :androidApp:generateDebugRFile UP-TO-DATE
+> Task :androidApp:processDebugResources UP-TO-DATE
+> Task :androidApp:packageDebugUnitTestForUnitTest UP-TO-DATE
+
+> Task :androidApp:compileDebugKotlin FAILED
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:5:43 Unresolved reference 'FillViewport'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:6:43 Unresolved reference 'align'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:7:43 Unresolved reference 'end'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:13:36 Unresolved reference 'rememberMemorizedInTouchSlop'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:19:33 Unresolved reference 'Disposal'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:29:33 Unresolved reference 'textSize'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:32:35 Unresolved reference 'ScaffoldState'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:35:35 Unresolved reference 'icons'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:36:35 Unresolved reference 'icons'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:37:35 Unresolved reference 'icons'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:69:29 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:69:80 Unresolved reference 'MemoryInteractions'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:70:38 Unresolved reference 'collectIsPressedStateAs'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:72:54 Argument type mismatch: actual type is 'Dp', but 'Int' was expected.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:75:9 This variable must either have an explicit type or be initialized.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:75:16 Syntax error: Unexpected tokens (use ';' to separate expressions on the same line).
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:76:9 Unresolved reference 'spring'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:76:18 Unresolved reference 'dampingRatio'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:76:60 Unresolved reference 'spring'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:77:5 Syntax error: Expecting an element.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:77:7 Syntax error: Unexpected tokens (use ';' to separate expressions on the same line).
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:92:21 Variable 'height' must be initialized.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:94:14 Unresolved reference 'background' on receiver of type 'Modifier'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:94:25 Unresolved reference 'MaterialTheme'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:94:105 Unresolved reference 'Radius'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:95:19 Unresolved reference 'RoundedCornerShape'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:96:43 None of the following candidates is applicable:
+
+fun spacedBy(space: Dp, alignment: Alignment.Horizontal): Arrangement.Horizontal:
+  Argument type mismatch: actual type is '() -> Unit', but '(Int, Int, LayoutDirection) -> Int' was expected.
+
+fun spacedBy(space: Dp, alignment: Alignment.Vertical): Arrangement.Vertical:
+  Argument type mismatch: actual type is '() -> Unit', but '(Int, Int) -> Int' was expected.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:98:13 @Composable invocations can only happen from the context of a @Composable function
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:98:13 No value passed for parameter 'onCheckedChange'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:100:17 No parameter with name 'onClick' found.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:106:91 Unresolved reference 'Alignment'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:107:51 Unresolved reference 'MaterialTheme'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:108:21 Unresolved reference 'Icon'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:109:66 Unresolved reference 'icons'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:111:50 Unresolved reference 'MaterialTheme'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:111:91 Unresolved reference 'MaterialTheme'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:111:127 Cannot infer type for type parameter 'K'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:111:127 Cannot infer type for type parameter 'V'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:111:127 This declaration needs opt-in. Its usage must be marked with '@kotlin.ExperimentalStdlibApi' or '@OptIn(kotlin.ExperimentalStdlibApi::class)'
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:117:13 @Composable invocations can only happen from the context of a @Composable function
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:117:13 No value passed for parameter 'onCheckedChange'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:119:17 No parameter with name 'onClick' found.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:125:91 Unresolved reference 'Alignment'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:126:50 Unresolved reference 'MaterialTheme'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:127:21 Unresolved reference 'Icon'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:128:66 Unresolved reference 'icons'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:130:49 Unresolved reference 'MaterialTheme'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:130:90 Unresolved reference 'MaterialTheme'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:130:126 Cannot infer type for type parameter 'K'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:130:126 Cannot infer type for type parameter 'V'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:130:126 This declaration needs opt-in. Its usage must be marked with '@kotlin.ExperimentalStdlibApi' or '@OptIn(kotlin.ExperimentalStdlibApi::class)'
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:136:13 @Composable invocations can only happen from the context of a @Composable function
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:136:13 No value passed for parameter 'onCheckedChange'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:138:17 No parameter with name 'onClick' found.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:144:91 Unresolved reference 'Alignment'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:145:53 Unresolved reference 'MaterialTheme'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:146:21 Unresolved reference 'Icon'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:147:66 Unresolved reference 'icons'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:149:52 Unresolved reference 'MaterialTheme'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:149:93 Unresolved reference 'MaterialTheme'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:149:129 Cannot infer type for type parameter 'K'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:149:129 Cannot infer type for type parameter 'V'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:149:129 This declaration needs opt-in. Its usage must be marked with '@kotlin.ExperimentalStdlibApi' or '@OptIn(kotlin.ExperimentalStdlibApi::class)'
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:153:10 Syntax error: Expecting ','.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:156:5 'if' must have both main and 'else' branches when used as an expression.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:156:5 Argument type mismatch: actual type is 'Unit', but 'Alignment.Horizontal' was expected.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:156:9 Variable 'height' must be initialized.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:156:16 Unresolved reference 'value'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:157:9 No value passed for parameter 'content'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:162:47 None of the following candidates is applicable:
+
+fun spacedBy(space: Dp, alignment: Alignment.Horizontal): Arrangement.Horizontal:
+  Argument type mismatch: actual type is '() -> Int', but '(Int, Int, LayoutDirection) -> Int' was expected.
+
+fun spacedBy(space: Dp, alignment: Alignment.Vertical): Arrangement.Vertical:
+  Argument type mismatch: actual type is '() -> Int', but '(Int, Int) -> Int' was expected.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:164:118 Cannot infer type for type parameter 'R'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:165:21 Unresolved reference 'Surface'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:167:33 Unresolved reference 'RoundedCornerShape'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:168:62 None of the following candidates is applicable:
+
+fun BorderStroke(width: Dp, color: Color): BorderStroke:
+  Argument type mismatch: actual type is 'Long', but 'Color' was expected.
+
+constructor(width: Dp, brush: Brush): BorderStroke:
+  Argument type mismatch: actual type is 'Long', but 'Brush' was expected.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:170:25 @Composable invocations can only happen from the context of a @Composable function
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:175:49 Unresolved reference 'Alignment'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:181:38 Unresolved reference 'background' on receiver of type 'Modifier'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:185:41 Unresolved reference 'MaterialTheme'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:185:77 Cannot infer type for type parameter 'K'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:185:77 Cannot infer type for type parameter 'V'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:185:77 This declaration needs opt-in. Its usage must be marked with '@kotlin.ExperimentalStdlibApi' or '@OptIn(kotlin.ExperimentalStdlibApi::class)'
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:186:45 Unresolved reference 'Color'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:190:69 Unresolved reference 'overflow'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:190:77 Syntax error: Expecting an element.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:190:90 Syntax error: Expecting an element.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:190:99 Syntax error: Expecting an element.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:193:67 Unresolved reference 'roundToInt' on receiver of type 'Float'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:194:41 Unresolved reference 'MaterialTheme'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:194:77 Cannot infer type for type parameter 'K'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:194:77 Cannot infer type for type parameter 'V'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:194:77 This declaration needs opt-in. Its usage must be marked with '@kotlin.ExperimentalStdlibApi' or '@OptIn(kotlin.ExperimentalStdlibApi::class)'
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:195:45 Unresolved reference 'Color'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:195:57 Cannot infer type for type parameter 'K'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:195:57 Cannot infer type for type parameter 'V'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:195:57 This declaration needs opt-in. Its usage must be marked with '@kotlin.ExperimentalStdlibApi' or '@OptIn(kotlin.ExperimentalStdlibApi::class)'
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:200:21 Syntax error: Expecting an element.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:204:17 Unresolved reference 'MultimodalAudioMeterBar'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:209:29 Unresolved reference 'MaterialTheme'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:209:65 Cannot infer type for type parameter 'K'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:209:65 Cannot infer type for type parameter 'V'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:209:65 This declaration needs opt-in. Its usage must be marked with '@kotlin.ExperimentalStdlibApi' or '@OptIn(kotlin.ExperimentalStdlibApi::class)'
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:209:78 Unresolved reference 'Color'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:209:90 Cannot infer type for type parameter 'K'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:209:90 Cannot infer type for type parameter 'V'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:209:90 This declaration needs opt-in. Its usage must be marked with '@kotlin.ExperimentalStdlibApi' or '@OptIn(kotlin.ExperimentalStdlibApi::class)'
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:213:9 Syntax error: Expecting an element.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:214:6 Syntax error: Expecting ')'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:215:2 Syntax error: Expecting ','.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:221:5 Anonymous functions with names are prohibited.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:227:59 Unresolved reference 'Color'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:228:53 Unresolved reference 'Color'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:229:59 Unresolved reference 'Color'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:230:37 Unresolved reference 'Color'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:230:55 Cannot infer type for type parameter 'K'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:230:55 Cannot infer type for type parameter 'V'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:230:55 This declaration needs opt-in. Its usage must be marked with '@kotlin.ExperimentalStdlibApi' or '@OptIn(kotlin.ExperimentalStdlibApi::class)'
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:238:29 Unresolved reference 'Alignment'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:244:18 Unresolved reference 'background' on receiver of type 'Modifier'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:251:23 Unresolved reference 'RoundedCornerShape'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:252:18 Unresolved reference 'background' on receiver of type 'Modifier'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:252:49 Unresolved reference 'Color'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:252:67 Cannot infer type for type parameter 'K'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:252:67 Cannot infer type for type parameter 'V'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:252:67 This declaration needs opt-in. Its usage must be marked with '@kotlin.ExperimentalStdlibApi' or '@OptIn(kotlin.ExperimentalStdlibApi::class)'
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:258:27 Unresolved reference 'RoundedCornerShape'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:259:22 Unresolved reference 'background' on receiver of type 'Modifier'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:267:93 Unresolved reference 'roundToInt' on receiver of type 'Float'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:268:69 Unresolved reference 'roundToInt' on receiver of type 'Float'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:274:21 Unresolved reference 'MaterialTheme'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:274:57 Cannot infer type for type parameter 'K'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:274:57 Cannot infer type for type parameter 'V'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:274:57 This declaration needs opt-in. Its usage must be marked with '@kotlin.ExperimentalStdlibApi' or '@OptIn(kotlin.ExperimentalStdlibApi::class)'
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:275:45 Unresolved reference 'Color'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:275:63 Cannot infer type for type parameter 'K'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:275:63 Cannot infer type for type parameter 'V'. Specify it explicitly.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:275:63 This declaration needs opt-in. Its usage must be marked with '@kotlin.ExperimentalStdlibApi' or '@OptIn(kotlin.ExperimentalStdlibApi::class)'
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:279:49 Unresolved reference 'overflow'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:279:57 Syntax error: Expecting an element.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:279:70 Syntax error: Expecting an element.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:279:79 Syntax error: Expecting an element.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:282:2 Syntax error: Expecting ','.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:284:1 Too many arguments for 'fun Column(modifier: Modifier = ..., verticalArrangement: Arrangement.Vertical = ..., horizontalAlignment: Alignment.Horizontal = ..., content: ComposableFunction1<ColumnScope, Unit>): Unit'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:285:5 Anonymous functions with names are prohibited.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:304:29 Unresolved reference 'fillMaxSize' on receiver of type 'Modifier'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:305:26 Unresolved reference 'MaterialTheme'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:306:24 Unresolved reference 'MaterialTheme'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:317:17 Unresolved reference 'PrimaryTabRow'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:319:25 Unresolved reference 'Tab'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:319:98 @Composable invocations can only happen from the context of a @Composable function
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:330:9 No parameter with name 'materialArea' found.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:332:32 @Composable invocations can only happen from the context of a @Composable function
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:338:34 Unresolved reference 'rememberAnimatableFloat'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:340:33 Unresolved reference 'spring'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:340:42 Unresolved reference 'dampingRatio'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:340:84 Unresolved reference 'spring'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:345:36 @Composable invocations can only happen from the context of a @Composable function
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:345:65 Argument type mismatch: actual type is 'HudLayerVisibility', but 'Int' was expected.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:348:13 @Composable invocations can only happen from the context of a @Composable function
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:349:34 Unresolved reference 'unifiedHudState' on receiver of type 'HostUiState'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:350:53 Assignment type mismatch: actual type is 'HudLayerVisibility', but 'Int' was expected.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:352:28 Unresolved reference 'MAX_WIDTH'.
+e: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:370:2 Syntax error: Expecting ')'.
+
+[Incubating] Problems report is available at: file:///E:/Workspaces/ReMoni/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':androidApp:compileDebugKotlin' (registered by plugin 'com.android.internal.application').
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
+   > Kotlin compiler: UNRESOLVED_IMPORT
+       Kotlin compiler error
+         Unresolved reference 'FillViewport'.
+         Location: E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/HostControlCenterScreen.kt:5
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+46 actionable tasks: 3 executed, 43 up-to-date
+Configuration cache entry reused.

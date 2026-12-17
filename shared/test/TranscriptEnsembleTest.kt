@@ -37,7 +37,7 @@ class TranscriptEnsembleTest {
         assertEquals(AudioDsp.SILENCE_DB, emptyGate.originalRmsDb)
         assertEquals(0f, emptyGate.trimmedSeconds)
 
-        val silence = ShortArray(16_000 * 4) { 0 }
+        val silence = ShortArray(16_000 * 4)
         val silentGate = AudioSpeechGate.analyzeAndTrim(silence, 16_000, trimSilence = true)
         assertFalse(silentGate.hasSpeechOrSound)
         assertEquals(AudioDsp.SILENCE_DB, silentGate.originalRmsDb)
@@ -48,7 +48,7 @@ class TranscriptEnsembleTest {
     fun speechGateRejectsSubGateNoiseFloor() {
         // Amplitude 5 out of 32768 => ~-79 dBFS, well below QUIET_SPEECH_GATE_DB (-68 dBFS)
         val tinyNoise = ShortArray(16_000 * 3) { idx ->
-            (sin(2.0 * PI * 300.0 * idx / 16_000.0) * 5.0).toInt().toShort()
+            (sin((2.0 * PI * 300.0 * idx) / 16_000.0) * 5.0).toInt().toShort()
         }
         val gated = AudioSpeechGate.analyzeAndTrim(tinyNoise, 16_000, trimSilence = true)
         assertFalse(gated.hasSpeechOrSound, "Sub-gate -79 dBFS noise should be rejected, rms=${gated.originalRmsDb}")
@@ -60,7 +60,7 @@ class TranscriptEnsembleTest {
         // Steady room fan static + 60 Hz hum around -53 dBFS (zero speech modulation)
         val rng = Random(99)
         val steadyFan = ShortArray(sr * 4) { idx ->
-            val hum = sin(2.0 * PI * 60.0 * idx / sr) * 45.0
+            val hum = sin((2.0 * PI * 60.0 * idx) / sr) * 45.0
             val staticNoise = (rng.nextDouble() * 2.0 - 1.0) * 110.0
             (hum + staticNoise).roundToInt().toShort()
         }
@@ -470,8 +470,8 @@ class TranscriptEnsembleTest {
     @Test
     fun consensusVotingTwoEngineTieBreaksByDiarizationThenPreferredOrder() {
         val withSpeaker = listOf(
-            ProviderTranscriptResult(TranscriberProviderId.FREE_LLM_API, true, "turn on the flashlight", 600L),
-            ProviderTranscriptResult(TranscriberProviderId.NVIDIA, true, "Speaker 1: turn on the flashlight", 900L),
+            ProviderTranscriptResult(TranscriberProviderId.FREE_LLM_API, ok = true, text = "turn on the flashlight", latencyMs = 600L),
+            ProviderTranscriptResult(TranscriberProviderId.NVIDIA, ok = true, text = "Speaker 1: turn on the flashlight", latencyMs = 900L),
         )
         val res1 = TranscriptConsensus.resolveByVoting(
             results = withSpeaker,
@@ -483,8 +483,8 @@ class TranscriptEnsembleTest {
         assertEquals(100, res1.agreementPercent)
 
         val plainTie = listOf(
-            ProviderTranscriptResult(TranscriberProviderId.FREE_LLM_API, true, "turn on the flashlight", 600L),
-            ProviderTranscriptResult(TranscriberProviderId.NVIDIA, true, "turn on the flashlight", 900L),
+            ProviderTranscriptResult(TranscriberProviderId.FREE_LLM_API, ok = true, text = "turn on the flashlight", latencyMs = 600L),
+            ProviderTranscriptResult(TranscriberProviderId.NVIDIA, ok = true, text = "turn on the flashlight", latencyMs = 900L),
         )
         val res2 = TranscriptConsensus.resolveByVoting(
             results = plainTie,
@@ -974,7 +974,7 @@ class TranscriptEnsembleTest {
             TranscriberProviderId.fromNameOrNull("muse_ai"),
         )
         assertEquals("muse-voice-transcribe-1.0", TranscriberProviderId.MUSE_AI.defaultModel)
-        assertEquals("https://api.meta.ai/v1", TranscriberProviderId.MUSE_AI.defaultBaseUrl)
+        assertEquals(expected = "https://api.meta.ai/v1", actual = TranscriberProviderId.MUSE_AI.defaultBaseUrl)
         assertEquals(
             "gemini-3.5-transcribe",
             TranscriberProviderId.GOOGLE_GEMINI.presetModels.first(),
@@ -1144,7 +1144,7 @@ class TranscriptEnsembleTest {
         )
         assertTrue(
             cricketGate.cricketsDetected,
-            "Expected cricketsDetected=true on cricket-only clip"
+            "Expected cricketsDetected=true on cricket-only clip",
         )
 
         // Quiet distant speech from another room mixed with loud 5.8 kHz crickets must pass gate
@@ -1166,7 +1166,7 @@ class TranscriptEnsembleTest {
         )
         assertTrue(
             mixedGate.cricketsDetected,
-            "Expected cricketsDetected=true on voice+crickets clip"
+            "Expected cricketsDetected=true on voice+crickets clip",
         )
         assertTrue(
             mixedGate.speechBandRmsDb < -26f,
@@ -1362,5 +1362,45 @@ class TranscriptEnsembleTest {
             languageMode = TranscriptLanguageMode.BENGALI_ONLY,
         )
         assertEquals("আমরা কাল সকালে বাজারে যাব", cleaned.text)
+    }
+
+    @Test
+    fun cleanerRejectsSpacedSyllableStuttersPhoneticParenEchoesAndAutomatedClock() {
+        val spacedStutter = TranscriptCleaner.clean(
+            rawText = "Speaker 2: দুঃ দুঃ দুঃ দু",
+            clipRmsDb = -26f,
+            languageMode = TranscriptLanguageMode.BENGALI_ONLY,
+        )
+        assertTrue(spacedStutter.isNoSpeech, "Spaced open-syllable stutter should be rejected")
+
+        val phoneticParenEcho = TranscriptCleaner.clean(
+            rawText = "Speaker 1: কি কি কি (ki ki ki)",
+            clipRmsDb = -26f,
+            languageMode = TranscriptLanguageMode.BENGALI_ONLY,
+        )
+        assertTrue(phoneticParenEcho.isNoSpeech, "Phonetic Romanized repeat in parens should be rejected")
+
+        val talkingClock = TranscriptCleaner.clean(
+            rawText = "The time is eleven o'clock PM.",
+            clipRmsDb = -24f,
+            languageMode = TranscriptLanguageMode.BENGALI_ONLY,
+        )
+        assertTrue(talkingClock.isNoSpeech, "English talking-clock broadcast must not pass BENGALI_ONLY cleaner")
+        assertEquals(
+            com.shamim.remotemonitor.analysis.TranscriptQualityFlag.SUSPECTED_FALLBACK,
+            com.shamim.remotemonitor.analysis.TranscriptQualityClassifier.classify(
+                text = "The time is twelve o'clock, Ana.",
+                languageMode = TranscriptLanguageMode.ENGLISH,
+            ),
+        )
+
+        val (bn, en) = TranscriptCleaner.splitBilingualDisplay(
+            "Sound: footsteps\nSpeaker 1: রুমে কোথায় আছে? (Where is it in the room?)\nSpeaker 2: হ্যাঁ, এসেছে। (Yes, he has come.)",
+        )
+        assertEquals("Speaker 1: রুমে কোথায় আছে?\nSpeaker 2: হ্যাঁ, এসেছে।", bn)
+        assertEquals("Speaker 1: Where is it in the room?\nSpeaker 2: Yes, he has come.", en)
+
+        val sysPrompt = TranscriptConsensus.buildAudioSystemPrompt(TranscriptLanguageMode.BENGALI_ONLY)
+        assertFalse(sysPrompt.contains("e.g., door knock"), "System prompt must not seed door knock echo examples")
     }
 }

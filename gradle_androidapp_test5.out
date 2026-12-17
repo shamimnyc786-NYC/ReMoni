@@ -1,0 +1,19 @@
+Starting a Gradle Daemon, 1 busy and 6 stopped Daemons could not be reused, use --status for details
+Reusing configuration cache.
+> Task :acquireWorkspaceBuildLock FAILED
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':acquireWorkspaceBuildLock' (registered in build file 'build.gradle.kts').
+> Another Gradle build is using this ReMoni checkout. Retry after it finishes.
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 15s
+1 actionable task: 1 executed
+Configuration cache entry reused.

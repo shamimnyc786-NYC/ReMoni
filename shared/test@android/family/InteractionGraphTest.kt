@@ -91,7 +91,7 @@ class InteractionGraphTest {
                 transcriptText = "Mom took her morning medicine",
             ),
         )
-        assertTrue(repo.setInteractionCorroborated(started.interactionId, true))
+        assertTrue(repo.setInteractionCorroborated(started.interactionId, corroborated = true))
         val finished = repo.getInteraction(started.interactionId)
         assertNotNull(finished)
         assertEquals("Evening chat", finished.summaryText)
@@ -169,12 +169,12 @@ class InteractionGraphTest {
             ),
             cells,
         )
-        assertTrue(repo.interactionMatrix(day1 + dayMs, day1 + 2 * dayMs).isEmpty())
+        assertTrue(repo.interactionMatrix(day1 + dayMs, day1 + (2 * dayMs)).isEmpty())
     }
 
     @Test
     fun ttlPruning_clearsLinksKeepsMetadata() = runBlocking {
-        val now = TEST_BASE_MS + 30 * FamilyInteractionRepository.DAY_MS
+        val now = TEST_BASE_MS + (30 * FamilyInteractionRepository.DAY_MS)
         val old = repo.startInteraction(
             roomId = "shop",
             forensicSegmentId = "seg-old",
@@ -230,10 +230,10 @@ class InteractionGraphTest {
     @Test
     fun onTranscriptSaved_triggeredOnFinishAndApply() = runBlocking {
         var callbackCalled = false
-        var lastTs: Long = 0L
+        var lastTs = 0L
         var lastRoom: String? = null
-        var lastSummary: String = ""
-        var lastTranscript: String = ""
+        var lastSummary = ""
+        var lastTranscript = ""
 
         repo.onTranscriptSaved = { tsMs, roomId, summary, transcript ->
             callbackCalled = true
@@ -271,15 +271,21 @@ class InteractionGraphTest {
         repo.applyRemoteInteraction(syncInteraction)
 
         assertTrue(callbackCalled)
+        assertEquals(2000L, lastTs)
         assertEquals("bedroom", lastRoom)
         assertEquals("Remote summary", lastSummary)
         assertEquals("Remote transcript", lastTranscript)
+
+        // Metadata-only remote sync with unchanged transcript text must not re-fire digest callback
+        callbackCalled = false
+        repo.applyRemoteInteraction(syncInteraction.copy(updatedAtMs = 4000L))
+        assertTrue(!callbackCalled)
     }
 
     @Test
     fun boundedHistoryPruningAndPresenceSessionFkGuardEnforced() = runBlocking {
         // 1. Remote presence session for non-existent member must return false instead of throwing FK violation
-        val orphanSession = com.shamim.remotemonitor.family.SyncPresenceSession(
+        val orphanSession = SyncPresenceSession(
             sessionId = "sess-orphan",
             memberId = "missing-member-id",
             roomId = "bedroom",
@@ -288,7 +294,7 @@ class InteractionGraphTest {
             exitedAtMs = 2_000L,
             updatedAtMs = 2_000L,
         )
-        assertEquals(false, repo.applyRemotePresenceSession(orphanSession))
+        assertEquals(expected = false, actual = repo.applyRemotePresenceSession(orphanSession))
 
         // 2. Bounded interaction retention prunes oldest interactions + FTS entries cleanly
         for (idx in 1..6) {

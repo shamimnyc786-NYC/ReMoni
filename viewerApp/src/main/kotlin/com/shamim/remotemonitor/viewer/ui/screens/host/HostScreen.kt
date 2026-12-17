@@ -252,14 +252,7 @@ fun HostScreen(
             (!state.connectedAddress.startsWith("localhost")) &&
             (!state.connectedAddress.startsWith("127."))
 
-    // Failover banner visibility & real progress - only show when disconnected/reconnecting, or when LAN fallback is actually engaged.
-    val failoverProgress = when {
-        state.isReconnecting -> 0.72f
-        state.connectionStatus == ConnectionStatus.CONNECTING -> 0.54f
-        !isConnected -> 0.35f
-        isLanFallbackEngaged -> 0.84f
-        else -> 0.72f
-    }
+    // Show only when disconnected/reconnecting, or when LAN fallback is actually engaged.
     val showFailoverBanner = (state.isReconnecting || !isConnected || isLanFallbackEngaged) &&
             (!hostIpOnly.startsWith("100.") || isLanFallbackEngaged)
 
@@ -361,10 +354,9 @@ fun HostScreen(
                 AnimatedVisibility(visible = showFailoverBanner) {
                     TailscaleFailoverBanner(
                         hostIp = hostIpOnly,
-                        progress = failoverProgress,
+                        isAttempting = state.isReconnecting || state.connectionStatus == ConnectionStatus.CONNECTING,
                         reconnectingNote = state.reconnectingNote,
                         isReconnecting = state.isReconnecting || !isConnected,
-                        onForceLan = onForceLan,
                     )
                 }
             }
@@ -465,14 +457,12 @@ fun HostScreen(
 @Composable
 private fun TailscaleFailoverBanner(
     hostIp: String,
-    progress: Float,
+    isAttempting: Boolean,
     reconnectingNote: String,
     isReconnecting: Boolean,
-    onForceLan: () -> Unit,
 ) {
     val ext = KonnectedThemeTokens.colors
-    val percentInt = (progress * 100f).toInt().coerceIn(5, 100)
-    val routeLine = "Tailscale ${hostIp.ifBlank { "android-device" }} -> LAN Fallback"
+    val routeLine = if (isReconnecting) "Waiting for host $hostIp" else "Connected over $hostIp"
 
     Surface(
         modifier = Modifier
@@ -508,7 +498,7 @@ private fun TailscaleFailoverBanner(
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = if (isReconnecting) "Active Network Failover" else "Tailscale -> LAN Failover Ready",
+                            text = if (isReconnecting) "Host disconnected" else "Connected without Tailscale",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = ext.failoverText,
@@ -522,46 +512,18 @@ private fun TailscaleFailoverBanner(
                         )
                     }
                 }
-                Text(
-                    text = "$percentInt%",
-                    style = MonoSmStyle,
-                    fontWeight = FontWeight.Bold,
-                    color = ext.failoverText,
-                )
             }
 
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(CircleShape),
-                color = ext.failoverProgress,
-                trackColor = ext.dockSurface.copy(alpha = 0.4f),
-                strokeCap = StrokeCap.Round,
-            ) {}
-
-            Button(
-                onClick = onForceLan,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp),
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ext.tealCta,
-                    contentColor = ext.onTealCta,
-                ),
-            ) {
-                Icon(
-                    imageVector = KonnectedIcons.Lan,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Force LAN",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
+            // Only animate while an attempt is actually running; there is no real percentage to show.
+            if (isAttempting) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(CircleShape),
+                    color = ext.failoverProgress,
+                    trackColor = ext.dockSurface.copy(alpha = 0.4f),
+                    strokeCap = StrokeCap.Round,
                 )
             }
         }
@@ -613,6 +575,7 @@ private fun FeaturedLivePreviewCard(
                                 frameWidth = frameWidth,
                                 frameHeight = frameHeight,
                                 summary = motionSummary,
+                                hostHealthTelemetry = state.hostHealthTelemetry,
                                 labelCounterRotationDegrees = -state.cameraRotationDeg.toFloat(),
                                 modifier = Modifier.fillMaxSize(),
                             )

@@ -158,18 +158,18 @@ Write-WatchdogLog 'diagnostic-start' 'RUNNING' 'Beginning bounded RemoteMonitor 
 
 $ports=@{
     jarvis=(Test-TcpPort '127.0.0.1' 8771)
-    magnitude=(Test-TcpPort '127.0.0.1' 10100)
     freellm=(Test-TcpPort '127.0.0.1' 3001)
     telemetry=(Test-TcpPort '127.0.0.1' 8772)
     retired31415=(Test-TcpPort '127.0.0.1' 31415)
     retired11434=(Test-TcpPort '127.0.0.1' 11434)
     retired1339=(Test-TcpPort '127.0.0.1' 1339)
     retired8773=(Test-TcpPort '127.0.0.1' 8773)
+    retired10100=(Test-TcpPort '127.0.0.1' 10100)
 }
-foreach($key in @('jarvis','magnitude','freellm','telemetry')) {
+foreach($key in @('jarvis','freellm','telemetry')) {
     Write-WatchdogLog "port-$key" $(if($ports[$key]){'PASS'}else{'FAIL'}) $(if($ports[$key]){'listening'}else{'closed'})
 }
-foreach($rp in @(@('31415','retired31415'), @('11434','retired11434'), @('1339','retired1339'), @('8773','retired8773'))) {
+foreach($rp in @(@('31415','retired31415'), @('11434','retired11434'), @('1339','retired1339'), @('8773','retired8773'), @('10100','retired10100'))) {
     if($ports[$rp[1]]) { Write-WatchdogLog "port-$($rp[0])" 'P0' 'Retired port unexpectedly has a listener' }
     else { Write-WatchdogLog "port-$($rp[0])" 'PASS' 'retired port remains closed' }
 }

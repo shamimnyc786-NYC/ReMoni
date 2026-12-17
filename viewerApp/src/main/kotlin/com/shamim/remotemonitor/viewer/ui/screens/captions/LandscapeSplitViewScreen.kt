@@ -181,6 +181,7 @@ fun LandscapeSplitViewScreen(
                             frameWidth = frameWidth,
                             frameHeight = frameHeight,
                             summary = motionSummary,
+                            hostHealthTelemetry = state.hostHealthTelemetry,
                             labelCounterRotationDegrees = -state.cameraRotationDeg.toFloat(),
                             onRegionClick = { region ->
                                 if (region.kind.equals("face", ignoreCase = true) && onLabelFace != null) {

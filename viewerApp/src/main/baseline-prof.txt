@@ -1,0 +1,32 @@
+# Baseline profile for KonnectedMilon (viewerApp)
+# This file lists the classes and methods that should be kept during R8 shrinking
+# to ensure baseline performance characteristics are maintained.
+
+# Activity and Entry Points
+com.shamim.remotemonitor.viewer.MainActivity
+com.shamim.remotemonitor.viewer.ui.screens.dashboard.ViewerDashboardScreen.*(onStart, onStop)
+com.shamim.remotemonitor.viewer.ui.screens.camera.LiveCameraControlsScreen.*(onStart, onStop)
+com.shamim.remotemonitor.viewer.ui.screens.host.HostScreen.*(onStart, onStop)
+
+# Camera and H.264 decoding
+com.shamim.remotemonitor.viewer.H264HardwareDecoder.*(init, decodeFrame, release)
+com.shamim.remotemonitor.viewer.H264IngressQueue.*(onDequeued, addFrame, close)
+com.shamim.remotemonitor.viewer.MultiProviderTranscriber.*(start, stop, getTranscript)
+
+# Networking and protocols
+com.shamim.remotemonitor.viewer.ViewerClient.*(connect, disconnect, sendFrame, close)
+com.shamim.remotemonitor.network.WireCodec.*(decodeForensicChunk, isValidSegmentId, *)
+
+# Widget and system UI
+com.shamim.remotemonitor.viewer.widget.KonnectedStatusWidget.*(onBind, onUpdate)
+com.shamim.remotemonitor.viewer.ViewerWatchdogService.*(onStartCommand, onDestroy)
+
+# ViewModel and UI composition
+com.shamim.remotemonitor.viewer.viewmodel.ViewerViewModel.*(init, getStateFlow, onCleared)
+com.shamim.remotemonitor.composition.*(*, onStart, onStop, onDestroy)
+
+# Shared protocol and utilities
+com.shamim.remotemonitor.BuildConfig.*(*)
+com.shamim.remotemonitor.R.*(*)
+com.shamim.remotemonitor.shared.protocol.WireMessage.*(*)
+com.shamim.remotemonitor.shared.protocol.WireCodec.*(Companion.forName, values)

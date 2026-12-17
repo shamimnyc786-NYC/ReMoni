@@ -137,14 +137,15 @@ android {
         targetSdk = providers.gradleProperty("sdk.targetSdk").get().toInt()
         versionCode = 1
         versionName = "1.0"
-        ndk {
-            // x86_64 keeps native libs on the widget emulator (sdk_gphone64_x86_64) while arm64-v8a targets 64-bit physical devices.
-            abiFilters.clear()
-            if (project.hasProperty("hostArm64Only")) {
-                abiFilters += "arm64-v8a"
-            } else {
-                abiFilters += listOf("arm64-v8a", "x86_64")
-            }
+        ndk {
+            // Device builds ship arm64-v8a only (A56 / S22U). x86_64 is emulator-only and is
+            // included when -Pemulator is passed, keeping sideloaded APKs small.
+            abiFilters.clear()
+            if (project.hasProperty("emulator")) {
+                abiFilters += listOf("arm64-v8a", "x86_64")
+            } else {
+                abiFilters += "arm64-v8a"
+            }
         }
     }
 
@@ -177,16 +178,22 @@ android {
         }
     }
 
-    buildTypes {
-        release {
-            buildConfigField("String", "FREE_LLM_API_TOKEN", "\"\"")
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro",
-            )
-        }
+    buildTypes {
+        release {
+            buildConfigField("String", "FREE_LLM_API_TOKEN", "\"\"")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
+    }
+
+    bundle {
+        language { enableSplit = true }
+        density { enableSplit = true }
+        abi { enableSplit = true }
     }
 }
 

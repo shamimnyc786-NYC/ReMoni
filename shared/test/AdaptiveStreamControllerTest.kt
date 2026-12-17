@@ -26,18 +26,18 @@ class AdaptiveStreamControllerTest {
     fun defaultProfilesStartAtHdHevcTargetsNeverCif8Fps() {
         val med = AdaptiveStreamController.defaultProfile(StreamQuality.MEDIUM)
         assertEquals(1280, med.cameraMaxWidth)
-        assertTrue(med.h264Fps in 24..30, "Expected MED startup FPS in 24..30, got ${med.h264Fps}")
+        assertTrue(med.h264Fps in 20..30, "Expected MED startup FPS in 20..30, got ${med.h264Fps}")
         assertTrue(
-            med.h264BitrateBps in 3_000_000..6_000_000,
-            "Expected MED bitrate in 3.0..6.0Mbps, got ${med.h264BitrateBps}"
+            med.h264BitrateBps in 2_000_000..4_000_000,
+            "Expected MED bitrate in 2.0..4.0Mbps, got ${med.h264BitrateBps}"
         )
 
         val low = AdaptiveStreamController.defaultProfile(StreamQuality.LOW)
-        assertEquals(960, low.cameraMaxWidth)
-        assertTrue(low.h264Fps in 24..30, "Expected LOW startup FPS in 24..30, got ${low.h264Fps}")
+        assertEquals(720, low.cameraMaxWidth)
+        assertTrue(low.h264Fps in 15..22, "Expected LOW startup FPS in 15..22, got ${low.h264Fps}")
         assertTrue(
-            low.h264BitrateBps in 1_500_000..3_500_000,
-            "Expected LOW bitrate in 1.5..3.5Mbps, got ${low.h264BitrateBps}"
+            low.h264BitrateBps in 700_000..1_500_000,
+            "Expected LOW bitrate in 0.7..1.5Mbps, got ${low.h264BitrateBps}"
         )
 
         val high = AdaptiveStreamController.defaultProfile(StreamQuality.HIGH)
@@ -47,8 +47,8 @@ class AdaptiveStreamControllerTest {
             "Expected HIGH startup FPS in 24..30, got ${high.h264Fps}"
         )
         assertTrue(
-            high.h264BitrateBps in 6_000_000..10_000_000,
-            "Expected HIGH bitrate in 6.0..10.0Mbps, got ${high.h264BitrateBps}"
+            high.h264BitrateBps in 4_000_000..8_000_000,
+            "Expected HIGH bitrate in 4.0..8.0Mbps, got ${high.h264BitrateBps}"
         )
     }
 
@@ -69,7 +69,7 @@ class AdaptiveStreamControllerTest {
         )
         assertEquals(StreamQuality.HIGH, nominal.effectiveQuality)
         assertEquals(30, nominal.h264Fps)
-        assertEquals(8_500_000, nominal.h264BitrateBps)
+        assertEquals(5_000_000, nominal.h264BitrateBps)
         assertFalse(nominal.skipHeavyVisionPasses)
 
         // Sudden RTT spike + dropped frames -> immediate downgrade to severe congestion.

@@ -46,7 +46,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.shamim.remotemonitor.host.HostUiState
-import com.shamim.remotemonitor.protocol.ActivityLogEntry
 import com.shamim.remotemonitor.protocol.StreamQuality
 import com.shamim.remotemonitor.protocol.VideoCodecMode
 import com.shamim.remotemonitor.ui.formatLocalTime
@@ -94,7 +93,7 @@ fun HostAgentDashboardScreen(
     val batteryPct = tel?.batteryPercent
     val batteryTempC = tel?.batteryTempC
     val isCharging = tel?.isCharging == true
-    val fpsEstimate = if (state.cameraStreaming && state.streamQuality.cameraIntervalMs > 0L) {
+    val fpsEstimate = if (state.cameraStreaming && (state.streamQuality.cameraIntervalMs > 0L)) {
         String.format(Locale.US, "%.0f fps", 1000f / state.streamQuality.cameraIntervalMs.toFloat())
     } else {
         "IDLE"
@@ -173,7 +172,7 @@ fun HostAgentDashboardScreen(
                                 Row(
                                     modifier = Modifier.padding(
                                         horizontal = 10.dp,
-                                        vertical = 4.dp
+                                        vertical = 4.dp,
                                     ),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -247,8 +246,8 @@ fun HostAgentDashboardScreen(
                                 "--°C"
                             },
                             detail = if (state.survivalProfileActive) "Survival Active" else state.adaptiveStreamSummary,
-                            accent = if ((batteryTempC
-                                    ?: 0f) >= 40f || state.survivalProfileActive
+                            accent = if (((batteryTempC
+                                    ?: 0f) >= 40f) || state.survivalProfileActive
                             ) {
                                 MaterialTheme.colorScheme.tacticalWarning
                             } else {
@@ -331,7 +330,7 @@ fun HostAgentDashboardScreen(
                             color = MaterialTheme.colorScheme.tacticalTerminal,
                             border = BorderStroke(
                                 1.dp,
-                                MaterialTheme.colorScheme.tacticalBorder.copy(alpha = 0.7f)
+                                MaterialTheme.colorScheme.tacticalBorder.copy(alpha = 0.7f),
                             ),
                         ) {
                             Column(
@@ -533,13 +532,13 @@ private fun PreviewHostAgentDashboardScreen() {
                 cameraStreaming = true,
                 audioStreaming = false,
                 screenStreaming = false,
-                forensicArchive = com.shamim.remotemonitor.host.ForensicArchiveStats(),
+                
                 videoCodecMode = VideoCodecMode.H264,
                 streamQuality = StreamQuality.HIGH,
                 latestTelemetry = null,
                 survivalProfileActive = false,
                 adaptiveStreamSummary = "Nominal",
-                logs = emptyList<ActivityLogEntry>(),
+                logs = emptyList(),
                 activeCameraLabel = "Back Camera",
                 cameraLens = com.shamim.remotemonitor.protocol.CameraLens.BACK,
                 motionDetected = false,

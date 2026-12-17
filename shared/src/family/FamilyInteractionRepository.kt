@@ -1781,10 +1781,16 @@ class FamilyInteractionRepository(
             }
             val summaryText = interaction.summaryText
             val transcriptText = interaction.transcriptText
-            if (transcriptText.isNotBlank() || summaryText.isNotBlank()) {
-                val nowMs = clock()
+            val textChanged = local == null ||
+                local.transcriptText != transcriptText ||
+                local.summaryText != summaryText
+            if (textChanged && (transcriptText.isNotBlank() || summaryText.isNotBlank())) {
+                val eventTsMs = interaction.endedAtMs?.takeIf { it > 0L }
+                    ?: interaction.startedAtMs.takeIf { it > 0L }
+                    ?: interaction.updatedAtMs.takeIf { it > 0L }
+                    ?: clock()
                 val roomId = interaction.roomId
-                onTranscriptSaved?.invoke(nowMs, roomId, summaryText, transcriptText)
+                onTranscriptSaved?.invoke(eventTsMs, roomId, summaryText, transcriptText)
             }
             true
         }

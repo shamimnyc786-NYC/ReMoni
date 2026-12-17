@@ -209,7 +209,6 @@ data class DiagnosticSnapshot(
     val thermalAndBatterySummary: String,
     val backpressureSummary: String,
     val presenceAndAcousticSummary: String,
-    val forensicSummary: String,
     val securitySummary: String,
     val rttStats: HeartbeatRttStats?,
     val watchdogRecoveries: Int,
@@ -226,7 +225,6 @@ data class DiagnosticSnapshot(
         appendField("thermalAndBattery", thermalAndBatterySummary); append(',')
         appendField("backpressure", backpressureSummary); append(',')
         appendField("presenceAndAcoustic", presenceAndAcousticSummary); append(',')
-        appendField("forensic", forensicSummary); append(',')
         appendField("security", securitySummary); append(',')
         append("\"watchdogRecoveries\":").append(watchdogRecoveries).append(',')
         append("\"rtt\":")
@@ -267,7 +265,6 @@ data class DiagnosticSnapshot(
         appendLine("Thermal/Battery  : $thermalAndBatterySummary")
         appendLine("Backpressure     : $backpressureSummary")
         appendLine("Presence/Audio   : $presenceAndAcousticSummary")
-        appendLine("Forensic Sync    : $forensicSummary")
         appendLine("Security         : $securitySummary")
         appendLine("Watchdog Recov.  : $watchdogRecoveries")
         if (rttStats != null) {

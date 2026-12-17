@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "shamimstack": {
+      "command": "E:\\Workspaces\\ShamimStack\\.venv\\Scripts\\python.exe",
+      "args": [
+        "E:\\Workspaces\\ShamimStack\\mcp\\shamimstack_mcp.py"
+      ],
+      "env": {
+        "FREELLMAPI_BASE_URL": "http://127.0.0.1:3001/v1"
+      }
+    }
+  }
+}

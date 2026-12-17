@@ -476,10 +476,10 @@ enum class StreamQuality(
 ) {
     LOW(
         label = "Low",
-        cameraMaxWidth = 960,
+        cameraMaxWidth = 720,
         screenMaxWidth = 540,
-        jpegQuality = 65,
-        cameraIntervalMs = 42L,
+        jpegQuality = 72,
+        cameraIntervalMs = 55L,
         screenIntervalMs = 220L,
     ),
     MEDIUM(
@@ -487,14 +487,14 @@ enum class StreamQuality(
         cameraMaxWidth = 1280,
         screenMaxWidth = 720,
         jpegQuality = 75,
-        cameraIntervalMs = 33L,
+        cameraIntervalMs = 42L,
         screenIntervalMs = 150L,
     ),
     HIGH(
         label = "High",
         cameraMaxWidth = 1920,
         screenMaxWidth = 960,
-        jpegQuality = 85,
+        jpegQuality = 82,
         cameraIntervalMs = 33L,
         screenIntervalMs = 100L,
     ),

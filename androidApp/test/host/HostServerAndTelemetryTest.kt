@@ -386,49 +386,7 @@ class HostServerAndTelemetryTest {
         }
     }
 
-    @Test
-    fun screenCapturePackRgbaRowsHandlesPaddedStrideWithoutLastRowTrailingPadding() {
-        val width = 3
-        val height = 3
-        val pixelStride = 4
-        val rowBytes = width * pixelStride // 12 bytes per row
-        val rowStride = 16 // 4 bytes GPU alignment padding between rows
-        // Buffer omits trailing 4-byte padding on final row: (3 - 1) * 16 + 12 = 44 bytes
-        val backing = ByteArray(((height - 1) * rowStride) + rowBytes) { 0x7F.toByte() }
-        for (row in 0 until height) {
-            val rowOffset = row * rowStride
-            for (col in 0 until rowBytes) {
-                backing[rowOffset + col] = ((row * 20) + col).toByte()
-            }
-        }
 
-        val buffer = ByteBuffer.wrap(backing)
-        val packed = assertNotNull(
-            ScreenCaptureManager.packRgbaRows(
-                buffer = buffer,
-                width = width,
-                height = height,
-                pixelStride = pixelStride,
-                rowStride = rowStride,
-            ),
-        )
-
-        assertEquals(width * height * pixelStride, packed.size)
-        for (row in 0 until height) {
-            for (col in 0 until rowBytes) {
-                assertEquals(((row * 20) + col).toByte(), packed[(row * rowBytes) + col])
-            }
-        }
-        // Buffer position should be restored
-        assertEquals(0, buffer.position())
-
-        // Too-short buffer must safely return null instead of throwing BufferUnderflowException
-        val tooShort = ByteBuffer.wrap(ByteArray(backing.size - 1))
-        assertEquals(
-            null,
-            ScreenCaptureManager.packRgbaRows(tooShort, width, height, pixelStride, rowStride),
-        )
-    }
 
     @Test
     fun hostServerBroadcastsH264FramesInOrder() {

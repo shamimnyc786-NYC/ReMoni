@@ -40,7 +40,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.shamim.remotemonitor.host.HostUiState
-import com.shamim.remotemonitor.protocol.ActivityLogEntry
 import com.shamim.remotemonitor.protocol.CameraLens
 import com.shamim.remotemonitor.protocol.MotionSceneSummary
 import com.shamim.remotemonitor.protocol.StreamQuality
@@ -79,7 +78,6 @@ fun HostControlPanelScreen(
     onToggleCamera: (Boolean) -> Unit,
     onToggleAudio: (Boolean) -> Unit,
     onToggleScreen: (Boolean) -> Unit,
-    onToggleForensicArchiver: (Boolean) -> Unit,
     onSelectQuality: (StreamQuality) -> Unit,
     onSelectCodec: (VideoCodecMode) -> Unit,
     onRestartDaemon: () -> Unit,
@@ -167,7 +165,7 @@ fun HostControlPanelScreen(
                                     },
                                     modifier = Modifier.padding(
                                         horizontal = 10.dp,
-                                        vertical = 4.dp
+                                        vertical = 4.dp,
                                     ),
                                 )
                             }
@@ -231,7 +229,7 @@ fun HostControlPanelScreen(
                             String.format(
                                 Locale.US,
                                 "Live • %.1f dBFS • Edge VAD",
-                                state.audioLevelDb
+                                state.audioLevelDb,
                             )
                         } else {
                             "Muted • Tap to stream room audio"
@@ -255,13 +253,9 @@ fun HostControlPanelScreen(
                     TacticalToggleRow(
                         icon = StreamHubIcons.Lock,
                         title = "Forensic SHA-256 Archiver",
-                        subtitle = if (state.forensicArchive.enabled) {
-                            "Sealed ${state.forensicArchive.segmentCount} clip(s) • ${state.forensicArchive.totalBytes / 1024L} KB"
-                        } else {
-                            "Disabled • 60s rolling vault segments"
-                        },
-                        checked = state.forensicArchive.enabled,
-                        onCheckedChange = onToggleForensicArchiver,
+                        subtitle = "Forensic features are inactive",
+                        checked = false,
+                        onCheckedChange = {},
                     )
                 }
             }
@@ -305,9 +299,12 @@ fun HostControlPanelScreen(
                                 Triple("1080p", StreamQuality.HIGH, VideoCodecMode.H264),
                                 Triple("Adaptive", StreamQuality.MEDIUM, VideoCodecMode.H264),
                             )
-                            profiles.forEach { (label, quality, codec) ->
+                            profiles.forEach { profile ->
+                                val label = profile.first
+                                val quality = profile.second
+                                val codec = profile.third
                                 val selected =
-                                    state.streamQuality == quality && state.videoCodecMode == codec
+                                    (state.streamQuality == quality) && (state.videoCodecMode == codec)
                                 if (selected) {
                                     Button(
                                         onClick = {
@@ -503,17 +500,12 @@ private fun PreviewHostControlPanelScreen() {
                 cameraStreaming = true,
                 audioStreaming = false,
                 screenStreaming = false,
-                forensicArchive = com.shamim.remotemonitor.host.ForensicArchiveStats(
-                    enabled = false,
-                    segmentCount = 0,
-                    totalBytes = 0L,
-                ),
                 videoCodecMode = VideoCodecMode.H264,
                 streamQuality = StreamQuality.HIGH,
                 latestTelemetry = null,
                 survivalProfileActive = false,
                 adaptiveStreamSummary = "Nominal",
-                logs = emptyList<ActivityLogEntry>(),
+                logs = emptyList(),
                 activeCameraLabel = "Back Camera",
                 cameraLens = CameraLens.BACK,
                 motionDetected = false,
@@ -539,7 +531,6 @@ private fun PreviewHostControlPanelScreen() {
             onToggleCamera = {},
             onToggleAudio = {},
             onToggleScreen = {},
-            onToggleForensicArchiver = {},
             onSelectQuality = {},
             onSelectCodec = {},
             onRestartDaemon = {},

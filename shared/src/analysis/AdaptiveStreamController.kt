@@ -583,14 +583,14 @@ class AdaptiveStreamController(
         const val MAX_CAMERA_WIDTH: Int = 1920
 
         fun baseBitrateFor(quality: StreamQuality): Int = when (quality) {
-            StreamQuality.LOW -> 2_500_000
-            StreamQuality.MEDIUM -> 5_000_000
-            StreamQuality.HIGH -> 8_500_000
+            StreamQuality.LOW -> 900_000
+            StreamQuality.MEDIUM -> 2_500_000
+            StreamQuality.HIGH -> 5_000_000
         }
 
         fun baseFpsFor(quality: StreamQuality): Int = when (quality) {
-            StreamQuality.LOW -> 30
-            StreamQuality.MEDIUM -> 30
+            StreamQuality.LOW -> 18
+            StreamQuality.MEDIUM -> 24
             StreamQuality.HIGH -> 30
         }
 

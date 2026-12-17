@@ -1,0 +1,98 @@
+Calculating task graph as configuration cache cannot be reused because init script '..\..\..\D:\Temp\ijMapper1.gradle' and 4 more have been removed.
+> Task :acquireWorkspaceBuildLock
+> Task :shared:kmpPartiallyResolvedDependenciesChecker
+> Task :shared:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :shared:convertXmlValueResourcesForAndroidMain NO-SOURCE
+> Task :shared:copyNonXmlValueResourcesForAndroidMain NO-SOURCE
+> Task :shared:prepareComposeResourcesTaskForAndroidMain NO-SOURCE
+> Task :shared:generateResourceAccessorsForAndroidMain NO-SOURCE
+> Task :shared:convertXmlValueResourcesForCommonMain NO-SOURCE
+> Task :shared:copyNonXmlValueResourcesForCommonMain UP-TO-DATE
+> Task :shared:prepareComposeResourcesTaskForCommonMain UP-TO-DATE
+> Task :shared:androidPreBuild
+> Task :shared:preAndroidMainBuild
+> Task :shared:copyAndroidMainComposeResourcesToAndroidAssets UP-TO-DATE
+> Task :shared:generateAndroidMainEmptyResourceFiles UP-TO-DATE
+> Task :shared:generateResourceAccessorsForCommonMain UP-TO-DATE
+> Task :shared:packageAndroidMainResources UP-TO-DATE
+> Task :shared:generateComposeResClass UP-TO-DATE
+> Task :shared:parseAndroidMainLocalResources UP-TO-DATE
+> Task :shared:convertXmlValueResourcesForAndroidHostTest NO-SOURCE
+> Task :shared:generateExpectResourceCollectorsForCommonMain UP-TO-DATE
+> Task :shared:generateActualResourceCollectorsForAndroidMain UP-TO-DATE
+> Task :shared:copyNonXmlValueResourcesForAndroidHostTest NO-SOURCE
+> Task :shared:generateCommonMainFamilyDatabaseInterface UP-TO-DATE
+> Task :shared:generateAndroidMainRFile UP-TO-DATE
+> Task :shared:preAndroidHostTestBuild
+> Task :shared:convertXmlValueResourcesForCommonTest NO-SOURCE
+> Task :shared:prepareComposeResourcesTaskForAndroidHostTest NO-SOURCE
+> Task :shared:generateResourceAccessorsForAndroidHostTest NO-SOURCE
+> Task :shared:copyNonXmlValueResourcesForCommonTest NO-SOURCE
+> Task :shared:androidJar UP-TO-DATE
+> Task :shared:compressAndroidHostTestJavaRes NO-SOURCE
+> Task :shared:prepareComposeResourcesTaskForCommonTest NO-SOURCE
+> Task :shared:generateResourceAccessorsForCommonTest NO-SOURCE
+> Task :shared:extractAndroidHostTestJavaRes UP-TO-DATE
+
+> Task :shared:compileAndroidMain
+w: file:///E:/Workspaces/ReMoni/shared/src/neural/FaceRecognitionPipeline.kt:26:17 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src/neural/FusionSessionLogger.kt:28:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src/neural/FusionSessionLogger.kt:54:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src/neural/FusionSessionLogger.kt:86:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src/neural/FusionSessionLogger.kt:162:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src/neural/FusionSessionLogger.kt:179:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src/neural/FusionSessionLogger.kt:194:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src/neural/VoiceObservationTracker.kt:102:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src/neural/VoiceObservationTracker.kt:103:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/family/FamilyDatabaseDriverFactory.kt:40:21 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/family/FamilyDatabaseDriverFactory.kt:51:25 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/family/FamilyDatabaseDriverFactory.kt:109:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/family/FamilyDatabaseDriverFactory.kt:130:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/network/FrameSocket.kt:106:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/network/ResilientConnectionStateMachine.kt:122:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/network/ResilientConnectionStateMachine.kt:160:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/network/TailscaleTransportMonitor.kt:113:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/network/TailscaleTransportMonitor.kt:114:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/network/TailscaleTransportMonitor.kt:139:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/network/TailscaleTransportMonitor.kt:184:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/network/UdpLanDiscovery.kt:128:17 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/network/UdpLanDiscovery.kt:136:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/network/UdpLanDiscovery.kt:142:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/network/UdpLanDiscovery.kt:160:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/network/UdpLanDiscovery.kt:175:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/network/UdpLanDiscovery.kt:246:25 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/network/UdpLanDiscovery.kt:272:33 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/network/UdpLanDiscovery.kt:278:33 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/network/UdpLanDiscovery.kt:296:25 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/network/UdpLanDiscovery.kt:372:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/network/UdpLanDiscovery.kt:373:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/network/UdpLanDiscovery.kt:388:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/neural/OrtSessionManager.kt:54:35 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/neural/OrtSessionManager.kt:72:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/neural/OrtSessionManager.kt:92:21 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/neural/OrtSessionManager.kt:95:17 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/storage/AtomicFileOps.kt:54:46 Unused return value of 'getOrNull'.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/storage/AtomicFileOps.kt:152:57 Unused return value of 'getOrNull'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///E:/Workspaces/ReMoni/shared/src@android/storage/AtomicFileOps.kt:189:52 Unused return value of 'getOrNull'. It was coerced to 'Unit' due to a functional parameter type.
+
+> Task :shared:compressAndroidMainJavaRes UP-TO-DATE
+> Task :shared:bundleAndroidMainClassesToRuntimeJar
+> Task :shared:bundleAndroidMainClassesToCompileJar
+
+> Task :shared:compileAndroidHostTest
+w: file:///E:/Workspaces/ReMoni/shared/test@android/LiveDeviceEndToEndTest.kt:428:17 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/shared/test@android/neural/VoiceTrackerTest.kt:25:27 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+
+> Task :shared:testAndroidHostTest
+
+[Incubating] Problems report is available at: file:///E:/Workspaces/ReMoni/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.9.4/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 42s
+22 actionable tasks: 7 executed, 15 up-to-date
+Configuration cache entry stored.

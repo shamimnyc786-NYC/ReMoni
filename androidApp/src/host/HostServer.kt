@@ -434,6 +434,7 @@ class HostServer(
 
                 when (frame.type) {
                     FrameType.HEARTBEAT -> Unit
+                    FrameType.FORENSIC_CHUNK -> {}
                     FrameType.MESSAGE -> {
                         val decoded = runCatching { WireCodec.decodeMessage(frame.payload) }.getOrNull()
                         if (decoded is WireMessage.RemoteCommand) {

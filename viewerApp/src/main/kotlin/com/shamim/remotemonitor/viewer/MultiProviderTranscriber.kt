@@ -349,6 +349,7 @@ class MultiProviderTranscriber(context: Context) {
         }
     }
 
+    @Suppress("UseDestructuringDeclaration")
     fun loadConfig(): TranscriberConfig {
         ensureVoiceprintsLoaded()
         val stored = prefs.getString(KEY_CONFIG_JSON, null)
@@ -478,7 +479,7 @@ class MultiProviderTranscriber(context: Context) {
                     val code = httpRes.first
                     val body = httpRes.second
                     val ms = SystemClock.elapsedRealtime() - started
-                    if ((code in 200..299)) {
+                    if (code in (200..299)) {
                         val count = runCatching {
                             JSONObject(body).optJSONArray("data")?.length() ?: 0
                         }.getOrDefault(0)
@@ -497,7 +498,7 @@ class MultiProviderTranscriber(context: Context) {
                         val whoRes = httpGet("https://huggingface.co/api/whoami-v2", headers)
                         val whoCode = whoRes.first
                         val whoBody = whoRes.second
-                        if (whoCode !in 200..299) {
+                        if (whoCode !in (200..299)) {
                             return@withContext false to "Token rejected (HTTP $whoCode): ${extractErrorMessage(whoBody)}"
                         }
                         userLabel = runCatching { JSONObject(whoBody).optString("name", "") }.getOrDefault("")
@@ -534,6 +535,7 @@ class MultiProviderTranscriber(context: Context) {
         adaptiveHints: String = "",
         vocabularyKeywords: List<String> = emptyList(),
         onSpeakerCentroidAdapted: () -> Unit = {},
+        allowLanguageFailover: Boolean = true,
     ): EnsembleTranscriptionResult = withContext(Dispatchers.IO) {
         ensureVoiceprintsLoaded()
         val totalStart = SystemClock.elapsedRealtime()
@@ -629,7 +631,7 @@ class MultiProviderTranscriber(context: Context) {
         // Merge distilled vocabulary with locally-learned vocabulary from the Room DB
         val learnedBengaliVocab =
             runCatching { adaptationEngine.getLearnedBengaliVocabulary(limit = 40) }.getOrDefault(
-                emptyList()
+                emptyList(),
             )
         val mergedFallbackVocab =
             (distilledHints.topBengaliVocab + learnedBengaliVocab).asSequence().distinct().take(60).toList()
@@ -665,7 +667,7 @@ class MultiProviderTranscriber(context: Context) {
             primaryResult.ok && !primaryResult.isNoSpeech && primaryResult.finalText.isNotBlank()
         var finalResult = primaryResult
         var usedLanguageFailover = false
-        val allowOppositeLanguageFailover = !primaryUsable &&
+        val allowOppositeLanguageFailover = allowLanguageFailover && !primaryUsable &&
             gated.hasSpeechOrSound &&
             !lowSnrClip &&
             gated.speechBandRmsDb >= AudioDsp.AMBIENT_ALERT_DB &&
@@ -691,7 +693,7 @@ class MultiProviderTranscriber(context: Context) {
                 resolvedAdaptiveHints = adaptiveHints.ifBlank {
                     DistilledHintsEngine.buildCalibrationContextXml(
                         distilledHints,
-                        calibrationPack
+                        calibrationPack,
                     )
                 },
                 resolvedVocabulary = vocabularyKeywords.takeIf { it.isNotEmpty() }
@@ -708,12 +710,12 @@ class MultiProviderTranscriber(context: Context) {
                 )
                 Log.i(
                     TAG,
-                    "${failoverLanguage.label} failover: ${failoverResult.summary.take(120)}"
+                    "${failoverLanguage.label} failover: ${failoverResult.summary.take(120)}",
                 )
             } else {
                 Log.w(
                     TAG,
-                    "${failoverLanguage.label} failover returned no usable speech: ${failoverResult.error.ifBlank { failoverResult.summary }}"
+                    "${failoverLanguage.label} failover returned no usable speech: ${failoverResult.error.ifBlank { failoverResult.summary }}",
                 )
             }
         }
@@ -1368,6 +1370,7 @@ class MultiProviderTranscriber(context: Context) {
     private fun buildBengaliTranslationPrompt(bengaliText: String): String = buildString {
         appendLine("Translate the following Bengali speech transcript into natural English.")
         appendLine("Output ONLY the English translation — no Bengali, no quotes, no preamble, no explanations.")
+        appendLine("Translate only what is written. Do not guess at or substitute a similar-looking word for one you do not recognise; keep such a word transliterated in [brackets].")
         appendLine()
         appendLine(bengaliText.take(600))
     }
@@ -1550,7 +1553,7 @@ class MultiProviderTranscriber(context: Context) {
                 }
             }
 
-            if (interCode !in setOf(400, 404, 410)) {
+            if (interCode in setOf(401, 403)) {
                 return ProviderRawOutcome(
                     ok = false,
                     text = "",
@@ -1626,7 +1629,8 @@ class MultiProviderTranscriber(context: Context) {
         val postRes = postModel(activeModel)
         var code = postRes.first
         var text = postRes.second
-        if (code == 404 || code == 410) {
+        if (code in setOf(0, 404, 408, 410, 429, 500, 502, 503, 504)) {
+            val origCode = code
             val fallbacks = buildGeminiFallbackModels(activeModel, text)
             for (fallbackModel in fallbacks) {
                 currentCoroutineContext().ensureActive()
@@ -1634,13 +1638,15 @@ class MultiProviderTranscriber(context: Context) {
                 val fbCode = fbRes.first
                 val fbText = fbRes.second
                 if (fbCode in 200..299 && fbCode != 202) {
-                    Log.i(TAG, "Gemini model '$activeModel' returned HTTP $code; auto-switched to '$fallbackModel'")
-                    resolvedGeminiModelOverrides[configuredModel] = fallbackModel
+                    Log.i(TAG, "Gemini model '$activeModel' returned HTTP $origCode; recovered via '$fallbackModel'")
+                    if (origCode == 404 || origCode == 410) {
+                        resolvedGeminiModelOverrides[configuredModel] = fallbackModel
+                    }
                     activeModel = fallbackModel
                     code = fbCode
                     text = fbText
                     break
-                } else if (fbCode != 404 && fbCode != 410) {
+                } else if (fbCode in setOf(401, 403)) {
                     activeModel = fallbackModel
                     code = fbCode
                     text = fbText
@@ -2149,7 +2155,8 @@ class MultiProviderTranscriber(context: Context) {
                     )
                     var code = postRes.first
                     var body = postRes.second
-                    if (code == 404 || code == 410) {
+                    if (code in setOf(0, 404, 408, 410, 429, 500, 502, 503, 504)) {
+                        val origCode = code
                         for (fallbackModel in buildGeminiFallbackModels(activeModel, body)) {
                             currentCoroutineContext().ensureActive()
                             val fbRes = httpPostJson(
@@ -2161,11 +2168,13 @@ class MultiProviderTranscriber(context: Context) {
                             val fbCode = fbRes.first
                             val fbBody = fbRes.second
                             if (fbCode in 200..299 && fbCode != 202) {
-                                resolvedGeminiModelOverrides[configuredModel] = fallbackModel
+                                if (origCode == 404 || origCode == 410) {
+                                    resolvedGeminiModelOverrides[configuredModel] = fallbackModel
+                                }
                                 code = fbCode
                                 body = fbBody
                                 break
-                            } else if (fbCode != 404 && fbCode != 410) {
+                            } else if (fbCode in setOf(401, 403)) {
                                 code = fbCode
                                 body = fbBody
                                 break
@@ -2768,7 +2777,7 @@ class MultiProviderTranscriber(context: Context) {
         private const val AAD_TRANSCRIBER_CONFIG = "remotemonitor_transcriber_config_v2"
         private const val KEY_SEEDED_FINGERPRINT = "seeded_defaults_fp"
         private const val KEY_ENROLLED_VOICEPRINTS = "enrolled_voiceprints_v1"
-        private const val SEED_SCHEMA_VERSION = "v5"
+        private const val SEED_SCHEMA_VERSION = "v6"
         private const val LEGACY_PREFS = "remote_monitor_transcriber"
         private const val LEGACY_KEY_GEMINI = "gemini_api_key"
         private const val GEMINI_TRANSCRIBE_MODEL = "gemini-3.5-transcribe"

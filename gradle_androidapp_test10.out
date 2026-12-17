@@ -1,0 +1,197 @@
+Reusing configuration cache.
+> Task :acquireWorkspaceBuildLock
+> Task :androidApp:preBuild
+> Task :shared:androidPreBuild
+> Task :shared:preAndroidMainBuild
+> Task :androidApp:preDebugBuild
+> Task :shared:kmpPartiallyResolvedDependenciesChecker
+> Task :shared:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :shared:convertXmlValueResourcesForCommonMain NO-SOURCE
+> Task :shared:convertXmlValueResourcesForAndroidMain NO-SOURCE
+> Task :shared:copyNonXmlValueResourcesForAndroidMain NO-SOURCE
+> Task :shared:prepareComposeResourcesTaskForAndroidMain NO-SOURCE
+> Task :shared:generateResourceAccessorsForAndroidMain NO-SOURCE
+> Task :shared:generateComposeResClass UP-TO-DATE
+> Task :shared:copyNonXmlValueResourcesForCommonMain UP-TO-DATE
+> Task :androidApp:generateDebugResources UP-TO-DATE
+> Task :shared:generateCommonMainFamilyDatabaseInterface UP-TO-DATE
+> Task :androidApp:generateDebugBuildConfig UP-TO-DATE
+> Task :shared:generateAndroidMainEmptyResourceFiles UP-TO-DATE
+> Task :shared:generateExpectResourceCollectorsForCommonMain UP-TO-DATE
+> Task :androidApp:javaPreCompileDebug UP-TO-DATE
+> Task :shared:writeAndroidMainAarMetadata UP-TO-DATE
+> Task :androidApp:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :androidApp:mapDebugSourceSetPaths UP-TO-DATE
+> Task :androidApp:extractDeepLinksDebug UP-TO-DATE
+> Task :shared:mapAndroidMainSourceSetPaths UP-TO-DATE
+> Task :androidApp:preDebugUnitTestBuild
+> Task :androidApp:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :androidApp:generateDebugAssets
+> Task :shared:generateAndroidMainAssets
+> Task :shared:processAndroidMainManifest UP-TO-DATE
+> Task :shared:prepareComposeResourcesTaskForCommonMain UP-TO-DATE
+> Task :shared:generateResourceAccessorsForCommonMain UP-TO-DATE
+> Task :shared:generateActualResourceCollectorsForAndroidMain UP-TO-DATE
+> Task :shared:copyAndroidMainComposeResourcesToAndroidAssets UP-TO-DATE
+> Task :shared:packageAndroidMainResources UP-TO-DATE
+> Task :androidApp:packageDebugResources UP-TO-DATE
+> Task :shared:parseAndroidMainLocalResources UP-TO-DATE
+> Task :shared:generateAndroidMainRFile UP-TO-DATE
+> Task :androidApp:processDebugNavigationResources UP-TO-DATE
+> Task :shared:compileAndroidMainLibraryResources UP-TO-DATE
+> Task :androidApp:mergeDebugResources UP-TO-DATE
+> Task :androidApp:checkDebugAarMetadata UP-TO-DATE
+> Task :androidApp:compileDebugNavigationResources UP-TO-DATE
+> Task :androidApp:parseDebugLocalResources UP-TO-DATE
+> Task :shared:mergeAndroidMainAssets UP-TO-DATE
+> Task :androidApp:generateDebugRFile UP-TO-DATE
+> Task :shared:compileAndroidMain UP-TO-DATE
+> Task :shared:bundleAndroidMainClassesToCompileJar UP-TO-DATE
+> Task :shared:bundleAndroidMainClassesToRuntimeJar UP-TO-DATE
+> Task :androidApp:mergeDebugAssets UP-TO-DATE
+> Task :shared:compressAndroidMainJavaRes UP-TO-DATE
+> Task :androidApp:processDebugMainManifest UP-TO-DATE
+> Task :androidApp:processDebugManifest UP-TO-DATE
+> Task :androidApp:processDebugManifestForPackage UP-TO-DATE
+> Task :androidApp:mergeDebugUnitTestManifest UP-TO-DATE
+> Task :androidApp:processDebugUnitTestManifest UP-TO-DATE
+> Task :androidApp:processDebugResources UP-TO-DATE
+> Task :androidApp:packageDebugUnitTestForUnitTest UP-TO-DATE
+
+> Task :androidApp:compileDebugKotlin
+w: file:///E:/Workspaces/ReMoni/androidApp/src/App.kt:55:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraEglPipeline.kt:264:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraEglPipeline.kt:267:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraEglPipeline.kt:269:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraEglPipeline.kt:384:33 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraEglPipeline.kt:396:21 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:155:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:156:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:157:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:200:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:210:17 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:211:17 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:212:17 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:593:17 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:625:17 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:639:25 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:666:17 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:907:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:925:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:944:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1017:17 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1031:17 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1057:29 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1140:41 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1143:41 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1145:37 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1146:37 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1174:29 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1190:25 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1213:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1349:29 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1404:17 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1407:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1420:29 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1438:41 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1439:41 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1473:41 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1474:41 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1513:25 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1532:25 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1695:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1697:17 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1709:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1713:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1717:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1728:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1743:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1788:17 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1791:17 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:1793:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CameraStreamer.kt:2116:35 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CloudHudVisionClient.kt:84:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CloudHudVisionClient.kt:85:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CloudHudVisionClient.kt:86:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CloudHudVisionClient.kt:87:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CloudHudVisionClient.kt:88:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CommandExecutor.kt:244:97 Unused return value of 'getOrNull'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CommandExecutor.kt:251:19 Unused return value of 'getOrNull'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CommandExecutor.kt:286:25 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CommandExecutor.kt:290:25 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CommandExecutor.kt:295:25 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CommandExecutor.kt:304:25 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CommandExecutor.kt:315:21 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CommandExecutor.kt:332:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CommandExecutor.kt:337:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CommandExecutor.kt:338:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/CommandExecutor.kt:355:17 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/H264HardwareEncoder.kt:131:29 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/H264HardwareEncoder.kt:175:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/H264HardwareEncoder.kt:273:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/H264HardwareEncoder.kt:566:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/H264HardwareEncoder.kt:567:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/H264HardwareEncoder.kt:568:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostController.kt:645:25 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostController.kt:744:17 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostController.kt:761:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostController.kt:762:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostController.kt:763:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostController.kt:887:13 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostController.kt:1185:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostController.kt:1196:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostController.kt:1231:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostController.kt:1245:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostController.kt:1262:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostController.kt:1442:21 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostController.kt:1777:13 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostController.kt:1789:56 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostController.kt:1875:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostImuMonitor.kt:68:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostMonitorService.kt:221:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostMonitorService.kt:236:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostMonitorService.kt:273:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostMonitorService.kt:326:25 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostMonitorService.kt:328:25 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostMonitorService.kt:350:21 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostMonitorService.kt:384:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostMonitorService.kt:514:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostScreen.kt:325:45 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostServer.kt:191:25 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostServer.kt:201:29 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostServer.kt:210:25 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostServer.kt:300:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostServer.kt:380:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostServer.kt:389:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostServer.kt:586:37 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostServer.kt:659:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostServer.kt:665:13 Unused return value of 'runCatching'. It was coerced to 'Unit' due to a functional parameter type.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/HostServer.kt:713:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/LowLightController.kt:58:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/SceneVisionAnalyzer.kt:207:21 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/SceneVisionAnalyzer.kt:212:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/SceneVisionAnalyzer.kt:249:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/SceneVisionAnalyzer.kt:265:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/SceneVisionAnalyzer.kt:269:13 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/SceneVisionAnalyzer.kt:276:21 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/SceneVisionAnalyzer.kt:277:21 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/SceneVisionAnalyzer.kt:278:21 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/host/SceneVisionAnalyzer.kt:793:9 Unused return value of 'runCatching'.
+w: file:///E:/Workspaces/ReMoni/androidApp/src/ui/screens/host/PairingPermissionsScreen.kt:418:33 Unused return value of 'runCatching'.
+
+> Task :androidApp:compressDebugJavaRes UP-TO-DATE
+> Task :androidApp:compileDebugJavaWithJavac
+> Task :androidApp:bundleDebugClassesToCompileJar
+> Task :androidApp:bundleDebugClassesToRuntimeJar
+> Task :androidApp:compileDebugUnitTestKotlin
+> Task :androidApp:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :androidApp:compressDebugUnitTestJavaRes UP-TO-DATE
+> Task :androidApp:extractDebugUnitTestJavaRes UP-TO-DATE
+> Task :androidApp:generateDebugUnitTestConfig UP-TO-DATE
+> Task :androidApp:testDebugUnitTest
+
+[Incubating] Problems report is available at: file:///E:/Workspaces/ReMoni/build/reports/problems/problems-report.html
+
+BUILD SUCCESSFUL in 38s
+55 actionable tasks: 8 executed, 47 up-to-date
+Configuration cache entry reused.

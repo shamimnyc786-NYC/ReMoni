@@ -31,7 +31,17 @@ val localProps = Properties().apply {
 }
 
 fun localPropString(key: String, default: String = ""): String {
-    val raw = localProps.getProperty(key, default).orEmpty().trim()
+    val prop = localProps.getProperty(key)?.trim()
+    val envKey = when (key) {
+        "transcriber.freellmapi.apiKey" -> System.getenv("FREELLMAPI_API_KEY")
+        "transcriber.freellmapi.baseUrl" -> System.getenv("FREELLMAPI_BASE_URL")
+        "transcriber.gemini.apiKey" -> System.getenv("GEMINI_API_KEY") ?: System.getenv("GOOGLE_API_KEY")
+        "transcriber.nvidia.apiKey" -> System.getenv("NVIDIA_API_KEY")
+        else -> null
+    }?.trim()
+    val raw = prop.takeUnless { it.isNullOrBlank() }
+        ?: envKey.takeUnless { it.isNullOrBlank() }
+        ?: default
     return "\"" + raw.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 }
 
@@ -141,8 +151,14 @@ android {
         buildConfigField("String", "DEFAULT_NVIDIA_API_KEY", "\"\"")
         buildConfigField("String", "DEFAULT_MUSE_API_KEY", "\"\"")
         ndk {
-            // Keep SQLCipher and ONNX Runtime native libs lean while supporting arm64 + x86_64 widget emulator.
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            // Device builds ship arm64-v8a only (S22U). x86_64 is emulator-only and is included
+            // when -Pemulator is passed, keeping sideloaded APKs small.
+            abiFilters.clear()
+            if (project.hasProperty("emulator")) {
+                abiFilters += listOf("arm64-v8a", "x86_64")
+            } else {
+                abiFilters += "arm64-v8a"
+            }
         }
     }
 
@@ -184,6 +200,12 @@ android {
                 "proguard-rules.pro",
             )
         }
+    }
+
+    bundle {
+        language { enableSplit = true }
+        density { enableSplit = true }
+        abi { enableSplit = true }
     }
 }
 
@@ -260,5 +282,5 @@ dependencies {
     testImplementation(kotlin("test-junit"))
     testImplementation(libs.kotlinx.coroutines.test)
     // android.jar only ships org.json stubs; JVM unit tests need the real implementation.
-    testImplementation("org.json:json:20240303")
+    testImplementation("org.json:json:20261213")
 }

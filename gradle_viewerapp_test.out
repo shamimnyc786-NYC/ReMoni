@@ -1,0 +1,107 @@
+Calculating task graph as configuration cache cannot be reused because init script '..\..\..\D:\Temp\ijMapper1.gradle' and 4 more have been removed.
+> Task :acquireWorkspaceBuildLock
+> Task :shared:androidPreBuild
+> Task :shared:preAndroidMainBuild
+> Task :shared:generateComposeResClass UP-TO-DATE
+> Task :shared:copyNonXmlValueResourcesForAndroidMain NO-SOURCE
+> Task :shared:kmpPartiallyResolvedDependenciesChecker
+> Task :shared:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :shared:convertXmlValueResourcesForAndroidMain NO-SOURCE
+> Task :shared:copyNonXmlValueResourcesForCommonMain UP-TO-DATE
+> Task :shared:generateExpectResourceCollectorsForCommonMain UP-TO-DATE
+> Task :shared:convertXmlValueResourcesForCommonMain NO-SOURCE
+> Task :shared:generateAndroidMainEmptyResourceFiles UP-TO-DATE
+> Task :viewerApp:preBuild
+> Task :shared:prepareComposeResourcesTaskForAndroidMain NO-SOURCE
+> Task :viewerApp:preDebugBuild
+> Task :shared:mapAndroidMainSourceSetPaths UP-TO-DATE
+> Task :shared:generateResourceAccessorsForAndroidMain NO-SOURCE
+> Task :shared:prepareComposeResourcesTaskForCommonMain UP-TO-DATE
+> Task :shared:writeAndroidMainAarMetadata UP-TO-DATE
+> Task :shared:copyAndroidMainComposeResourcesToAndroidAssets UP-TO-DATE
+> Task :shared:generateResourceAccessorsForCommonMain UP-TO-DATE
+> Task :viewerApp:generateDebugBuildConfig UP-TO-DATE
+> Task :shared:generateCommonMainFamilyDatabaseInterface UP-TO-DATE
+> Task :viewerApp:javaPreCompileDebug UP-TO-DATE
+> Task :shared:generateActualResourceCollectorsForAndroidMain UP-TO-DATE
+> Task :viewerApp:generateDebugResources UP-TO-DATE
+> Task :shared:packageAndroidMainResources UP-TO-DATE
+> Task :viewerApp:mapDebugSourceSetPaths UP-TO-DATE
+> Task :viewerApp:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :shared:compileAndroidMainLibraryResources UP-TO-DATE
+> Task :shared:parseAndroidMainLocalResources UP-TO-DATE
+> Task :shared:processAndroidMainManifest UP-TO-DATE
+> Task :shared:generateAndroidMainRFile UP-TO-DATE
+> Task :viewerApp:packageDebugResources UP-TO-DATE
+> Task :viewerApp:preDebugUnitTestBuild
+> Task :viewerApp:extractDeepLinksDebug UP-TO-DATE
+> Task :viewerApp:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :shared:generateAndroidMainAssets
+> Task :shared:mergeAndroidMainAssets UP-TO-DATE
+> Task :viewerApp:generateDebugAssets
+> Task :shared:compileAndroidMain UP-TO-DATE
+> Task :shared:bundleAndroidMainClassesToRuntimeJar UP-TO-DATE
+> Task :shared:compressAndroidMainJavaRes UP-TO-DATE
+> Task :shared:bundleAndroidMainClassesToCompileJar UP-TO-DATE
+> Task :viewerApp:mergeDebugAssets UP-TO-DATE
+> Task :viewerApp:checkDebugAarMetadata UP-TO-DATE
+> Task :viewerApp:mergeDebugResources UP-TO-DATE
+> Task :viewerApp:processDebugNavigationResources UP-TO-DATE
+> Task :viewerApp:processDebugMainManifest UP-TO-DATE
+> Task :viewerApp:processDebugManifest UP-TO-DATE
+> Task :viewerApp:compileDebugNavigationResources UP-TO-DATE
+> Task :viewerApp:parseDebugLocalResources UP-TO-DATE
+> Task :viewerApp:processDebugManifestForPackage UP-TO-DATE
+> Task :viewerApp:mergeDebugUnitTestManifest UP-TO-DATE
+> Task :viewerApp:generateDebugRFile UP-TO-DATE
+> Task :viewerApp:processDebugUnitTestManifest UP-TO-DATE
+> Task :viewerApp:processDebugResources UP-TO-DATE
+> Task :viewerApp:packageDebugUnitTestForUnitTest UP-TO-DATE
+
+> Task :viewerApp:compileDebugKotlin
+e: file:///E:/Workspaces/ReMoni/viewerApp/src/main/kotlin/com/shamim/remotemonitor/viewer/ViewerClient.kt:222:42 Unresolved reference 'hostHealthTelemetry'.
+e: file:///E:/Workspaces/ReMoni/viewerApp/src/main/kotlin/com/shamim/remotemonitor/viewer/ViewerClient.kt:300:34 Unresolved reference 'timestampMs'.
+e: file:///E:/Workspaces/ReMoni/viewerApp/src/main/kotlin/com/shamim/remotemonitor/viewer/ViewerClient.kt:320:33 Unresolved reference 'batteryPercent'.
+e: file:///E:/Workspaces/ReMoni/viewerApp/src/main/kotlin/com/shamim/remotemonitor/viewer/ViewerClient.kt:321:35 Unresolved reference 'isCharging'.
+e: file:///E:/Workspaces/ReMoni/viewerApp/src/main/kotlin/com/shamim/remotemonitor/viewer/ViewerClient.kt:322:32 Unresolved reference 'batteryTempC'.
+e: file:///E:/Workspaces/ReMoni/viewerApp/src/main/kotlin/com/shamim/remotemonitor/viewer/ViewerClient.kt:323:34 Unresolved reference 'thermalStatus'.
+e: file:///E:/Workspaces/ReMoni/viewerApp/src/main/kotlin/com/shamim/remotemonitor/viewer/ViewerClient.kt:3660:26 Unresolved reference 'thermalStatus' on receiver of type 'Any'.
+e: file:///E:/Workspaces/ReMoni/viewerApp/src/main/kotlin/com/shamim/remotemonitor/viewer/ViewerClient.kt:3661:26 Unresolved reference 'motionState' on receiver of type 'Any'.
+e: file:///E:/Workspaces/ReMoni/viewerApp/src/main/kotlin/com/shamim/remotemonitor/viewer/ViewerClient.kt:3662:26 Unresolved reference 'proximityNear' on receiver of type 'Any'.
+e: file:///E:/Workspaces/ReMoni/viewerApp/src/main/kotlin/com/shamim/remotemonitor/viewer/ViewerClient.kt:3663:26 Unresolved reference 'isCharging' on receiver of type 'Any'.
+e: file:///E:/Workspaces/ReMoni/viewerApp/src/main/kotlin/com/shamim/remotemonitor/viewer/ViewerClient.kt:3664:41 Unresolved reference 'lastHostHealthTelemetryLogMs'.
+e: file:///E:/Workspaces/ReMoni/viewerApp/src/main/kotlin/com/shamim/remotemonitor/viewer/ViewerClient.kt:3664:71 'operator' modifier is required on 'fun <T> Comparable<T>.compareTo(other: T): Int'.
+e: file:///E:/Workspaces/ReMoni/viewerApp/src/main/kotlin/com/shamim/remotemonitor/viewer/ui/screens/captions/LiveStreamBilingualCaptionsScreen.kt:533:33 No value passed for parameter 'summary'.
+e: file:///E:/Workspaces/ReMoni/viewerApp/src/main/kotlin/com/shamim/remotemonitor/viewer/ui/screens/captions/LiveStreamBilingualCaptionsScreen.kt:536:37 No parameter with name 'hudState' found.
+e: file:///E:/Workspaces/ReMoni/viewerApp/src/main/kotlin/com/shamim/remotemonitor/viewer/ui/screens/captions/LiveStreamBilingualCaptionsScreen.kt:614:25 No value passed for parameter 'summary'.
+e: file:///E:/Workspaces/ReMoni/viewerApp/src/main/kotlin/com/shamim/remotemonitor/viewer/ui/screens/captions/LiveStreamBilingualCaptionsScreen.kt:615:29 No parameter with name 'hudState' found.
+
+> Task :viewerApp:compileDebugKotlin FAILED
+
+
+[Incubating] Problems report is available at: file:///E:/Workspaces/ReMoni/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.9.4/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+46 actionable tasks: 3 executed, 43 up-to-date
+Configuration cache entry stored.
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':viewerApp:compileDebugKotlin' (registered by plugin 'com.android.internal.application').
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
+   > Kotlin compiler: UNRESOLVED_REFERENCE
+       Kotlin compiler error
+         Unresolved reference 'hostHealthTelemetry'.
+         Location: E:/Workspaces/ReMoni/viewerApp/src/main/kotlin/com/shamim/remotemonitor/viewer/ViewerClient.kt:222
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 11s

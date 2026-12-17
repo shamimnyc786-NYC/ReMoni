@@ -235,7 +235,7 @@ class ViewerUnitTest {
                 (sin((2.0 * PI * 1000.0 * i) / sampleRate) * 10_000.0).roundToInt().toShort()
             }
             val db = player.enqueuePcmBytes(AudioDsp.shortsToPcm16LeBytes(oneSecSine))
-            assertTrue(db > -20f && db < -5f, "Expected ~-13 dBFS sine wave, got $db")
+            assertTrue((db > -20f) && (db < -5f), "Expected ~-13 dBFS sine wave, got $db")
             assertContentEquals(oneSecSine, player.getRecentSamples(1))
 
             // Push 32 distinct 1-second blocks so the 30-second ring buffer wraps past capacity
@@ -387,11 +387,13 @@ class ViewerUnitTest {
             assertEquals(35L * sr, cursorAt35)
 
             // Read samples since second 31 with 0.5s overlap -> 4.5s of audio ending at sec 35
-            val (slice, newCursor) = player.getSamplesSince(
+            val sampleRes = player.getSamplesSince(
                 sinceCursor = 31L * sr,
                 overlapSamples = sr / 2,
                 maxSamples = sr * 10,
             )
+            val slice = sampleRes.first
+            val newCursor = sampleRes.second
             assertEquals(cursorAt35, newCursor)
             assertEquals((sr * 9) / 2, slice.size)
             assertEquals(31.toShort(), slice.first())
@@ -844,7 +846,6 @@ class ViewerUnitTest {
             thermalAndBatterySummary = "34.0C 75%",
             backpressureSummary = "drops=0",
             presenceAndAcousticSummary = "idle",
-            forensicSummary = "synced=1",
             securitySummary = "AES-256-GCM active",
             rttStats = tracker.stats(3_000L),
             watchdogRecoveries = 0,
@@ -1186,7 +1187,7 @@ class ViewerUnitTest {
     @Test
     fun buildLiveTranscriptionContextHintsIncludesCameraFacesFamilyAndCrickets() {
         val now = 500_000L
-        val telemetry = com.shamim.remotemonitor.protocol.WireMessage.TelemetrySnapshot(
+        val telemetry = WireMessage.TelemetrySnapshot(
             deviceName = "Host",
             manufacturer = "Samsung",
             model = "SM-A566B",
@@ -1407,7 +1408,7 @@ class ViewerUnitTest {
         assertTrue(hints.contains("Lubna"), "Expected Lubna in live hints: $hints")
         assertTrue(
             hints.contains("laying down", ignoreCase = true),
-            "Expected laying-down posture in hints: $hints"
+            "Expected laying-down posture in hints: $hints",
         )
         assertTrue(
             hints.contains("crickets", ignoreCase = true),
@@ -1489,12 +1490,28 @@ class ViewerUnitTest {
             qualityFlag = com.shamim.remotemonitor.analysis.TranscriptQualityFlag.VERIFIED,
             avgDbfs = -31.44f,
             roomSource = "NEAR_FIELD:LIVE_PERSON",
+            speaker = "Morium",
+            provider = "Gold Fusion (Google)",
+            latencyMs = 1140L,
+            agreementPct = 94,
+            confidence = 0.91f,
+            corroborated = true,
+            corroborationTag = "Face+Motion",
         )
         assertEquals("VERIFIED", json.getString("qualityFlag"))
         assertEquals("VERIFIED", json.getString("quality_flag"))
         assertEquals(-31.4, json.getDouble("avgDbfs"), 0.05)
         assertEquals("NEAR_FIELD:LIVE_PERSON", json.getString("roomSource"))
         assertEquals("Speaker 1: কেমন আছেন (How are you)", json.getString("transcript"))
+        assertEquals("Speaker 1: কেমন আছেন", json.getString("bnText"))
+        assertEquals("Speaker 1: How are you", json.getString("enText"))
+        assertEquals("Morium", json.getString("speaker"))
+        assertEquals("Gold Fusion (Google)", json.getString("provider"))
+        assertEquals(1140L, json.getLong("latencyMs"))
+        assertEquals(94, json.getInt("agreementPct"))
+        assertEquals(0.91, json.getDouble("confidence"), 0.01)
+        assertTrue(json.getBoolean("corroborated"))
+        assertEquals("Face+Motion", json.getString("corroborationTag"))
     }
 
     @Test

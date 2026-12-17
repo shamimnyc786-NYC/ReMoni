@@ -341,27 +341,24 @@ fun HostScreen() {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
+                                
+                                
+                                
+                                
                                 Text(
-                                    text = "Local Forensic Audio Archive (60s WAV + SHA-256)",
+                                    text = "Forensic audio archive removed",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Medium,
                                 )
-                                val arc = state.forensicArchive
-                                val mb = arc.totalBytes / (1024f * 1024f)
-                                val shaPreview = if (arc.lastCompletedSha256.isNotBlank()) {
-                                    " • SHA ${arc.lastCompletedSha256.take(8)}"
-                                } else {
-                                    ""
-                                }
                                 Text(
-                                    text = "${arc.segmentCount} segments (${"%.1f".format(mb)} MB)$shaPreview",
+                                    text = "Screen share and forensic features are inactive",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             Switch(
-                                checked = state.forensicArchive.enabled,
-                                onCheckedChange = { controller.setForensicArchiveEnabled(it) },
+                                checked = false,
+                                onCheckedChange = { /* disabled */ },
                             )
                         }
 

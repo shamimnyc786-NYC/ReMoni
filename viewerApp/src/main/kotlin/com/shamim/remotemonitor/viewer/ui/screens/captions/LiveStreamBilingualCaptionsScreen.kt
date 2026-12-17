@@ -30,7 +30,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -93,7 +92,6 @@ import com.shamim.remotemonitor.viewer.ui.screens.dashboard.DashboardIcons
 import com.shamim.remotemonitor.viewer.ui.screens.dashboard.DashboardNavTab
 import com.shamim.remotemonitor.viewer.ui.screens.dashboard.HostDashboardBottomBar
 import com.shamim.remotemonitor.viewer.ui.theme.BilingualCaptionPrimaryStyle
-import com.shamim.remotemonitor.viewer.ui.theme.BilingualCaptionSecondaryStyle
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -171,7 +169,8 @@ fun LiveStreamBilingualCaptionsRoute(
         onSetLiveCaptions = client::setLiveCaptionsEnabled,
         onTranscribeNow = {
             uiScope.launch {
-                val (_, msg) = client.transcribeRecentAudio()
+                val res = client.transcribeRecentAudio()
+                val msg = res.second
                 if (msg.isNotBlank()) {
                     snackbarHostState.showSnackbar(msg)
                 }
@@ -179,7 +178,8 @@ fun LiveStreamBilingualCaptionsRoute(
         },
         onSaveSnapshot = {
             uiScope.launch {
-                val (_, msg) = client.saveSnapshot(isScreen = false)
+                val snapshotRes = client.saveSnapshot(isScreen = false)
+                val msg = snapshotRes.second
                 snackbarHostState.showSnackbar(msg)
             }
         },
@@ -272,7 +272,7 @@ fun LiveStreamBilingualCaptionsScreen(
     val recentSpeech = remember(state.monitorEvents) {
         state.monitorEvents
             .asSequence()
-            .filter { it.type == MonitorEventType.SPEECH && it.detail.isNotBlank() }
+            .filter { (it.type == MonitorEventType.SPEECH) && it.detail.isNotBlank() }
             .take(8)
             .toList()
     }
@@ -534,6 +534,7 @@ fun LiveStreamBilingualCaptionsScreen(
                                     frameWidth = frameWidth,
                                     frameHeight = frameHeight,
                                     summary = motionSummary,
+                                    hostHealthTelemetry = state.hostHealthTelemetry,
                                     labelCounterRotationDegrees = -state.cameraRotationDeg.toFloat(),
                                     onRegionClick = { region ->
                                         if (region.kind.equals("face", ignoreCase = true) && onLabelFace != null) {
@@ -611,7 +612,7 @@ fun LiveStreamBilingualCaptionsScreen(
 
                     if (motionEnabled && showMotionHud && motionSummary != null) {
                         MotionHudBottomBadge(
-                            summary = motionSummary,
+                            hudState = state.unifiedHudState,
                             motionDetected = motionDetected,
                             motionScore = motionScore,
                             modifier = Modifier
@@ -629,7 +630,7 @@ fun LiveStreamBilingualCaptionsScreen(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     border = BorderStroke(
                         1.dp,
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                     ),
                 ) {
                     Column(modifier = Modifier.fillMaxSize()) {
@@ -1108,3 +1109,4 @@ private fun DbfsPeakMeterBar(
         }
     }
 }
+

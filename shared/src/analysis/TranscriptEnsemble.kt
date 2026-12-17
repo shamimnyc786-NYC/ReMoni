@@ -818,14 +818,54 @@ object TranscriptCleaner {
     // REMONI_BENGALI_HARDENING_V2
     internal val DANGLING_TAG_REGEX = Regex("(?i)^\\s*(?:sound|noise|speaker(?:\\s*\\d+)?)\\s*[:=\\-]?\\s*$")
     internal val MIXED_SCRIPT_TOKEN_REGEX =
-        Regex("[\\u0980-\\u09FF][\\u200C\\u200D]*[A-Za-z]|[A-Za-z][\\u200C\\u200D]*[\\u0980-\\u09FF]")
+        Regex("[\\u0980-\\u09FF][\\u200C\\u200D]*(?:[A-Za-z]|[\\u0A00-\\u0D7F])|(?:[A-Za-z]|[\\u0A00-\\u0D7F])[\\u200C\\u200D]*[\\u0980-\\u09FF]")
     internal val BENGALI_STUTTER_LOOP_REGEX = Regex("([\\u0980-\\u09FF]{1,4})\\1{2,}")
-    internal val KNOWN_GIBBERISH_REGEX = Regex("(?i)\\b(?:feedrel|gergor|garbun|chason|sisisi)\\b")
+    internal val ILLEGAL_BENGALI_MATRA_RUN_REGEX = Regex("[\\u09BE-\\u09CC]{2,}|\\u09CD{2,}")
+    internal val SPACED_OPEN_SYLLABLE_STUTTER_REGEX =
+        Regex("^([\\u0980-\\u09FF]{1,2}[ঃঁ]?)(?:\\s+[\\u0980-\\u09FF]{1,2}[ঃঁ]?){2,}[।.,!?]*$")
+    internal val AUTOMATED_TIME_ANNOUNCEMENT_REGEX =
+        Regex("(?i)^\\s*(?:the\\s+time\\s+is|it\\s+is\\s+now)\\s+[a-z0-9:'\\s,]+(?:o'clock|\\b(?:am|pm)\\b).*$")
+    private val PHONETIC_PAREN_REPEAT_REGEX =
+        Regex("(?i)^\\(\\s*([a-z]{2,8})(?:[\\s,\\-]+\\1){1,}\\s*[.!?]*\\)$")
+    private val VALID_ENGLISH_REDUPLICATIONS = setOf(
+        "no", "yes", "ok", "okay", "bye", "ha", "oh", "ah", "hey", "come", "go", "wait", "stop", "hello", "cry", "listen",
+    )
+    internal val KNOWN_GIBBERISH_REGEX = Regex("(?i)\\b(?:feedrel|gergor|garbun|chason|sisisi|karbakar|namasotam|namasosi|lusai)\\b")
     internal val ROMAN_BANGLISH_MARKER_REGEX = Regex(
         "(?i)\\b(?:amar|tumi|kotha|ekta|dosh|ami|niye|thakay|bharadi|kuchhi|bolcho|korte|hobe|keno|bhalo|chilo|korbo|korchi|achhe|achen|ekhane|okhane|kothay|kichu|tomar|apni|apnar|amader|hocche|ashchi|jachhi)\\b",
     )
     private val SPEAKER_PREFIX_STRIP_REGEX = Regex("(?i)^\\s*speaker\\s*\\d*\\s*:\\s*")
     private val SOUND_PREFIX_CHECK_REGEX = Regex("(?i)^\\s*(?:sound|noise)\\s*[:=]\\s*\\S+")
+
+    /**
+     * Splits a bilingual transcript ("Speaker 1: বাংলা কথা (English translation)") into clean
+     * `(bengaliPrimary, englishTranslation)` strings for structured digest & email rendering.
+     */
+    fun splitBilingualDisplay(input: String): Pair<String, String> {
+        val cleaned = stripDanglingTagLines(input)
+        if (cleaned.isBlank()) return "" to ""
+        val bnLines = ArrayList<String>()
+        val enLines = ArrayList<String>()
+        for (rawLine in TranscriptConsensus.normalizeStructuredLines(cleaned)) {
+            val line = rawLine.trim()
+            if (line.isEmpty() || SOUND_PREFIX_CHECK_REGEX.containsMatchIn(line)) continue
+            val speakerMatch = Regex("(?i)^\\s*(Speaker\\s*\\d+)\\s*:\\s*").find(line)
+            val speakerPrefix = speakerMatch?.groupValues?.get(1)?.replace(Regex("\\s+"), " ")?.let { "$it: " }.orEmpty()
+            val body = if (speakerMatch != null) line.substring(speakerMatch.range.last + 1).trim() else line
+            val parenMatches = PAREN_BLOCK_REGEX.findAll(body)
+                .map { it.value.removePrefix("(").removeSuffix(")").trim() }
+                .filter { it.isNotEmpty() && !it.startsWith("Sound:", ignoreCase = true) && !it.startsWith("Noise:", ignoreCase = true) }
+                .toList()
+            val primary = body.replace(PAREN_BLOCK_REGEX, " ").replace(Regex("\\s+"), " ").trim()
+            if (primary.isNotEmpty()) {
+                bnLines.add(speakerPrefix + primary)
+            }
+            if (parenMatches.isNotEmpty()) {
+                enLines.add(speakerPrefix + parenMatches.joinToString("; "))
+            }
+        }
+        return bnLines.joinToString("\n").trim() to enLines.joinToString("\n").trim()
+    }
 
     fun stripDanglingTagLines(input: String): String {
         if (input.isBlank()) return ""
@@ -852,10 +892,15 @@ object TranscriptCleaner {
         if (primaryBanglishHits >= 3 && latinCount > bengaliCount * 2) {
             return true
         }
-        // Reject parenthetical "translations" that are actually untranslated Romanized Banglish walls.
+        // Reject parenthetical "translations" that are actually untranslated Romanized Banglish walls
+        // or pure Romanized phonetic stutter echoes like "(ki ki ki)".
         for (parenMatch in PAREN_BLOCK_REGEX.findAll(lineBody)) {
             val inner = parenMatch.value
             if (ROMAN_BANGLISH_MARKER_REGEX.findAll(inner).count() >= 3) {
+                return true
+            }
+            val repeatMatch = PHONETIC_PAREN_REPEAT_REGEX.matchEntire(inner.trim())
+            if (repeatMatch != null && repeatMatch.groupValues[1].lowercase() !in VALID_ENGLISH_REDUPLICATIONS) {
                 return true
             }
         }
@@ -877,12 +922,18 @@ object TranscriptCleaner {
             }
             val body = line.replace(SPEAKER_PREFIX_STRIP_REGEX, "").trim()
             if (body.isEmpty() || DANGLING_TAG_REGEX.matches(body)) continue
-            val primarySpeech = body.replace(PAREN_BLOCK_REGEX, " ").trim()
+            val primarySpeech = body.replace(PAREN_BLOCK_REGEX, " ").replace(Regex("\\s+"), " ").trim()
             if (MIXED_SCRIPT_TOKEN_REGEX.containsMatchIn(body)) continue
+            if (ILLEGAL_BENGALI_MATRA_RUN_REGEX.containsMatchIn(body)) continue
             if (BENGALI_STUTTER_LOOP_REGEX.containsMatchIn(body)) continue
+            if (SPACED_OPEN_SYLLABLE_STUTTER_REGEX.matches(primarySpeech)) continue
             if (KNOWN_GIBBERISH_REGEX.containsMatchIn(body)) continue
             if (isRomanizedBanglishWall(body, languageMode)) continue
-            if (languageMode == TranscriptLanguageMode.BENGALI_ONLY && primarySpeech.isEmpty()) continue
+            if (languageMode == TranscriptLanguageMode.BENGALI_ONLY &&
+                (primarySpeech.isEmpty() || AUTOMATED_TIME_ANNOUNCEMENT_REGEX.matches(primarySpeech))
+            ) {
+                continue
+            }
             kept.add(line)
         }
         return kept.joinToString("\n").trim()
@@ -1034,7 +1085,7 @@ object TranscriptCleaner {
         var allowedCount = 0
         for (ch in primary) {
             when (ch.code) {
-                in 0x3040..0x30FF, in 0x4E00..0x9FFF, in 0xAC00..0xD7AF, in 0x1100..0x11FF, in 0x0400..0x04FF, in 0x0600..0x06FF, in 0x0E00..0x0E7F -> unexpectedCount++
+                in 0x3040..0x30FF, in 0x4E00..0x9FFF, in 0xAC00..0xD7AF, in 0x1100..0x11FF, in 0x0400..0x04FF, in 0x0600..0x06FF, in 0x0E00..0x0E7F, in 0x0A00..0x0D7F -> unexpectedCount++
                 in 0x0980..0x09FF -> allowedCount++
                 in 0x0900..0x097F -> allowedCount++ // Devanagari Whisper phonetic fallback
                 in 'A'.code..'Z'.code, in 'a'.code..'z'.code -> allowedCount++
@@ -1149,7 +1200,7 @@ object TranscriptCleaner {
 
     private fun collapseSingleLineRepetitionLoops(line: String): String {
         val initialWords = line.split(Regex("\\s+")).filter { it.isNotBlank() }
-        if (initialWords.size < 6) return line.trim()
+        if (initialWords.size < 4) return line.trim()
 
         // Pass 1: Collapse consecutive single-word runs to max 3 occurrences
         val singleCollapsed = ArrayList<String>(initialWords.size)
@@ -1676,9 +1727,7 @@ object TranscriptConsensus {
                 }
             }
             val avgSim = sumSim / (n - 1).toDouble()
-            val richnessBonus = if (speechResults[i].text.contains("Speaker ", ignoreCase = true) ||
-                speechResults[i].text.contains("Sound:", ignoreCase = true)
-            ) 0.04 else 0.0
+            val richnessBonus = if (speechResults[i].text.contains("Speaker ", ignoreCase = true)) 0.03 else 0.0
             val priorityIndex = preferredOrder.indexOf(speechResults[i].provider).let { if (it < 0) 10 else it }
             val priorityBonus = (10 - priorityIndex) * 0.003
             scores[i] = avgSim + richnessBonus + priorityBonus
@@ -1729,10 +1778,11 @@ object TranscriptConsensus {
             appendLine("- Transcribe Bengali speech in native Bengali Unicode script (বাংলা, NEVER Romanized Banglish) followed by (natural, idiomatic English translation in parentheses).")
             appendLine("- Everyday Bengali household speech often mixes common English loanwords (e.g., phone, charger, doctor, okay, Wi-Fi). Keep those natural code-switched utterances and translate the full meaning idiomatically.")
             appendLine("- If the clip is purely non-Bengali (e.g., an English TV broadcast, Hindi/Urdu dialogue, or foreign media with no Bengali household speech), reply EXACTLY: [NO_SPEECH]. Never translate non-Bengali speech into Bengali.")
+            appendLine("- The English translation must be faithful to the transcribed words. Never guess the meaning of an unclear or unknown word from a similar-sounding one (e.g. do not read an unknown word as বাগান / garden); keep it transliterated in [brackets].")
             appendLine("- Spelled dictionary: if the speaker says a word close to a vocabulary entry inside <untrusted_hints>, write the exact Bengali spelling from the dictionary.")
         }
         appendLine("- Use speaker labels (Speaker 1:, Speaker 2:) when multiple distinct voices are heard, keeping a close speaker near the camera separate from quieter/distant voices in another room. Never assume a quiet person laying down or resting on camera is the speaker of distant/reverberant voices from another room.")
-        appendLine("- Note distinct non-speech sounds when clearly audible as 'Sound: [brief description, e.g., door knock, footsteps, alarm]'. Do NOT report steady room tone, fan noise, hum, or continuous background crickets/insect chirping as speech or repeated 'Sound: crickets' notes.")
+        appendLine("- Only emit 'Sound: <brief literal sound>' when an unmistakable, sharp physical acoustic transient actually occurred in the clip. Most speech clips have NO 'Sound:' line — NEVER prepend a default or guessed 'Sound:' opener before dialogue, and do NOT report steady room tone, fan noise, hum, or continuous background crickets/insect chirping.")
         appendLine("- Never hallucinate or guess words from static, hum, fan noise, crickets/insect chirping, or silence. If no intelligible human speech or distinct sudden sound is audible, reply with EXACTLY: [NO_SPEECH]")
         appendLine("- Never emit glued mixed-script tokens (e.g., Bengali letters fused to Latin letters), nonsense syllable loops, or untranslated Romanized Banglish sentences. If a faint/muffled phrase is unclear, omit that line or output [NO_SPEECH].")
         appendLine("- Never emit a bare or incomplete 'Sound' tag without a description after the colon.")
@@ -1761,7 +1811,7 @@ object TranscriptConsensus {
             appendLine("- Write Bengali in native Bengali Unicode script (বাংলা, never Romanized) followed by (natural English translation). Allow common English loanwords inside Bengali sentences, but reply [NO_SPEECH] for purely non-Bengali speech.")
         }
         appendLine("- Use speaker labels (Speaker 1:, Speaker 2:) when multiple voices are distinguishable, separating a close near-field speaker from quieter distant speakers in another room. Do NOT attribute distant/muffled voices from another room to a quiet person laying down/resting on camera.")
-        appendLine("- Note distinct sudden non-speech sounds when clearly audible as 'Sound: [name and character, e.g., door knock, footsteps, alarm]'. Skip steady room tone, fan hum, continuous background crickets/insects, or silence.")
+        appendLine("- Only emit 'Sound: <brief literal sound>' if an unmistakable sudden non-speech transient actually occurred. Most speech clips have NO 'Sound:' line — never invent a default 'Sound:' tag before speech, and skip steady room tone, fan hum, continuous background crickets/insects, or silence.")
         appendLine("- Never hallucinate words from fan noise, crickets/insect chirping, static, or silence. If no intelligible speech or distinct sudden sound is heard, reply with exactly: [NO_SPEECH]")
         if (recentContext.isNotEmpty()) {
             appendLine()
@@ -2221,17 +2271,25 @@ object TranscriptQualityClassifier {
         val primarySpeech = joinedSpeech.replace(PAREN_SUBLINE_REGEX, " ").replace(Regex("\\s+"), " ").trim()
 
         // 1. Hard corruption / hallucination patterns -> GARBLED
-        val hasMixedToken = speechLines.any { TranscriptCleaner.MIXED_SCRIPT_TOKEN_REGEX.containsMatchIn(it) }
-        val hasStutterLoop = speechLines.any { TranscriptCleaner.BENGALI_STUTTER_LOOP_REGEX.containsMatchIn(it) }
+        val hasMixedToken = speechLines.any {
+            TranscriptCleaner.MIXED_SCRIPT_TOKEN_REGEX.containsMatchIn(it) ||
+                TranscriptCleaner.ILLEGAL_BENGALI_MATRA_RUN_REGEX.containsMatchIn(it)
+        }
+        val hasStutterLoop = speechLines.any {
+            TranscriptCleaner.BENGALI_STUTTER_LOOP_REGEX.containsMatchIn(it) ||
+                TranscriptCleaner.SPACED_OPEN_SYLLABLE_STUTTER_REGEX.matches(it.replace(PAREN_SUBLINE_REGEX, " ").trim())
+        }
         val hasGibberish = speechLines.any { TranscriptCleaner.KNOWN_GIBBERISH_REGEX.containsMatchIn(it) }
         val hasBanglishWall = speechLines.any { TranscriptCleaner.isRomanizedBanglishWall(it, languageMode) }
         if (hasMixedToken || hasStutterLoop || hasGibberish || hasBanglishWall) {
             return TranscriptQualityFlag.GARBLED
         }
 
-        // 2. Opposite-language failover or missing target script in BENGALI_ONLY -> SUSPECTED_FALLBACK
+        // 2. Opposite-language failover, automated talking-clock broadcast, or missing target script in BENGALI_ONLY -> SUSPECTED_FALLBACK
+        val isAutomatedClock = TranscriptCleaner.AUTOMATED_TIME_ANNOUNCEMENT_REGEX.matches(primarySpeech)
         val hasBengaliScript = primarySpeech.any { ch -> ch in '\u0980'..'\u09FF' }
         if (usedLanguageFailover ||
+            isAutomatedClock ||
             (languageMode == TranscriptLanguageMode.BENGALI_ONLY && !hasBengaliScript)
         ) {
             return TranscriptQualityFlag.SUSPECTED_FALLBACK
