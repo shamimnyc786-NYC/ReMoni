@@ -77,9 +77,8 @@ class TemporalMultimodalCorrelator(
             var newVocal = vocalization
 
             // Check if caption snippet contains a non-verbal vocalization tag (e.g. [laughter], [cough], [crying])
-            if (newVocal == null && !captionSnippet.isNullOrBlank()) {
-                val parsedCat = NonVerbalVocalizationCategory.parseFromText(captionSnippet)
-                if (parsedCat != null) {
+            if ((newVocal == null) && !captionSnippet.isNullOrBlank()) {
+                NonVerbalVocalizationCategory.parseFromText(captionSnippet)?.let { parsedCat ->
                     newVocal = NonVerbalVocalizationEvent(
                         id = "voc_${nowMs}_${nextCueIdCounter++}",
                         category = parsedCat,
@@ -92,9 +91,7 @@ class TemporalMultimodalCorrelator(
                 }
             }
 
-            if (newVocal != null) {
-                pushVocalizationLocked(newVocal)
-            }
+            newVocal?.let { pushVocalizationLocked(it) }
 
             currentAudioState = MultimodalAudioState(
                 levelDb = levelDb,
@@ -141,27 +138,38 @@ class TemporalMultimodalCorrelator(
 
     private fun evaluateCorrelation(nowMs: Long) {
         // Prune expired vocalizations
-        while (recentVocalizations.isNotEmpty() && nowMs - recentVocalizations.first().timestampMs > 15_000L) {
+        val expireCutoff = nowMs - 15_000L
+        while ((recentVocalizations.isNotEmpty()) && (recentVocalizations.first().timestampMs < expireCutoff)) {
             recentVocalizations.removeFirst()
         }
 
         // Find candidate vocalizations within correlation window
-        val recentVocal = recentVocalizations.lastOrNull { voc ->
-            nowMs - voc.timestampMs <= correlationWindowMs
+        val windowCutoff = nowMs - correlationWindowMs
+        var recentVocal: NonVerbalVocalizationEvent? = null
+        for (i in recentVocalizations.indices.reversed()) {
+            val v = recentVocalizations[i]
+            if (v.timestampMs >= windowCutoff) {
+                recentVocal = v
+                break
+            }
         }
 
         // Find candidate motion tracks (prefer moving human/taught tracks or primary moving track)
-        val movingTracks = currentMotionTracks.filter {
-            it.movementState == MovementState.MOVING || it.speedNorm > 0.02f
+        val movingTracks = ArrayList<MultimodalMotionTrack>()
+        for (i in currentMotionTracks.indices) {
+            val tr = currentMotionTracks[i]
+            if ((tr.movementState == MovementState.MOVING) || (tr.speedNorm > 0.02f)) {
+                movingTracks.add(tr)
+            }
         }
         val targetTrack = movingTracks.firstOrNull { it.isHuman }
             ?: movingTracks.firstOrNull()
             ?: currentMotionTracks.firstOrNull { it.isHuman }
             ?: currentMotionTracks.firstOrNull()
 
-        val audioSpike = currentAudioState.levelDb >= AudioDsp.AMBIENT_ALERT_DB || currentAudioState.vadActive
+        val audioSpike = (currentAudioState.levelDb >= AudioDsp.AMBIENT_ALERT_DB) || currentAudioState.vadActive
 
-        if (recentVocal != null && targetTrack != null) {
+        if ((recentVocal != null) && (targetTrack != null)) {
             val deltaMs = abs(recentVocal.timestampMs - targetTrack.timestampMs)
             if (deltaMs <= correlationWindowMs) {
                 val summary = "${recentVocal.category.iconEmoji} ${recentVocal.label} + Movement (${targetTrack.label.ifBlank { "Subject #${targetTrack.trackId}" }})"
@@ -181,10 +189,10 @@ class TemporalMultimodalCorrelator(
                     pushCorrelationHistoryLocked(cue)
                 }
             }
-        } else if (audioSpike && targetTrack != null && targetTrack.movementState == MovementState.MOVING) {
+        } else if (audioSpike && (targetTrack != null) && (targetTrack.movementState == MovementState.MOVING)) {
             val summary = "⚡ Audio Spike (${currentAudioState.levelDb.roundToInt()} dB) + Movement (${targetTrack.label.ifBlank { "Subject #${targetTrack.trackId}" }})"
             val cue = MultimodalCorrelationCue(
-                id = "cue_spike_${nowMs}",
+                id = "cue_spike_$nowMs",
                 timestampMs = nowMs,
                 motionTrackId = targetTrack.trackId,
                 subjectLabel = targetTrack.label.ifBlank { "Subject #${targetTrack.trackId}" },
@@ -202,7 +210,7 @@ class TemporalMultimodalCorrelator(
 
         // Expire active correlation cue if stale
         val activeCue = activeCorrelationCue
-        if (activeCue != null && nowMs - activeCue.timestampMs > correlationWindowMs) {
+        if ((activeCue != null) && ((nowMs - activeCue.timestampMs) > correlationWindowMs)) {
             activeCorrelationCue = null
         }
     }

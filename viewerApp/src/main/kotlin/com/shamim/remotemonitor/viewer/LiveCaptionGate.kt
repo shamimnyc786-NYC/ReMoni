@@ -19,12 +19,12 @@ internal object LiveCaptionGate {
 
     /** Milliseconds at or above [floorDb], counting only runs of 200 ms+ so clicks and knocks don't add up. */
     fun voicedMs(pcm: ShortArray, sampleRate: Int, floorDb: Float = FLOOR_DB): Int {
-        val frameSize = sampleRate * FRAME_MS / 1000
+        val frameSize = (sampleRate * FRAME_MS) / 1000
         if (frameSize <= 0) return 0
         var voicedFrames = 0
         var run = 0
         var start = 0
-        while (start + frameSize <= pcm.size) {
+        while ((start + frameSize) <= pcm.size) {
             val frame = pcm.copyOfRange(start, start + frameSize)
             if (AudioDsp.computeSpeechBandRmsDb(frame, frameSize, sampleRate) >= floorDb) {
                 run++
@@ -39,5 +39,5 @@ internal object LiveCaptionGate {
 
     fun accepts(pcm: ShortArray, sampleRate: Int): Boolean = voicedMs(pcm, sampleRate) >= MIN_VOICED_MS
 
-    fun isStale(endUtcMs: Long, nowUtcMs: Long): Boolean = nowUtcMs - endUtcMs > MAX_UTTERANCE_AGE_MS
+    fun isStale(endUtcMs: Long, nowUtcMs: Long): Boolean = (nowUtcMs - endUtcMs) > MAX_UTTERANCE_AGE_MS
 }

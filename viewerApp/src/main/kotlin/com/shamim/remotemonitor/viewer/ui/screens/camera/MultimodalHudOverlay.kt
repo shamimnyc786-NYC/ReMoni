@@ -1,3 +1,5 @@
+@file:Suppress("unused")
+
 package com.shamim.remotemonitor.viewer.ui.screens.camera
 
 import androidx.compose.foundation.BorderStroke
@@ -21,10 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -192,7 +190,7 @@ fun MultimodalAudioMeterBar(
 
             val latestVoc = audioState.latestVocalization
             val audioLabel = when {
-                latestVoc != null && (System.currentTimeMillis() - latestVoc.timestampMs < 4000L) ->
+                (latestVoc != null) && ((System.currentTimeMillis() - latestVoc.timestampMs) < 4000L) ->
                     "${latestVoc.category.iconEmoji} ${latestVoc.label}"
                 audioState.vadActive -> "🗣️ Voice Active (${(audioState.vadProbability * 100f).roundToInt()}%)"
                 audioState.levelDb >= -45f -> "Mic ${audioState.levelDb.roundToInt()} dBFS"

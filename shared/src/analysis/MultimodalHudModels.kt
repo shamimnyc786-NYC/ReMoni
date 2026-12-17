@@ -1,10 +1,11 @@
+@file:Suppress("unused")
+
 package com.shamim.remotemonitor.analysis
 
 import androidx.compose.runtime.Immutable
 import com.shamim.remotemonitor.protocol.MotionSceneSummary
 import com.shamim.remotemonitor.protocol.TrackedRegion
 import kotlin.math.hypot
-import kotlin.math.roundToInt
 
 /**
  * Kinematic movement state classification for a tracked subject or region.
@@ -46,10 +47,10 @@ data class MultimodalMotionTrack(
     val timestampMs: Long = System.currentTimeMillis(),
 ) {
     val isHuman: Boolean
-        get() = kind.equals("person", ignoreCase = true) ||
-            kind.equals("face", ignoreCase = true) ||
-            label.contains("Person", ignoreCase = true) ||
-            labelSource == "USER_TAUGHT"
+        get() = (kind.equals("person", ignoreCase = true)) ||
+            (kind.equals("face", ignoreCase = true)) ||
+            (label.contains("Person", ignoreCase = true)) ||
+            (labelSource == "USER_TAUGHT")
 
     val centerX: Float
         get() = (left + right) / 2f
@@ -90,8 +91,9 @@ data class MultimodalMotionTrack(
             val area = if (region.areaPercent.isFinite()) region.areaPercent else 0f
             val dwell = if (region.dwellSec.isFinite()) region.dwellSec else 0f
 
+            val isNearEdge = (region.left <= 0.05f) || (region.right >= 0.95f) || (region.top <= 0.05f) || (region.bottom >= 0.95f)
             val state = when {
-                dwell < 0.8f && (region.left <= 0.05f || region.right >= 0.95f || region.top <= 0.05f || region.bottom >= 0.95f) -> MovementState.ENTERING
+                (dwell < 0.8f) && isNearEdge -> MovementState.ENTERING
                 isMoving -> MovementState.MOVING
                 dwell >= 2.5f -> MovementState.STATIONARY
                 else -> MovementState.STATIONARY

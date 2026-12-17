@@ -32,7 +32,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
@@ -79,7 +78,6 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HostScreen() {
     val context = LocalContext.current
@@ -271,6 +269,7 @@ fun HostScreen() {
                     onStopServer = { HostMonitorService.stopService(context) },
                     onCopyAddress = { addr ->
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        @Suppress("UsePropertyAccessSyntax")
                         cm?.setPrimaryClip(ClipData.newPlainText("Host Address", addr))
                         uiScope.launch {
                             snackbarHostState.showSnackbar("Copied $addr")
@@ -278,6 +277,7 @@ fun HostScreen() {
                     },
                     onCopyPin = { pin ->
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        @Suppress("UsePropertyAccessSyntax")
                         cm?.setPrimaryClip(ClipData.newPlainText("Pairing PIN", pin))
                         uiScope.launch {
                             snackbarHostState.showSnackbar("Copied pairing PIN $pin")
@@ -444,11 +444,11 @@ fun HostScreen() {
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                state.availableCameras.forEach { cam ->
+                                state.availableCameras.forEach { (key, label) ->
                                     FilterChip(
-                                        selected = state.activeCameraKey == cam.key,
-                                        onClick = { controller.selectCameraSourceKey(cam.key) },
-                                        label = { Text(cam.label) },
+                                        selected = state.activeCameraKey == key,
+                                        onClick = { controller.selectCameraSourceKey(key) },
+                                        label = { Text(label) },
                                     )
                                 }
                             }
@@ -473,7 +473,7 @@ fun HostScreen() {
                             }
                         }
 
-                        val activeCam = state.availableCameras.firstOrNull { it.key == state.activeCameraKey }
+                        val activeCam = state.availableCameras.firstOrNull { (key) -> key == state.activeCameraKey }
                         val zoomSteps = remember(activeCam) {
                             buildList {
                                 val minZ = activeCam?.minZoom ?: 1f
@@ -586,11 +586,11 @@ fun HostScreen() {
                                     style = MaterialTheme.typography.labelLarge,
                                     modifier = Modifier.weight(1f),
                                 )
-                                listOf("Low" to 35, "Med" to 60, "High" to 82).forEach { (lbl, value) ->
+                                listOf("Low" to 35, "Med" to 60, "High" to 82).forEach { (first, second) ->
                                     FilterChip(
-                                        selected = abs(state.motionSensitivity - value) <= 10,
-                                        onClick = { controller.setMotionSensitivity(value) },
-                                        label = { Text(lbl) },
+                                        selected = abs(state.motionSensitivity - second) <= 10,
+                                        onClick = { controller.setMotionSensitivity(second) },
+                                        label = { Text(first) },
                                     )
                                 }
                             }
@@ -716,8 +716,7 @@ fun HostScreen() {
                         }
                         OutlinedButton(
                             onClick = {
-                                val result = controller.exportDiagnosticSnapshot()
-                                val msg = result.second
+                                val msg = controller.exportDiagnosticSnapshot().second
                                 uiScope.launch { snackbarHostState.showSnackbar(msg) }
                             },
                             modifier = Modifier.fillMaxWidth(),

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -31,7 +30,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shamim.remotemonitor.analysis.HudLayerVisibility
-import com.shamim.remotemonitor.analysis.MultimodalAudioState
 import com.shamim.remotemonitor.analysis.UnifiedHudState
 import kotlin.math.roundToInt
 
@@ -46,7 +44,7 @@ fun HostMultimodalHudStrip(
     onToggleLayer: (HudLayerVisibility) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var isExpanded by remember { mutableStateOf(false) }
+    var isExpanded by remember { mutableStateOf(value = false) }
     val visibility = hudState.hudLayerVisibility
 
     Surface(
@@ -76,11 +74,10 @@ fun HostMultimodalHudStrip(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val audioState = hudState.audioState
                     val meterColor = when {
-                        audioState.levelDb >= -18f -> Color(0xFFFF4444)
-                        audioState.vadActive -> Color(0xFFFFC107)
-                        audioState.levelDb >= -42f -> Color(0xFF00BCD4)
+                        hudState.audioState.levelDb >= -18f -> Color(0xFFFF4444)
+                        hudState.audioState.vadActive -> Color(0xFFFFC107)
+                        hudState.audioState.levelDb >= -42f -> Color(0xFF00BCD4)
                         else -> Color.White.copy(alpha = 0.35f)
                     }
                     Box(
@@ -91,8 +88,8 @@ fun HostMultimodalHudStrip(
                     )
                     Text(
                         text = hudState.activeCorrelation?.correlationSummary
-                            ?: audioState.latestVocalization?.let { "${it.category.iconEmoji} ${it.label}" }
-                            ?: if (audioState.vadActive) "VAD Active" else "HUD Standby",
+                            ?: hudState.audioState.latestVocalization?.run { "${category.iconEmoji} $label" }
+                            ?: if (hudState.audioState.vadActive) "VAD Active" else "HUD Standby",
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = Color.White,
                             fontWeight = FontWeight.Medium,
@@ -123,25 +120,22 @@ fun HostMultimodalHudStrip(
                     HudChipToggle(
                         label = "Motion",
                         active = visibility.showMotion,
-                        onClick = { onToggleLayer(visibility.copy(showMotion = !visibility.showMotion)) },
-                    )
+                    ) { onToggleLayer(visibility.copy(showMotion = !visibility.showMotion)) }
                     HudChipToggle(
                         label = "Audio",
                         active = visibility.showAudioVocalization,
-                        onClick = { onToggleLayer(visibility.copy(showAudioVocalization = !visibility.showAudioVocalization)) },
-                    )
+                    ) { onToggleLayer(visibility.copy(showAudioVocalization = !visibility.showAudioVocalization)) }
                     HudChipToggle(
                         label = "Captions",
                         active = visibility.showCaptions,
-                        onClick = { onToggleLayer(visibility.copy(showCaptions = !visibility.showCaptions)) },
-                    )
+                    ) { onToggleLayer(visibility.copy(showCaptions = !visibility.showCaptions)) }
                 }
 
                 // Recent correlation summary pills
-                hudState.activeCorrelation?.let { cue ->
+                hudState.activeCorrelation?.run {
                     Spacer(modifier = Modifier.height(2.dp))
                     Surface(
-                        color = if (cue.isUrgent) Color(0xEE881337) else Color(0xEB1E293B),
+                        color = if (isUrgent) Color(0xEE881337) else Color(0xEB1E293B),
                         shape = RoundedCornerShape(6.dp),
                     ) {
                         Row(
@@ -152,7 +146,7 @@ fun HostMultimodalHudStrip(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = cue.correlationSummary,
+                                text = correlationSummary,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = Color.White,
                                     fontSize = 10.sp,
@@ -161,7 +155,7 @@ fun HostMultimodalHudStrip(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "${(cue.confidence * 100f).roundToInt()}%",
+                                text = "${(confidence * 100f).roundToInt()}%",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = Color.White.copy(alpha = 0.8f),
                                     fontSize = 10.sp,
