@@ -59,8 +59,6 @@ identifier androidApp/src/ui/screens/streamhub/StreamHubScreen.kt 4c60d693d063
 identifier androidApp/test/host/BackgroundCameraPolicyTest.kt 860bbf41aff3
 identifier androidApp/test/host/HostServerAndTelemetryTest.kt 2f53eda45c2a
 identifier androidApp/test/host/HostServerAndTelemetryTest.kt 5076959eb177
-identifier androidApp/test/host/HostServerAndTelemetryTest.kt 716d4e826bb4
-identifier androidApp/test/host/HostServerAndTelemetryTest.kt e92c5c7e2583
 identifier androidApp/test/host/HostServerAndTelemetryTest.kt f1cbe5472e71
 identifier docs/handoff/completion-signals/adversarial-audit-layer-1-3.json fdcd44ab7927
 identifier docs/handoff/manifest.json 72a28d24e3bf
@@ -114,8 +112,6 @@ identifier viewerApp/src/test/kotlin/com/shamim/remotemonitor/viewer/ResilientCo
 identifier viewerApp/src/test/kotlin/com/shamim/remotemonitor/viewer/ResilientConnectionStateMachineTest.kt eaab2d38c6e0
 identifier viewerApp/src/test/kotlin/com/shamim/remotemonitor/viewer/ViewerUnitTest.kt 36477212abcf
 identifier viewerApp/src/test/kotlin/com/shamim/remotemonitor/viewer/ViewerUnitTest.kt 44e766c43c01
-identifier viewerApp/src/test/kotlin/com/shamim/remotemonitor/viewer/ViewerUnitTest.kt 67bcc9d22861
 identifier viewerApp/src/test/kotlin/com/shamim/remotemonitor/viewer/ViewerUnitTest.kt 860bbf41aff3
 identifier viewerApp/src/test/kotlin/com/shamim/remotemonitor/viewer/ViewerUnitTest.kt 860bbf41aff3
-identifier viewerApp/src/test/kotlin/com/shamim/remotemonitor/viewer/ViewerUnitTest.kt a0121e27ad19
 identifier viewerApp/src/test/kotlin/com/shamim/remotemonitor/viewer/ViewerUnitTest.kt b3e66a577795

@@ -86,7 +86,11 @@ _SECRETS = [
 # 100.64.0.0/10 is a network range, not a device, and is allowed.
 _IDENTIFIERS = [
     re.compile(r"\b(?:DESKTOP|LAPTOP)-[A-Z0-9]{7}\b"),
-    re.compile(r"\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b(?!/\d)"),
+    re.compile(
+        r"\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b(?!/\d)"
+        # Edges of 100.64.0.0/10, used by range-check tests, are not devices.
+        r"(?<!\b100\.64\.0\.1)(?<!\b100\.127\.255\.254)(?<!\b100\.127\.255\.255)"
+    ),
 ]
 
 # Per-maintainer identifiers: personal email, and the username used as a path
