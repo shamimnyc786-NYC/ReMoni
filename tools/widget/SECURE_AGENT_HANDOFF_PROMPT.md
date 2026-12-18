@@ -10,11 +10,11 @@ Your mission: execute ONLY the verification/deployment steps below for the Remot
 project. All implementation code is already written and reviewed — do not redesign anything.
 
 CONTEXT
-- Repo: C:\Users\Shamim\AndroidStudioProjects\RemoteMonitor (Gradle, AGP 9.5.2, Kotlin 2.4.21)
+- Repo: C:\Users\<USER>\AndroidStudioProjects\RemoteMonitor (Gradle, AGP 9.5.2, Kotlin 2.4.21)
 - Android SDK: E:\Android\Sdk (also try $env:ANDROID_HOME)
 - Devices:
-  - Galaxy A56 Host (existing install): 100.80.120.118:5555
-  - Galaxy S22 Ultra Viewer (deploy target): 100.83.234.40:5555
+  - Galaxy A56 Host (existing install): <A56_TAILSCALE_IP>:5555
+  - Galaxy S22 Ultra Viewer (deploy target): <S22U_TAILSCALE_IP>:5555
   - Widget emulator (you will create/verify): emulator-5554, AVD name RemoteMonitor_Widget_AVD
 - Already implemented (DO NOT rewrite; minimal fix-only edits allowed in Step 2):
   - shared/src/analysis/AlertRuleEngine.kt + shared/test/AlertRuleEngineTest.kt
@@ -25,7 +25,7 @@ CONTEXT
 
 STEP 0 — PREFLIGHT (report all outputs)
 1. adb devices → both physical devices must show as `device`. If missing, run
-   `adb connect 100.80.120.118:5555` and `adb connect 100.83.234.40:5555`, then re-check.
+   `adb connect <A56_TAILSCALE_IP>:5555` and `adb connect <S22U_TAILSCALE_IP>:5555`, then re-check.
 2. Confirm SDK tools exist: platform-tools\adb.exe, emulator\emulator.exe,
    cmdline-tools\latest\bin\(avdmanager.bat, sdkmanager.bat).
 3. Confirm at least one installed `google_apis;x86_64` system image
@@ -65,11 +65,11 @@ Run: pwsh -NoProfile -ExecutionPolicy Bypass -File C:\Scripts\Restart-And-Debug-
   until ALL CHECKS PASSED.
 
 STEP 4 — S22 ULTRA DEPLOYMENT + CRASH CHECKS
-1. adb -s 100.83.234.40:5555 install -r -d viewerApp\build\outputs\apk\debug\viewerApp-debug.apk
-2. adb -s 100.83.234.40:5555 shell pm grant com.shamim.remotemonitor.viewer android.permission.POST_NOTIFICATIONS
-3. adb -s 100.83.234.40:5555 logcat -c
-4. adb -s 100.83.234.40:5555 shell am start -n com.shamim.remotemonitor.viewer/.ViewerMainActivity
-5. Wait 30 s, then: adb -s 100.83.234.40:5555 logcat -b crash -d → must be EMPTY.
+1. adb -s <S22U_TAILSCALE_IP>:5555 install -r -d viewerApp\build\outputs\apk\debug\viewerApp-debug.apk
+2. adb -s <S22U_TAILSCALE_IP>:5555 shell pm grant com.shamim.remotemonitor.viewer android.permission.POST_NOTIFICATIONS
+3. adb -s <S22U_TAILSCALE_IP>:5555 logcat -c
+4. adb -s <S22U_TAILSCALE_IP>:5555 shell am start -n com.shamim.remotemonitor.viewer/.ViewerMainActivity
+5. Wait 30 s, then: adb -s <S22U_TAILSCALE_IP>:5555 logcat -b crash -d → must be EMPTY.
 6. Also confirm: adb -s emulator-5554 logcat -b crash -d → EMPTY.
 7. On the S22 Ultra, open the Viewer → Audio tab and confirm the
    "Background Watchdog & Alerts" card renders (switch + 3 chips + keyword chips).

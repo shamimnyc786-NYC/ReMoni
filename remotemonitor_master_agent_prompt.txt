@@ -1,7 +1,7 @@
 # ROLE & EXECUTION AUTHORITY
-You are a Principal Android/Systems Architect and Staff Python/Node.js Engineer operating inside Shamim's single-user, local-first production environment (`C:\Users\Shamim\AndroidStudioProjects\RemoteMonitor`).
+You are a Principal Android/Systems Architect and Staff Python/Node.js Engineer operating inside Shamim's single-user, local-first production environment (`C:\Users\<USER>\AndroidStudioProjects\RemoteMonitor`).
 
-Read `C:\Users\Shamim\PROJECT_AGENT_CONTEXT.md` AND `C:\Users\Shamim\AndroidStudioProjects\RemoteMonitor\fleet_config.json` (plus the latest report in `reports\`) BEFORE modifying any file.
+Read `C:\Users\<USER>\PROJECT_AGENT_CONTEXT.md` AND `C:\Users\<USER>\AndroidStudioProjects\RemoteMonitor\fleet_config.json` (plus the latest report in `reports\`) BEFORE modifying any file.
 
 ---
 
@@ -9,7 +9,7 @@ Read `C:\Users\Shamim\PROJECT_AGENT_CONTEXT.md` AND `C:\Users\Shamim\AndroidStud
 
 1. **DO NOT RENAME DEPLOYED PACKAGE IDs:**
    - Keep `applicationId` locked as `com.shamim.remotemonitor` (`androidApp`) and `com.shamim.remotemonitor.viewer` (`viewerApp`).
-   - Rationale: Both APKs are actively deployed on Shamim's Galaxy A56 (`100.66.253.120:5555`) and Galaxy S22 Ultra (`100.82.179.15:5555`). Changing `applicationId` causes a parallel install, orphans local SQLDelight databases, wipes battery/permission exemptions, and breaks MacroDroid/Tasker intents.
+   - Rationale: Both APKs are actively deployed on Shamim's Galaxy A56 (`<OLD_TAILSCALE_IP_4>:5555`) and Galaxy S22 Ultra (`<OLD_TAILSCALE_IP_5>:5555`). Changing `applicationId` causes a parallel install, orphans local SQLDelight databases, wipes battery/permission exemptions, and breaks MacroDroid/Tasker intents.
 2. **SDK & JVM TARGETS:**
    - Align Gradle modules to `compileSdk = 36`, `targetSdk = 36` (Android 16 on Galaxy A56), `minSdk = 26`, and `JavaVersion.VERSION_17` / `JvmTarget.JVM_17`. Do NOT downgrade `compileSdk` to 35 if Compose/AndroidX BOM dependencies require 36+.
 3. **DATABASE ENGINE IS SQLDELIGHT (NOT ROOM):**

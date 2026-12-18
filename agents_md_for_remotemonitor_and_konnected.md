@@ -6,9 +6,9 @@ This guide defines how AI coding agents and contributors should inspect, modify,
 
 ## 1. Repository & Tooling Context
 
-- **Host Application (`:androidApp`):** `com.shamim.remotemonitor` — runs on host devices such as Samsung SM-A566B (Android 17 / API 37, ADB/Tailscale `100.80.120.118:5555`).
+- **Host Application (`:androidApp`):** `com.shamim.remotemonitor` — runs on host devices such as Samsung SM-A566B (Android 17 / API 37, ADB/Tailscale `<A56_TAILSCALE_IP>:5555`).
 - **Viewer Application (`:viewerApp`):** `com.shamim.remotemonitor.viewer` — runs on viewer devices such as Samsung SM-S908U1 (Android 16 / API 36, LAN/ADB `192.168.1.242:34579`).
-- **Relay / Stream Targets & Identifiers:** Preserve existing package names (`com.shamim.remotemonitor`, `com.shamim.remotemonitor.viewer`), stream/relay endpoints (such as `100.85.157.74`), notification IDs/channels (such as ID `1001`, channel `remotemonitor_host_service`), and existing test suites unless explicitly asked to change them.
+- **Relay / Stream Targets & Identifiers:** Preserve existing package names (`com.shamim.remotemonitor`, `com.shamim.remotemonitor.viewer`), stream/relay endpoints (such as `<OLD_TAILSCALE_IP_3>`), notification IDs/channels (such as ID `1001`, channel `remotemonitor_host_service`), and existing test suites unless explicitly asked to change them.
 - **MCP & IDE Tooling:** Check available workspace MCP/index servers (such as Android Studio Index MCP at `127.0.0.1:29171`, `mcp.json`, or configured Gemini/local proxy routes) and list the exact files and symbols inspected before editing code.
 
 ---
@@ -47,7 +47,7 @@ Always ground changes in concrete runtime symptoms rather than speculative refac
    - `:androidApp:testDebugUnitTest`
    - `:viewerApp:testDebugUnitTest`
    - Debug APK assemble tasks (e.g., `:androidApp:assembleDebug`, `:viewerApp:assembleDebug`)
-4. **Provide an ADB Verification Checklist:** Conclude with exact commands/logcat tags to verify behavior on SM-A566B (`100.80.120.118:5555`) and SM-S908U1 (`192.168.1.242:34579`).
+4. **Provide an ADB Verification Checklist:** Conclude with exact commands/logcat tags to verify behavior on SM-A566B (`<A56_TAILSCALE_IP>:5555`) and SM-S908U1 (`192.168.1.242:34579`).
 
 ---
 

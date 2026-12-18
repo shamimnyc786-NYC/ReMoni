@@ -53,7 +53,7 @@ Outbound or policy-governed email workflows must enforce a strict owner-only all
 - **User Environment Variable:** `SHAMIMSTACK_ALLOWED_EMAIL` set in the `User` scope and current session (`$env:SHAMIMSTACK_ALLOWED_EMAIL`).
 - **Policy File:** `$env:USERPROFILE\.shamimstack\email_policy.json` structured with:
   - `updated_at` (ISO 8601 timestamp with offset)
-  - `allowed_recipients` (array containing the permitted owner address, e.g., `Shamimnyc786@gmail.com`)
+  - `allowed_recipients` (array containing the permitted owner address, e.g., `<OWNER_EMAIL>`)
   - `allow_external_recipients` (`false`)
   - `enforcement` (`strict-owner-only`)
 

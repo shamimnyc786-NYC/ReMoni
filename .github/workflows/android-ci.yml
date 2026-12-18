@@ -15,6 +15,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  hygiene:
+    name: Repository hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Scan for secrets and personal identifiers
+        run: python3 scripts/check_hygiene.py
+
   test-and-build:
     name: Test and assemble Android apps
     runs-on: ubuntu-latest

@@ -1,6 +1,6 @@
 # Android Studio AI Agent Prompt - Stitch MCP Material 3 UI & Type-Safe Navigation
 
-> Paste this prompt directly into Android Studio Agent Mode (with the `com.googleapis.stitch/mcp` server connected) inside `C:\Users\Shamim\AndroidStudioProjects\RemoteMonitor`.
+> Paste this prompt directly into Android Studio Agent Mode (with the `com.googleapis.stitch/mcp` server connected) inside `C:\Users\<USER>\AndroidStudioProjects\RemoteMonitor`.
 > Pair it with the two drop-in Jetpack Compose reference files (`KonnectedTheme.kt` and `KonnectedNavigation.kt`).
 
 ---
@@ -9,7 +9,7 @@
 
 ```text
 # Role: Principal Android UI/UX Architect & Jetpack Compose Engineer
-# Workspace: C:\Users\Shamim\AndroidStudioProjects\RemoteMonitor
+# Workspace: C:\Users\<USER>\AndroidStudioProjects\RemoteMonitor
 # Modules: :viewerApp (KonnectedMilon) and :androidApp (KonnectedHost)
 # Tools Available: Stitch MCP Server
 
@@ -28,7 +28,7 @@ Using the connected Stitch MCP server, inspect the generated UI designs for `Rem
 ## Step 2: Inter-Window Linking & Type-Safe Navigation Architecture
 1. Implement a single-source-of-truth Jetpack Compose `NavHost` using type-safe `@Serializable` routes (Navigation Compose 2.8+, `kotlinx-serialization-json`) based on `KonnectedNavigation.kt`:
    - Top-level destinations: `DashboardRoute`, `DevicesRoute`, `DiagnosticLogsRoute(filter = "ALL")`, `SettingsRoute`
-   - Secondary detail destinations: `DeviceDetailRoute(peerId)` (e.g., `100.85.157.74:8765`, `100.80.120.118:8765`)
+   - Secondary detail destinations: `DeviceDetailRoute(peerId)` (e.g., `<OLD_TAILSCALE_IP_3>:8765`, `<A56_TAILSCALE_IP>:8765`)
 2. Link all screens bidirectionally with zero dead-end views:
    - **Adaptive Primary Shell:** `NavigationBar` on compact width (`< 600.dp`) and `NavigationRail` on medium/expanded width (`>= 600.dp`, tablets/foldables/landscape), using `launchSingleTop = true`, `restoreState = true`, and `popUpTo(findStartDestination().id) { saveState = true }`.
    - **Contextual Deep Links:** Tapping a peer IP or latency pill on `Dashboard` navigates to `DeviceDetailRoute(peerId)`; tapping an error banner or disconnect reason navigates to `DiagnosticLogsRoute(filter = "ERROR")`.
@@ -49,7 +49,7 @@ Using the connected Stitch MCP server, inspect the generated UI designs for `Rem
    `.\gradlew.bat testDebugUnitTest assembleDebug --no-daemon`
    and fix all compiler warnings, Compose lint issues, or broken previews.
 3. Deploy built APKs with the locked supervisor script:
-   `.\Invoke-HermesAdbSupervisor.ps1 -Action Deploy -Module androidApp -Target 100.85.157.74:5555 -SkipBuild`
-   `.\Invoke-HermesAdbSupervisor.ps1 -Action Deploy -Module viewerApp  -Target 100.80.120.118:5555 -SkipBuild`
+   `.\Invoke-HermesAdbSupervisor.ps1 -Action Deploy -Module androidApp -Target <OLD_TAILSCALE_IP_3>:5555 -SkipBuild`
+   `.\Invoke-HermesAdbSupervisor.ps1 -Action Deploy -Module viewerApp  -Target <A56_TAILSCALE_IP>:5555 -SkipBuild`
 4. Output a concise navigation map (every screen and its links) and list of modified files.
 ```
