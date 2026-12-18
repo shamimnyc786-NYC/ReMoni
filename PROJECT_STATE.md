@@ -77,7 +77,7 @@ Changes span `:androidApp`, `:viewerApp`, `:shared`, Gradle build scripts, and d
 
 ## Live Device Verification (2026-11-24)
 
-- **Galaxy A56 (`100.80.120.118:5555`, `SM-A566B`, Android 17 / SDK 37) ↔ Galaxy S22 Ultra (`100.85.157.74:5555`, `SM-S908U1`)**: ✅ Deployed both debug APKs via `--no-streaming` (`KonnectedHost.apk` over international Tailscale + `KonnectedMilon.apk` over Tailscale/LAN). Verified locked/background remote `Start Camera` (`473ms` ACK, `HostMonitorService` `types=0x400000C0` = `SPECIAL_USE | CAMERA | MICROPHONE`), followed by 7+ minutes of continuous live encrypted `CAMERA_H264` streaming (`#3450+` frames) alongside Forensic Sync (`301–437 ms` RTT) with **0** encoder reconfigures, **0** decoder teardowns, **0** `StrictMode` app violations, **0** FGS type warnings, and **0** crashes on both phones.
+- **Galaxy A56 (`<A56_TAILSCALE_IP>:5555`, `SM-A566B`, Android 17 / SDK 37) ↔ Galaxy S22 Ultra (`<OLD_TAILSCALE_IP_3>:5555`, `SM-S908U1`)**: ✅ Deployed both debug APKs via `--no-streaming` (`KonnectedHost.apk` over international Tailscale + `KonnectedMilon.apk` over Tailscale/LAN). Verified locked/background remote `Start Camera` (`473ms` ACK, `HostMonitorService` `types=0x400000C0` = `SPECIAL_USE | CAMERA | MICROPHONE`), followed by 7+ minutes of continuous live encrypted `CAMERA_H264` streaming (`#3450+` frames) alongside Forensic Sync (`301–437 ms` RTT) with **0** encoder reconfigures, **0** decoder teardowns, **0** `StrictMode` app violations, **0** FGS type warnings, and **0** crashes on both phones.
 
 ## Dependencies & Toolchain
 - AGP `9.5.2`, Kotlin `2.4.21`, Compose Multiplatform `1.12.2`, CameraX `1.7.0`

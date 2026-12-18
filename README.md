@@ -117,8 +117,8 @@ RemoteMonitor transport ports are separate: authenticated TCP `8765` and optiona
 
 Authorized Tailscale/ADB endpoints:
 
-- S22 Ultra: `100.83.234.40:5555`
-- A56: `100.80.120.118:5555`
+- S22 Ultra: `<S22U_TAILSCALE_IP>:5555`
+- A56: `<A56_TAILSCALE_IP>:5555`
 
 Do not expand device trust, expose ADB publicly, or alter protected AnyDesk, Shizuku, or SystemUI Tuner components without explicit owner authorization.
 

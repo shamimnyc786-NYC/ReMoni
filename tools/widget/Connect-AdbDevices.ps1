@@ -16,7 +16,10 @@ Set-StrictMode -Version Latest
 
 $ErrorActionPreference = 'Stop'
 
-$DeviceIps = @('100.80.120.118', '100.83.234.40')
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'FleetConfig.ps1')
+$Fleet = Get-FleetConfig
+$DeviceIps = @($Fleet.HostIp, $Fleet.ViewerIp) | Where-Object { $_ }
+if (-not $DeviceIps) { Assert-FleetValue '' 'Device IPs (REMONI_HOST_IP / REMONI_VIEWER_IP)' }
 
 $adb = Join-Path $SdkRoot 'platform-tools\adb.exe'
 if (-not (Test-Path -LiteralPath $adb)) {

@@ -6,8 +6,8 @@ param(
     [switch]$ClearLogs,
     [switch]$SkipModelGuard,
     [int]$DurationSeconds    = 30,
-    [string]$HostSerial      = "100.80.120.118:5555",
-    [string]$ViewerSerial    = "100.83.234.40:5555",
+    [string]$HostSerial      = "",
+    [string]$ViewerSerial    = "",
     [string]$HostPackage     = "com.shamim.remotemonitor",
     [string]$ViewerPackage   = "com.shamim.remotemonitor.viewer",
     [string]$HostApkPath     = "",
@@ -17,6 +17,13 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+. (Join-Path (Join-Path $PSScriptRoot 'tools') 'FleetConfig.ps1')
+$Fleet = Get-FleetConfig
+if (-not $HostSerial) { $HostSerial = $Fleet.HostSerial }
+if (-not $ViewerSerial) { $ViewerSerial = $Fleet.ViewerSerial }
+Assert-FleetValue $HostSerial "Host device (-HostSerial)"
+Assert-FleetValue $ViewerSerial "Viewer device (-ViewerSerial)"
 
 function Resolve-ApkPath {
     param([string]$ExplicitPath, [string]$SearchDir, [string]$PreferredName)

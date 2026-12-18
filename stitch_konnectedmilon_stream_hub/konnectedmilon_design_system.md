@@ -7,7 +7,7 @@ description: "Material Design 3 dark-mode design system for KonnectedMilon remot
 
 KonnectedMilon is a mobile-first remote camera and home telemetry viewer designed for calm, high-contrast monitoring in low-light environments. Built on Google Material Design 3 (dark mode, baseline `#6750A4` source), it pairs deep neutral surfaces with tonal container elevation, crisp tabular metrics, and high-visibility teal active indicators (`#005046` / `#66FFE6`) for one-handed navigation and live stream legibility.
 
-The visual tone is **technical, reliable, and immediate**: every control uses generous 48px+ touch targets, monospace network addresses (`100.66.253.120:8765`), and scannable status pills without decorative clutter.
+The visual tone is **technical, reliable, and immediate**: every control uses generous 48px+ touch targets, monospace network addresses (`<OLD_TAILSCALE_IP_4>:8765`), and scannable status pills without decorative clutter.
 
 ## Colors
 
@@ -64,7 +64,7 @@ colors:
 
 ## Typography
 
-**Roboto** serves as the primary UI and display typeface across the Material Design 3 type scale, paired with **Roboto Mono** for Tailscale IP addresses (`100.66.253.120:8765`), LAN fallback routes, bitrates, and latency readouts, and **Noto Sans Bengali** for crisp multi-line Bengali live transcripts. All numeric metrics, timestamps, and network readouts use `tabular-nums`. Metric card labels are kept at 14px minimum (`label-lg` / `body-md`) to prevent clipping.
+**Roboto** serves as the primary UI and display typeface across the Material Design 3 type scale, paired with **Roboto Mono** for Tailscale IP addresses (`<OLD_TAILSCALE_IP_4>:8765`), LAN fallback routes, bitrates, and latency readouts, and **Noto Sans Bengali** for crisp multi-line Bengali live transcripts. All numeric metrics, timestamps, and network readouts use `tabular-nums`. Metric card labels are kept at 14px minimum (`label-lg` / `body-md`) to prevent clipping.
 
 ```yaml
 typography:
@@ -234,7 +234,7 @@ motion:
 
 ## Voice & Content Strategy
 
-- **Tone of voice:** Direct, technical, and reassuring. Report exact network states (`Tailscale IP 100.66.253.120:8765`, `24ms`, `2.4 Mbps`) without marketing fluff.
+- **Tone of voice:** Direct, technical, and reassuring. Report exact network states (`Tailscale IP <OLD_TAILSCALE_IP_4>:8765`, `24ms`, `2.4 Mbps`) without marketing fluff.
 - **Capitalisation:** Title Case for screen titles, navigation tabs (`Host`, `Telemetry`, `Devices`, `Settings`, `Zones`), and primary button labels (`Open Live View`, `Scan LAN / Pair PIN`); Sentence case for descriptions and alert summaries.
 - **Numbers & units:** Always use `tabular-nums` for bitrates (`2.4 Mbps`), latency (`24ms`), timestamps (`14:12`), and IP:port strings.
 

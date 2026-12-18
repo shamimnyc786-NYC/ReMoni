@@ -43,11 +43,13 @@ fun deployConfigValue(propName: String): String =
 // === DEPLOYMENT GUARD: Never install :viewerApp (KonnectedMilon) on Sole Host ===
 val verifyViewerInstallTarget = tasks.register("verifyViewerInstallTarget") {
     group = "verification"
-    description = "Blocks installing :viewerApp onto sole host SM_A566B / 100.80.120.118."
+    description = "Blocks installing :viewerApp onto sole host SM_A566B."
     notCompatibleWithConfigurationCache("Executes dynamic adb process queries.")
 
     doLast {
-        val soleHostIp = "100.80.120.118"
+        // Sole host address comes from local.properties (fleet.hostIp). Blank means
+        // the guard relies on the device model only.
+        val soleHostIp = deployConfigValue("fleet.hostIp")
         val soleHostModel = "SM_A566B"
         val adb = run {
             val androidHome = System.getenv("ANDROID_HOME")
@@ -99,14 +101,14 @@ val verifyViewerInstallTarget = tasks.register("verifyViewerInstallTarget") {
             val normModel = rawModel.uppercase().replace("-", "_")
             val ipAddr = runAdb("-s", serial, "shell", "ip", "-4", "addr")
 
-            val isSoleHost = serial.startsWith("$soleHostIp:") ||
-                ipAddr.contains(soleHostIp) ||
-                normModel.contains(soleHostModel)
+            val matchesHostIp = soleHostIp.isNotEmpty() &&
+                (serial.startsWith("$soleHostIp:") || ipAddr.contains(soleHostIp))
+            val isSoleHost = matchesHostIp || normModel.contains(soleHostModel)
 
             if (isSoleHost) {
                 throw GradleException(
                     "BLOCKED DEPLOYMENT: :viewerApp (KonnectedMilon) must NEVER be installed on Sole Host " +
-                        "$rawModel ($serial / $soleHostIp). Select SM_S908U1 (100.83.234.40:5555) or emulator-5554."
+                        "$rawModel ($serial). Select the viewer device (SM_S908U1) or emulator-5554."
                 )
             }
         }

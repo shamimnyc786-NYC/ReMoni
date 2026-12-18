@@ -12,7 +12,7 @@ purpose: Copy into the root of every new project folder as the agent system prom
 | Field | Value |
 |-------|-------|
 | Project name | `RemoteMonitor` |
-| Root path | `C:\Users\Shamim\AndroidStudioProjects\RemoteMonitor` |
+| Root path | `C:\Users\<USER>\AndroidStudioProjects\RemoteMonitor` |
 | Package / bundle ID | `com.shamim.remotemonitor` (Host `:androidApp`), `com.shamim.remotemonitor.viewer` (Viewer `:viewerApp`), `com.shamim.remotemonitor.shared` (`:shared`), `com.shamim.motionlog.admin` (`motion-logger/camera-apk/admin-app`) |
 | Primary language | Kotlin (Android / KMP), PowerShell 7.7+, Python 3.14 (nested `motion-logger`) |
 | Ports in use | `8765` (Host TCP stream/control), `8766` (UDP LAN discovery), `3001` (FreeLLMAPI via loopback and ADB reverse), `8554` / `8769-8772` (`motion-logger` RTSP/HTTP bridge), `5554` / `5555` (ADB emulator/wireless) |
@@ -64,14 +64,14 @@ purpose: Copy into the root of every new project folder as the agent system prom
 
 ```
 PROJECT_NAME=RemoteMonitor
-ROOT_PATH=C:\Users\Shamim\AndroidStudioProjects\RemoteMonitor
+ROOT_PATH=C:\Users\<USER>\AndroidStudioProjects\RemoteMonitor
 PACKAGE_ID=com.shamim.remotemonitor, com.shamim.remotemonitor.viewer, com.shamim.remotemonitor.shared
 PYTHON_VERSION=3.14
 PYTHON_BACKEND=cpu
 WHISPER_MODEL=large-v3-turbo
 DEFAULT_LLM=FreeLLMAPI
 PORTS=8765, 8766, 3001, 8554, 8769-8772, 5554, 5555
-ADB_DEVICE=emulator-5554 (widget), 100.80.120.118:5555 (Host A56), 100.83.234.40:5555 (Viewer S22 Ultra)
+ADB_DEVICE=emulator-5554 (widget), <A56_TAILSCALE_IP>:5555 (Host A56), <S22U_TAILSCALE_IP>:5555 (Viewer S22 Ultra)
 AUTH_HEADER=X-Motion-Token
 ```
 

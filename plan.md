@@ -11,7 +11,7 @@ Default transcription path for Bengali audio: hosted NVCF Riva parakeet
 (`MultiProviderTranscriber.callNvidiaAudio`, English-only model).
 
 Live probe of the NVCF parakeet endpoint against a real Bengali clip at -34 dBFS
-(report: `C:\Users\Shamim\.gemini\antigravity-acp\brain\6c3374af-de56-475c-be03-464ea216ed87\scratch\nvcf_lang_probe.txt`):
+(report: `C:\Users\<USER>\.gemini\antigravity-acp\brain\6c3374af-de56-475c-be03-464ea216ed87\scratch\nvcf_lang_probe.txt`):
 
 - `language=bn-IN` -> HTTP 404 "Model not found for language bn-IN"
 - `language=bn`    -> HTTP 404 "Model not found for language bn"

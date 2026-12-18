@@ -70,7 +70,7 @@ State explicitly: **did any edit occur after this check?** (Yes/No)
 
 ## CHECK 5 — Next-Job Handoff & Context Sync
 
-- Does `C:\Users\Shamim\PROJECT_AGENT_CONTEXT.md` need updates?
+- Does `C:\Users\<USER>\PROJECT_AGENT_CONTEXT.md` need updates?
 - Does `fleet_config.json` need updates?
 - Does any repo doc need updates?
 
