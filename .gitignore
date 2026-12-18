@@ -73,3 +73,9 @@ replay_pid*.log
 /gradle_test_output.txt
 /New Text Document.txt
 /.hygiene-private-terms
+
+# Runtime stream state (holds a session token)
+motion-logger/.native_direct_state.json
+
+__pycache__/
+*.pyc

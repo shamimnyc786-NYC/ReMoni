@@ -19,7 +19,6 @@ param(
     [ValidateSet('Preflight', 'Deploy', 'Health', 'Triage', 'Recover', 'StreamAudit')]
     [string]$Action,
 
-    [ValidateSet('100.83.234.40:5555', '100.80.120.118:5555')]
     [string]$Target,
 
     [ValidateSet('androidApp', 'viewerApp')]
@@ -29,7 +28,7 @@ param(
     [switch]$SkipBuild,
     [string]$Package,
     [string]$WorkspaceRoot = 'E:\Workspaces\ReMoni',
-    [string[]]$AllTargets = @('100.83.234.40:5555', '100.80.120.118:5555')
+    [string[]]$AllTargets = @()
 )
 
 Set-StrictMode -Version Latest
@@ -39,6 +38,13 @@ $LockFile  = Join-Path $env:TEMP 'adb_deploy.lock'
 $LogDir    = Join-Path $WorkspaceRoot 'logs'
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
+
+. (Join-Path (Join-Path $PSScriptRoot 'tools') 'FleetConfig.ps1')
+$Fleet = Get-FleetConfig
+if (-not $AllTargets -or $AllTargets.Count -eq 0) { $AllTargets = @($Fleet.ViewerSerial, $Fleet.HostSerial) | Where-Object { $_ } }
+if ($Target -and ($Target -notin $AllTargets)) {
+    throw "Target '$Target' is not a configured device. Configured: $($AllTargets -join ', ')."
+}
 
 function Get-ToolExe([string]$Name, [string[]]$Fallbacks) {
     $cmd = Get-Command $Name -ErrorAction SilentlyContinue
@@ -157,7 +163,7 @@ function Invoke-Preflight {
 }
 
 function Invoke-SafeDeploy {
-    if (-not $Target) { throw "Explicit -Target (100.83.234.40:5555 or 100.80.120.118:5555) is required for Deploy." }
+    if (-not $Target) { throw "Explicit -Target (one of: $($AllTargets -join ', ')) is required for Deploy." }
     if (-not $Module -and -not $ApkPath) { throw "Specify -Module (androidApp or viewerApp) or -ApkPath." }
 
     # Verify target state before locking
@@ -312,7 +318,7 @@ function Invoke-StreamAudit {
         $thermalWarn = ($null -ne $tempC -and $tempC -ge 40.0)
         $thermalCrit = ($null -ne $tempC -and $tempC -ge 42.0)
 
-        # 3. Socket listeners on target device (Galaxy A56 100.80.120.118 or S22 Ultra 100.83.234.40)
+        # 3. Socket listeners on target device (the configured host or viewer device)
         $netstatRes = Invoke-NativeCmd $AdbExe @('-s', $t, 'shell', 'ss -tuln') 5000
         if (-not $netstatRes.Ok -or -not $netstatRes.StdOut) {
             $netstatRes = Invoke-NativeCmd $AdbExe @('-s', $t, 'shell', 'netstat -an') 5000

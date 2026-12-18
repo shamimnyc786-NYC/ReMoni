@@ -2,8 +2,8 @@ function Invoke-KonnectedTelemetrySmokeTest {
     [CmdletBinding()]
     param(
         [string]$ProjectRoot = "E:\Workspaces\ReMoni",
-        [string[]]$HostSerial = @("100.80.120.118:5555"),
-        [string[]]$ViewerSerial = @("192.168.1.242:5555", "100.83.234.40:5555"),
+        [string[]]$HostSerial = @(),
+        [string[]]$ViewerSerial = @(),
         [string]$HostModel = "SM-A566B",
         [string]$ViewerModel = "SM-S908U1",
         [string]$HostPkg = "com.shamim.remotemonitor",
@@ -21,6 +21,13 @@ function Invoke-KonnectedTelemetrySmokeTest {
     Set-StrictMode -Version Latest
     $ErrorActionPreference = "Stop"
     $script:LastAdbExitCode = 0
+
+    . (Join-Path (Join-Path $PSScriptRoot 'tools') 'FleetConfig.ps1')
+    $fleet = Get-FleetConfig
+    if (-not $HostSerial) { $HostSerial = @($fleet.HostSerial | Where-Object { $_ }) }
+    if (-not $ViewerSerial) { $ViewerSerial = @($fleet.ViewerSerial | Where-Object { $_ }) }
+    if (-not $HostSerial) { Assert-FleetValue "" "Host device (-HostSerial)" }
+    if (-not $ViewerSerial) { Assert-FleetValue "" "Viewer device (-ViewerSerial)" }
 
     function Invoke-AdbText {
         param(

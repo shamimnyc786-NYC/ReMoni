@@ -1,6 +1,6 @@
 param(
-    [string]$A56TailscaleIp = "100.80.120.118",
-    [string]$S22TailscaleIp = "100.83.234.40",
+    [string]$A56TailscaleIp = "",
+    [string]$S22TailscaleIp = "",
     [string]$S22LanIp = "192.168.1.242",
     [int]$StreamPort = 8765,
     [int]$TcpipPort = 5555,
@@ -15,6 +15,12 @@ Set-StrictMode -Version Latest
 
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $scriptDir 'FleetConfig.ps1')
+$Fleet = Get-FleetConfig
+if (-not $A56TailscaleIp) { $A56TailscaleIp = $Fleet.HostIp }
+if (-not $S22TailscaleIp) { $S22TailscaleIp = $Fleet.ViewerIp }
+Assert-FleetValue $A56TailscaleIp "Host device IP (-A56TailscaleIp)"
+Assert-FleetValue $S22TailscaleIp "Viewer device IP (-S22TailscaleIp)"
 $stateDir = Join-Path $scriptDir "state"
 $stateFile = Join-Path $stateDir "remotemonitor_learned_state.json"
 New-Item -ItemType Directory -Force -Path $stateDir | Out-Null

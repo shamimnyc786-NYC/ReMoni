@@ -46,11 +46,13 @@ val configuredVisionToken = deployConfigValue("vision.freellmapi.apiKey")
 // === DEPLOYMENT GUARD: Only install :androidApp (KonnectedHost) on Sole Host ===
 val verifyHostInstallTarget = tasks.register("verifyHostInstallTarget") {
     group = "verification"
-    description = "Allows installing :androidApp ONLY on sole host SM_A566B / 100.80.120.118."
+    description = "Allows installing :androidApp ONLY on sole host SM_A566B."
     notCompatibleWithConfigurationCache("Executes dynamic adb process queries.")
 
     doLast {
-        val soleHostIp = "100.80.120.118"
+        // Sole host address comes from local.properties (fleet.hostIp). Blank means
+        // the guard relies on the device model only.
+        val soleHostIp = deployConfigValue("fleet.hostIp")
         val soleHostModel = "SM_A566B"
         val adb = run {
             val androidHome = System.getenv("ANDROID_HOME")
@@ -102,14 +104,14 @@ val verifyHostInstallTarget = tasks.register("verifyHostInstallTarget") {
             val normModel = rawModel.uppercase().replace("-", "_")
             val ipAddr = runAdb("-s", serial, "shell", "ip", "-4", "addr")
 
-            val isSoleHost = serial.startsWith("$soleHostIp:") ||
-                ipAddr.contains(soleHostIp) ||
-                normModel.contains(soleHostModel)
+            val matchesHostIp = soleHostIp.isNotEmpty() &&
+                (serial.startsWith("$soleHostIp:") || ipAddr.contains(soleHostIp))
+            val isSoleHost = matchesHostIp || normModel.contains(soleHostModel)
 
             if (!isSoleHost) {
                 throw GradleException(
                     "BLOCKED DEPLOYMENT: :androidApp (KonnectedHost) may ONLY be installed on Sole Host " +
-                        "$soleHostModel ($soleHostIp). Refused target: $rawModel ($serial)."
+                        "$soleHostModel. Refused target: $rawModel ($serial)."
                 )
             }
         }

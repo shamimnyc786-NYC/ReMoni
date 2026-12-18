@@ -215,7 +215,7 @@ if(-not (Test-Path -LiteralPath $script:DigestPath)) {
         if($test.ExitCode -ne 0) { throw 'digest regression tests failed' }
         Write-WatchdogLog 'digest-tests' 'PASS' 'offline digest regression suite passed'
         $digestArgs=@('-NoProfile','-ExecutionPolicy','Bypass','-File',$script:DigestPath,
-            '-SendNow','-HostTargets','100.80.120.118:5555','-ViewerTarget','100.83.234.40:5555','-HoursBack','2')
+            '-SendNow','-HoursBack','2')
         $run=Invoke-BoundedProcess (Get-Command pwsh).Source $digestArgs 180
         $combined=$run.Stdout + ' ' + $run.Stderr
         if($run.ExitCode -ne 0) { throw 'digest runner returned a nonzero exit code' }

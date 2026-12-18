@@ -2,21 +2,27 @@
 .SYNOPSIS
     Konnected Mesh Watchdog v3.5 (Gold Standard - Port 8765 Only + Auto TCP/5555 + scrcpy 4.0+)
     Elevated Self-Healing ADB / Tailscale Watchdog with Sole-Host Enforcement
-    (100.80.120.118), Dynamic Wireless-ADB -> :5555 Promotion, Tailscale-Only IPv4 Routing,
+    (configured via fleet.hostIp), Dynamic Wireless-ADB -> :5555 Promotion, Tailscale-Only IPv4 Routing,
     Deploy Lockouts, scrcpy 4.0+ Mirroring, and StrictMode Safety.
 #>
 #Requires -Version 5.1
 [CmdletBinding()]
 param(
     [string]$WorkspaceRoot = "E:\Workspaces\ReMoni",
-    [string[]]$Targets = @("100.83.234.40:5555", "100.80.120.118:5555"),
-    [string]$SoleHostIp = "100.80.120.118",
+    [string[]]$Targets = @(),
+    [string]$SoleHostIp = "",
     [int]$IntervalSeconds = 20,
     [switch]$Headless
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Continue"
+
+. (Join-Path (Join-Path $PSScriptRoot 'tools') 'FleetConfig.ps1')
+$Fleet = Get-FleetConfig
+if (-not $Targets -or $Targets.Count -eq 0) { $Targets = @($Fleet.ViewerSerial, $Fleet.HostSerial) | Where-Object { $_ } }
+if (-not $SoleHostIp) { $SoleHostIp = $Fleet.HostIp }
+Assert-FleetValue $SoleHostIp "Sole host IP (-SoleHostIp)"
 
 #region Helpers & Elevation
 function Get-SafeProp {
@@ -166,7 +172,7 @@ function Save-Config([string]$root) {
 
 function Resolve-ProjectRootUI([string]$currentRoot) {
     if ($currentRoot -and (Test-Path (Join-Path $currentRoot "androidApp")) -and (Test-Path (Join-Path $currentRoot "viewerApp"))) { return $currentRoot }
-    $searchRoots = @("C:\Users\Shamim\AndroidStudioProjects", (Join-Path $env:USERPROFILE "AndroidStudioProjects"), $env:USERPROFILE) | Select-Object -Unique | Where-Object { $_ -and (Test-Path $_) }
+    $searchRoots = @((Join-Path $env:USERPROFILE "AndroidStudioProjects"), $env:USERPROFILE) | Select-Object -Unique | Where-Object { $_ -and (Test-Path $_) }
     foreach ($base in $searchRoots) {
         foreach ($d in (Get-ChildItem -Path $base -Directory -ErrorAction SilentlyContinue)) {
             if ((Test-Path (Join-Path $d.FullName "androidApp")) -and (Test-Path (Join-Path $d.FullName "viewerApp"))) {
@@ -545,7 +551,7 @@ $WorkerBlock = {
         if (-not $allowHeal) { return @{ Target = $canonical; ActiveSerial = $null; Healthy = $false; Action = "MonitorOnly"; Note = "Probe failed ($($probe.State)); self-heal paused" } }
         if ($deployLocked)   { return @{ Target = $canonical; ActiveSerial = $null; Healthy = $false; Action = "DeferredLockout"; Note = "Probe failed ($($probe.State)); paused by deploy lock" } }
 
-        # 3. Strictly target ONLY this device's IP — NEVER try other peers (e.g. emulator 100.124.29.114)
+        # 3. Strictly target ONLY this device's IP — NEVER try other peers (e.g. the emulator)
         $backoffs = @(2, 5)
         for ($attempt = 1; $attempt -le $backoffs.Count; $attempt++) {
             Write-StructuredLog "WARN" "AdbHeal" "Target $canonical failed get-state ('$($probe.State)'). Backoff attempt $attempt/2..."
