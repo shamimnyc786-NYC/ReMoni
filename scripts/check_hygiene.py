@@ -76,7 +76,7 @@ _SECRETS = [
     re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"),
     re.compile(r"\bASIA[0-9A-Z]{16}\b"),
     re.compile(
-        r"(?i)\b(?:password|passwd|secret|api[_-]?key|token)\b\s*[:=]\s*['\"][^'\"\s]{12,}['\"]"
+        r"(?i)(?<![A-Za-z])(?:password|passwd|secret|api[_-]?key|token)\b['\"]?\s*[:=]\s*['\"][^'\"\s]{12,}['\"]"
     ),
     re.compile(r"-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----"),
 ]

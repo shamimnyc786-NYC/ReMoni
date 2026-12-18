@@ -1,16 +1,16 @@
 # Send-TranscriptSummaryEmail.ps1
 # Production RemoteMonitor digest:
-# - Pulls Host diagnostics from Galaxy A56 (100.80.120.118:5555)
-# - Pulls real Bengali transcripts (files/transcripts_digest.jsonl) from S22 Viewer (100.83.234.40:5555)
+# - Pulls Host diagnostics from the configured host phone
+# - Pulls real Bengali transcripts (files/transcripts_digest.jsonl) from the configured viewer phone
 # - Supports resume checkpointing (.transcript_email_checkpoint.json) to resume from last emailed transcript
 # - Summarizes with local Ollama (hermes3:8b) or deterministic aggregate fallback
 param (
-    [string]$EmailTo         = "Shamimnyc786@gmail.com",
+    [string]$EmailTo         = $env:REMONI_EMAIL_TO,
     [string]$SmtpServer      = "smtp.gmail.com",
     [int]$Port               = 587,
     [string]$CredPath        = (Join-Path $PSScriptRoot ".smtp_cred.xml"),
-    [string[]]$HostTargets   = @("100.80.120.118:5555"),
-    [string]$ViewerTarget    = "100.83.234.40:5555",
+    [string[]]$HostTargets   = @(),
+    [string]$ViewerTarget    = "",
     [string]$HostPackage     = "com.shamim.remotemonitor",
     [string]$ViewerPackage   = "com.shamim.remotemonitor.viewer",
     [string]$OllamaUrl       = "http://127.0.0.1:11434/api/generate",
@@ -29,6 +29,16 @@ param (
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot 'FleetConfig.ps1')
+$Fleet = Get-FleetConfig
+if (-not $HostTargets -or $HostTargets.Count -eq 0) { $HostTargets = @($Fleet.HostSerial | Where-Object { $_ }) }
+if (-not $ViewerTarget) { $ViewerTarget = $Fleet.ViewerSerial }
+# A dry run touches no device and sends nothing, so it needs no fleet or recipient.
+if (-not $DryRun) {
+    Assert-FleetValue $ViewerTarget "Viewer device (-ViewerTarget)"
+    if (-not $HostTargets) { Assert-FleetValue "" "Host device (-HostTargets)" }
+}
+if ($SendNow -and -not $DryRun -and -not $EmailTo) { throw "Recipient is not configured. Set REMONI_EMAIL_TO or pass -EmailTo." }
 [Console]::OutputEncoding = $OutputEncoding = [Text.UTF8Encoding]::new($false)
 $hostTz = [TimeZoneInfo]::FindSystemTimeZoneById($HostTimeZoneId)
 $CheckpointFile = [IO.Path]::GetFullPath($CheckpointFile, $PWD.Path)

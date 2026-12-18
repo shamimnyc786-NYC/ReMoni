@@ -1,9 +1,16 @@
 [CmdletBinding()]
 param(
-    [string]$HostDeviceSerial = "100.80.120.118:5555",
-    [string]$ViewerDeviceSerial = "100.83.234.40:5555"
+    [string]$HostDeviceSerial = "",
+    [string]$ViewerDeviceSerial = ""
 )
 Set-StrictMode -Version Latest
+
+. (Join-Path (Join-Path $PSScriptRoot 'tools') 'FleetConfig.ps1')
+$Fleet = Get-FleetConfig
+if (-not $HostDeviceSerial) { $HostDeviceSerial = $Fleet.HostSerial }
+if (-not $ViewerDeviceSerial) { $ViewerDeviceSerial = $Fleet.ViewerSerial }
+Assert-FleetValue $HostDeviceSerial "Host device (-HostDeviceSerial)"
+Assert-FleetValue $ViewerDeviceSerial "Viewer device (-ViewerDeviceSerial)"
 
 
 $ErrorActionPreference = "Stop"

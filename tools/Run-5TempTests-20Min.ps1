@@ -47,7 +47,7 @@ function Invoke-RunCycle {
 
     # 2. Run Device Transcript Sync & Digest
     $digestScript = Join-Path $PSScriptRoot "Send-TranscriptSummaryEmail.ps1"
-    $digestOut = pwsh -NoProfile -ExecutionPolicy Bypass -File $digestScript -ViewerTarget "100.83.234.40:5555" -HoursBack 2 2>&1 | Out-String
+    $digestOut = pwsh -NoProfile -ExecutionPolicy Bypass -File $digestScript -HoursBack 2 2>&1 | Out-String
     if ($LASTEXITCODE) { throw "Digest generation failed" }
     Write-Host $digestOut -ForegroundColor Gray
     Add-Content -Path $logFile -Value $digestOut -Encoding UTF8
