@@ -50,7 +50,7 @@ class ResilientConnectionStateMachineTest {
             transportAdapter = adapter,
             endpointsProvider = { ResilientConnectionStateMachine.DEFAULT_ENDPOINTS },
             networkEvents = MutableSharedFlow(),
-            transportSnapshotProvider = { TransportSnapshot(hasActiveVpn = true, tailscaleIpv4 = "100.83.234.40") },
+            transportSnapshotProvider = { TransportSnapshot(hasActiveVpn = true, tailscaleIpv4 = "192.0.2.20") },
             jitterFraction = 0.0,
             random = Random(42)
         )
@@ -66,22 +66,32 @@ class ResilientConnectionStateMachineTest {
 
     @Test
     fun ordersTailscaleFirstWhenVpnReadyAndLanFirstWhenVpnDown() {
-        val vpnReady = TransportSnapshot(hasActiveVpn = true, tailscaleIpv4 = "100.80.120.118")
+        val vpnReady = TransportSnapshot(hasActiveVpn = true, tailscaleIpv4 = "192.0.2.10")
         val vpnDown = TransportSnapshot(hasActiveVpn = false, tailscaleIpv4 = null)
 
         val primaryOrder = ResilientConnectionStateMachine.buildOrderedEndpoints(
-            ResilientConnectionStateMachine.DEFAULT_ENDPOINTS,
+            TEST_FLEET_ENDPOINTS,
             vpnReady
         )
         assertEquals(EndpointTier.TAILSCALE_PRIMARY, primaryOrder.first().tier)
-        assertEquals("100.83.234.40", primaryOrder[0].host)
-        assertEquals("100.80.120.118", primaryOrder[1].host)
+        assertEquals("192.0.2.20", primaryOrder[0].host)
+        assertEquals("192.0.2.10", primaryOrder[1].host)
 
         val fallbackOrder = ResilientConnectionStateMachine.buildOrderedEndpoints(
-            ResilientConnectionStateMachine.DEFAULT_ENDPOINTS,
+            TEST_FLEET_ENDPOINTS,
             vpnDown
         )
         assertEquals(EndpointTier.LAN_FALLBACK, fallbackOrder.first().tier)
+    }
+
+    @Test
+    fun defaultEndpointsCarryNoDeviceAddresses() {
+        val defaults = ResilientConnectionStateMachine.buildOrderedEndpoints(
+            emptyList(),
+            TransportSnapshot(hasActiveVpn = true, tailscaleIpv4 = "192.0.2.10")
+        )
+        assertTrue(defaults.isNotEmpty())
+        assertTrue(defaults.all { it.tier == EndpointTier.EMULATOR_BRIDGE })
     }
 
     @Test
@@ -100,10 +110,10 @@ class ResilientConnectionStateMachineTest {
         val sm = ResilientConnectionStateMachine(
             transportAdapter = adapter,
             endpointsProvider = {
-                listOf(PeerEndpoint("100.83.234.40", 8765, EndpointTier.TAILSCALE_PRIMARY))
+                listOf(PeerEndpoint("192.0.2.20", 8765, EndpointTier.TAILSCALE_PRIMARY))
             },
             networkEvents = events,
-            transportSnapshotProvider = { TransportSnapshot(hasActiveVpn = true, tailscaleIpv4 = "100.80.120.118") },
+            transportSnapshotProvider = { TransportSnapshot(hasActiveVpn = true, tailscaleIpv4 = "192.0.2.10") },
             jitterFraction = 0.0,
             dispatcher = dispatcher
         )
@@ -118,7 +128,7 @@ class ResilientConnectionStateMachineTest {
         events.tryEmit(
             NetworkChangeEvent(
                 reason = "vpn_available",
-                snapshot = TransportSnapshot(hasActiveVpn = true, tailscaleIpv4 = "100.80.120.118")
+                snapshot = TransportSnapshot(hasActiveVpn = true, tailscaleIpv4 = "192.0.2.10")
             )
         )
         runCurrent()
@@ -147,10 +157,10 @@ class ResilientConnectionStateMachineTest {
         val sm = ResilientConnectionStateMachine(
             transportAdapter = adapter,
             endpointsProvider = {
-                listOf(PeerEndpoint("100.80.120.118", 8765, EndpointTier.TAILSCALE_PRIMARY))
+                listOf(PeerEndpoint("192.0.2.10", 8765, EndpointTier.TAILSCALE_PRIMARY))
             },
             networkEvents = MutableSharedFlow(),
-            transportSnapshotProvider = { TransportSnapshot(hasActiveVpn = true, tailscaleIpv4 = "100.83.234.40") },
+            transportSnapshotProvider = { TransportSnapshot(hasActiveVpn = true, tailscaleIpv4 = "192.0.2.20") },
             heartbeatIntervalMs = 15_000L,
             jitterFraction = 0.0,
             dispatcher = dispatcher
@@ -169,5 +179,15 @@ class ResilientConnectionStateMachineTest {
 
         sm.stop()
         runCurrent()
+    }
+
+    private companion object {
+        // Documentation addresses (RFC 5737), never real devices.
+        val TEST_FLEET_ENDPOINTS = listOf(
+            PeerEndpoint(host = "192.0.2.20", port = 8765, tier = EndpointTier.TAILSCALE_PRIMARY),
+            PeerEndpoint(host = "192.0.2.10", port = 8765, tier = EndpointTier.TAILSCALE_PRIMARY),
+            PeerEndpoint(host = "198.51.100.42", port = 8765, tier = EndpointTier.LAN_FALLBACK),
+            PeerEndpoint(host = "10.0.2.2", port = 8765, tier = EndpointTier.EMULATOR_BRIDGE),
+        )
     }
 }

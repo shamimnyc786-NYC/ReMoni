@@ -1,5 +1,6 @@
 package com.shamim.remotemonitor.ui.screens.host
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,9 +13,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.shamim.remotemonitor.analysis.HudLayerVisibility
+import com.shamim.remotemonitor.analysis.UnifiedHudState
 import com.shamim.remotemonitor.host.HostUiState
 import com.shamim.remotemonitor.protocol.StreamQuality
 import com.shamim.remotemonitor.protocol.VideoCodecMode
@@ -29,7 +35,6 @@ fun HostControlCenterScreen(
     onToggleCamera: (Boolean) -> Unit,
     onToggleAudio: (Boolean) -> Unit,
     onToggleScreen: (Boolean) -> Unit,
-    onToggleForensicArchiver: (Boolean) -> Unit,
     onSelectQuality: (StreamQuality) -> Unit,
     onSelectCodec: (VideoCodecMode) -> Unit,
     onRestartDaemon: () -> Unit,
@@ -39,6 +44,8 @@ fun HostControlCenterScreen(
     modifier: Modifier = Modifier,
 ) {
     var section by rememberSaveable { mutableIntStateOf(0) }
+    var hudLayerVisibility by remember { mutableStateOf(HudLayerVisibility()) }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.tacticalCanvas,
@@ -61,13 +68,22 @@ fun HostControlCenterScreen(
             }
         },
         bottomBar = {
-            HostTacticalBottomBar(HostTacticalTab.CONTROL_CENTER, onSelectTab)
-        },
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Compact HUD strip floating right above tactical bottom bar
+                HostMultimodalHudStrip(
+                    hudState = state.unifiedHudState.copy(
+                        hudLayerVisibility = hudLayerVisibility
+                    ),
+                    onToggleLayer = { hudLayerVisibility = it },
+                )
+                HostTacticalBottomBar(HostTacticalTab.CONTROL_CENTER, onSelectTab)
+            }
+        }
     ) { padding ->
         when (section) {
             0 -> HostControlPanelScreen(
                 state, onSelectTab, onToggleServer, onToggleCamera, onToggleAudio, onToggleScreen,
-                onToggleForensicArchiver, onSelectQuality, onSelectCodec, onRestartDaemon,
+                onSelectQuality, onSelectCodec, onRestartDaemon,
                 onEmergencyStop, onOpenSurvivalSheet, onOpenStreamHub,
                 modifier = Modifier.padding(padding),
             )

@@ -496,9 +496,9 @@ class AdaptiveStreamController(
         }
         if (stallDelta > 0L || dropDelta >= 12L) {
             level = maxOf(level, 3)
-        } else if (dropDelta >= 4L || pendingFrames >= 2) {
+        } else if (dropDelta >= 4L || pendingFrames >= PENDING_FRAMES_L2) {
             level = maxOf(level, 2)
-        } else if (dropDelta >= 1L) {
+        } else if (dropDelta >= 1L || pendingFrames >= PENDING_FRAMES_L1) {
             level = maxOf(level, 1)
         }
         return level
@@ -571,6 +571,10 @@ class AdaptiveStreamController(
         private val THERMAL_ENTER_HEADROOM = floatArrayOf(0.75f, 0.85f, 0.95f, 1.15f)
         private const val THERMAL_HEADROOM_HYSTERESIS = 0.07f
 
+        // Pending frames are real queue depth: SPS/PPS + IDR alone is 2, which is not congestion.
+        private const val PENDING_FRAMES_L1 = 3
+        private const val PENDING_FRAMES_L2 = 5
+
         const val MIN_H264_BITRATE_BPS: Int = 90_000
         const val MAX_H264_BITRATE_BPS: Int = 12_000_000
         const val MIN_FPS: Int = 2
@@ -579,14 +583,14 @@ class AdaptiveStreamController(
         const val MAX_CAMERA_WIDTH: Int = 1920
 
         fun baseBitrateFor(quality: StreamQuality): Int = when (quality) {
-            StreamQuality.LOW -> 2_500_000
-            StreamQuality.MEDIUM -> 5_000_000
-            StreamQuality.HIGH -> 8_500_000
+            StreamQuality.LOW -> 900_000
+            StreamQuality.MEDIUM -> 2_500_000
+            StreamQuality.HIGH -> 5_000_000
         }
 
         fun baseFpsFor(quality: StreamQuality): Int = when (quality) {
-            StreamQuality.LOW -> 30
-            StreamQuality.MEDIUM -> 30
+            StreamQuality.LOW -> 18
+            StreamQuality.MEDIUM -> 24
             StreamQuality.HIGH -> 30
         }
 

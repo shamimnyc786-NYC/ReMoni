@@ -585,12 +585,12 @@ class HardwareVideoEncoder(
         private const val STEADY_DEQUEUE_TIMEOUT_US = 12_000L
         private const val MAX_DRAIN_ITERATIONS = 8
         private const val HARDWARE_RECOVERY_COOLDOWN_MS = 15_000L
-        const val KEY_FRAME_INTERVAL_SEC = 4
+        const val KEY_FRAME_INTERVAL_SEC = 2
 
         fun bitrateForQuality(quality: StreamQuality): Int = when (quality) {
-            StreamQuality.LOW -> 2_500_000
-            StreamQuality.MEDIUM -> 5_000_000
-            StreamQuality.HIGH -> 8_500_000
+            StreamQuality.LOW -> 900_000
+            StreamQuality.MEDIUM -> 2_500_000
+            StreamQuality.HIGH -> 5_000_000
         }
 
         @Suppress("unused", "UNUSED_PARAMETER", "SameReturnValue")

@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -69,11 +68,11 @@ fun enrichMotionSummaryWithFaces(
     if (freshTracks.isEmpty()) return base
 
     val usedTrackIds = HashSet<Int>()
-    val enrichedRegions = base.regions.map { region ->
+    val enrichedRegions = base.regions.asSequence().map { region ->
         if (!region.kind.equals("face", ignoreCase = true)) {
             region
         } else {
-            val matched = freshTracks.firstOrNull { it.trackId == region.id && it.trackId > 0 }
+            val matched = freshTracks.firstOrNull { (it.trackId == region.id) && (it.trackId > 0) }
                 ?: freshTracks.maxByOrNull { t ->
                     faceBoxIoU(
                         region.left,
@@ -128,10 +127,10 @@ fun enrichMotionSummaryWithFaces(
         if (track.trackId in usedTrackIds) continue
         val w = (track.boxRight - track.boxLeft).coerceAtLeast(0f)
         val h = (track.boxBottom - track.boxTop).coerceAtLeast(0f)
-        if (w <= 0.01f || h <= 0.01f) continue
+        if ((w <= 0.01f) || (h <= 0.01f)) continue
         val alreadyCovered = enrichedRegions.any { r ->
             r.kind.equals("face", ignoreCase = true) &&
-                    faceBoxIoU(
+                    (faceBoxIoU(
                         r.left,
                         r.top,
                         r.right,
@@ -139,8 +138,8 @@ fun enrichMotionSummaryWithFaces(
                         track.boxLeft,
                         track.boxTop,
                         track.boxRight,
-                        track.boxBottom
-                    ) >= 0.35f
+                        track.boxBottom,
+                    ) >= 0.35f)
         }
         if (!alreadyCovered) {
             enrichedRegions.add(
@@ -149,7 +148,7 @@ fun enrichMotionSummaryWithFaces(
                     kind = "face",
                     label = track.displayName.ifBlank { "Face" },
                     confidence = if (track.similarity > 0f) track.similarity else track.qualityScore.coerceAtLeast(
-                        0.75f
+                        0.75f,
                     ),
                     left = track.boxLeft,
                     top = track.boxTop,
@@ -178,9 +177,9 @@ fun hitTestRegion(
     frameHeight: Int,
     regions: List<TrackedRegion>,
     touchPaddingPx: Float = 24f,
-    topLabelPaddingPx: Float = 36f,
+    topLabelPaddingPx: Float = 42f,
 ): TrackedRegion? {
-    if (frameWidth <= 0 || frameHeight <= 0 || canvasSize.width <= 0 || canvasSize.height <= 0) {
+    if ((frameWidth <= 0) || (frameHeight <= 0) || (canvasSize.width <= 0) || (canvasSize.height <= 0)) {
         return null
     }
     if (regions.isEmpty()) return null
@@ -198,10 +197,15 @@ fun hitTestRegion(
     var bestArea = Float.MAX_VALUE
     var bestDistance = Float.MAX_VALUE
     for (region in regions) {
-        val left = originX + region.left.coerceIn(0f, 1f) * dispW
-        val top = originY + region.top.coerceIn(0f, 1f) * dispH
-        val right = originX + region.right.coerceIn(0f, 1f) * dispW
-        val bottom = originY + region.bottom.coerceIn(0f, 1f) * dispH
+        val regLeft = if (region.left.isFinite()) region.left.coerceIn(0f, 1f) else 0f
+        val regTop = if (region.top.isFinite()) region.top.coerceIn(0f, 1f) else 0f
+        val regRight = if (region.right.isFinite()) region.right.coerceIn(0f, 1f) else 0f
+        val regBottom = if (region.bottom.isFinite()) region.bottom.coerceIn(0f, 1f) else 0f
+
+        val left = originX + regLeft * dispW
+        val top = originY + regTop * dispH
+        val right = originX + regRight * dispW
+        val bottom = originY + regBottom * dispH
         if (right <= left || bottom <= top) continue
 
         // Fit's centered display rect is the exact same transform used by the video surface.
@@ -248,7 +252,6 @@ private fun faceBoxIoU(
  * screen. Lets the user assign an existing family member or create and enroll a new person in
  * one step without leaving fullscreen video.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FaceLabelDialog(
     faceRegion: TrackedRegion,
@@ -383,7 +386,9 @@ fun FaceLabelDialog(
                         "Father" to MemberRole.PARENT,
                         "Brother" to MemberRole.CHILD,
                     )
-                    quickFacePresets.forEach { (presetName, presetRole) ->
+                    quickFacePresets.forEach { preset ->
+                        val presetName = preset.first
+                        val presetRole = preset.second
                         FilterChip(
                             selected = newPersonName.equals(presetName, ignoreCase = true),
                             onClick = {
@@ -396,7 +401,7 @@ fun FaceLabelDialog(
                             label = {
                                 Text(
                                     presetName,
-                                    style = MaterialTheme.typography.labelSmall
+                                    style = MaterialTheme.typography.labelSmall,
                                 )
                             },
                         )
@@ -425,7 +430,7 @@ fun FaceLabelDialog(
                                 label = {
                                     Text(
                                         role.name,
-                                        style = MaterialTheme.typography.labelSmall
+                                        style = MaterialTheme.typography.labelSmall,
                                     )
                                 },
                             )

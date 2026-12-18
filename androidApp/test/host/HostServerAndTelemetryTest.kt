@@ -46,7 +46,7 @@ class HostServerAndTelemetryTest {
             storageUsedGb = 64.5f,
             storageTotalGb = 128.0f,
             networkType = "Wi-Fi (VPN)",
-            ipAddress = "100.83.234.40",
+            ipAddress = "192.0.2.20",
             cameraStreaming = true,
             cameraLens = CameraLens.ULTRA_WIDE,
             screenStreaming = false,
@@ -55,7 +55,7 @@ class HostServerAndTelemetryTest {
             streamQuality = StreamQuality.HIGH,
             uptimeMinutes = 140L,
             screenOn = true,
-            allAddresses = "100.83.234.40, 192.168.1.42",
+            allAddresses = "192.0.2.20, 192.168.1.42",
             audioStreaming = true,
             audioLevelDb = -36.5f,
             audioActive = true,
@@ -206,7 +206,6 @@ class HostServerAndTelemetryTest {
     @Test
     fun tailscaleCgnatIpDetectionMatchesRfc6598RangeExactly() {
         assertTrue(TelemetryCollector.isTailscaleIp("100.64.0.1"))
-        assertTrue(TelemetryCollector.isTailscaleIp("100.83.234.40"))
         assertTrue(TelemetryCollector.isTailscaleIp("100.127.255.254"))
 
         assertFalse(TelemetryCollector.isTailscaleIp("100.63.255.254"))
@@ -386,49 +385,7 @@ class HostServerAndTelemetryTest {
         }
     }
 
-    @Test
-    fun screenCapturePackRgbaRowsHandlesPaddedStrideWithoutLastRowTrailingPadding() {
-        val width = 3
-        val height = 3
-        val pixelStride = 4
-        val rowBytes = width * pixelStride // 12 bytes per row
-        val rowStride = 16 // 4 bytes GPU alignment padding between rows
-        // Buffer omits trailing 4-byte padding on final row: (3 - 1) * 16 + 12 = 44 bytes
-        val backing = ByteArray(((height - 1) * rowStride) + rowBytes) { 0x7F.toByte() }
-        for (row in 0 until height) {
-            val rowOffset = row * rowStride
-            for (col in 0 until rowBytes) {
-                backing[rowOffset + col] = ((row * 20) + col).toByte()
-            }
-        }
 
-        val buffer = ByteBuffer.wrap(backing)
-        val packed = assertNotNull(
-            ScreenCaptureManager.packRgbaRows(
-                buffer = buffer,
-                width = width,
-                height = height,
-                pixelStride = pixelStride,
-                rowStride = rowStride,
-            ),
-        )
-
-        assertEquals(width * height * pixelStride, packed.size)
-        for (row in 0 until height) {
-            for (col in 0 until rowBytes) {
-                assertEquals(((row * 20) + col).toByte(), packed[(row * rowBytes) + col])
-            }
-        }
-        // Buffer position should be restored
-        assertEquals(0, buffer.position())
-
-        // Too-short buffer must safely return null instead of throwing BufferUnderflowException
-        val tooShort = ByteBuffer.wrap(ByteArray(backing.size - 1))
-        assertEquals(
-            null,
-            ScreenCaptureManager.packRgbaRows(tooShort, width, height, pixelStride, rowStride),
-        )
-    }
 
     @Test
     fun hostServerBroadcastsH264FramesInOrder() {

@@ -745,6 +745,7 @@ internal fun ViewerScreen(
                                 val (_, msg) = client.removeAlertKeyword(keyword)
                                 uiScope.launch { snackbarHostState.showSnackbar(msg) }
                             },
+                            onFaceSimilarityThresholdChange = client::setFaceRecognitionSimilarityThreshold,
                         )
 
                         ViewerTab.CONTROLS -> {
@@ -1036,10 +1037,11 @@ private fun ConnectScreen(
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
                 )
                 
-                val quickDevices = listOf(
-                    Triple("A56 (android-device)", "android-device", 8765),
-                    Triple("A56 (Tailscale IP)", "100.80.120.118", 8765),
-                )
+                val fleetHostIp = FleetConfig.current.hostIp
+                val quickDevices = buildList {
+                    add(Triple("A56 (android-device)", "android-device", 8765))
+                    if (fleetHostIp.isNotEmpty()) add(Triple("A56 (Tailscale IP)", fleetHostIp, 8765))
+                }
 
                 quickDevices.forEach { (name, ip, port) ->
                     HorizontalDivider(color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.2f))
@@ -1691,6 +1693,7 @@ private fun AudioTab(
     onAlertConfigChange: (ViewerAlertConfig) -> Unit,
     onAddAlertKeyword: (String) -> Unit,
     onRemoveAlertKeyword: (String) -> Unit,
+    onFaceSimilarityThresholdChange: (Float) -> Unit,
 ) {
     val micLive = state.telemetry?.audioStreaming == true
     var eventFilter by remember { mutableStateOf<MonitorEventType?>(null) }
@@ -1882,6 +1885,12 @@ private fun AudioTab(
                 }
             }
         }
+
+        // Face Recognition Sensitivity Control
+        FaceRecognitionCard(
+            currentThreshold = state.faceSimilarityThreshold,
+            onThresholdChange = onFaceSimilarityThresholdChange,
+        )
 
         // Gold-Standard Multi-Provider AI Audio Transcriber (Google + FreeLLMAPI + HuggingFace + NVIDIA)
         val transcriberCardState = remember(
@@ -2609,7 +2618,7 @@ private fun CameraTab(
                             ) {
                                 if (showHudBadge) {
                                     MotionHudBottomBadge(
-                                        summary = motionSummary,
+                                        hudState = state.unifiedHudState,
                                         motionDetected = motionDetected,
                                         motionScore = motionScore,
                                         modifier = Modifier.align(Alignment.Start),
@@ -2626,7 +2635,7 @@ private fun CameraTab(
                         }
                     } else if (showHudBadge) {
                         MotionHudBottomBadge(
-                            summary = motionSummary,
+                            hudState = state.unifiedHudState,
                             motionDetected = motionDetected,
                             motionScore = motionScore,
                             modifier = Modifier
@@ -4361,13 +4370,19 @@ private val StaticReticleArcDash = PathEffect.dashPathEffect(floatArrayOf(12f, 8
 internal fun MotionHudCanvasOverlay(
     frameWidth: Int,
     frameHeight: Int,
-    summary: MotionSceneSummary?,
+    summary: MotionSceneSummary? = null,
+    hudState: com.shamim.remotemonitor.analysis.UnifiedHudState? = null,
     modifier: Modifier = Modifier,
     labelCounterRotationDegrees: Float = 0f,
     hostHealthTelemetry: WireMessage.HostHealthTelemetry? = null,
     onRegionClick: ((TrackedRegion) -> Unit)? = null,
 ) {
-    val rawRegions = summary?.regions.orEmpty()
+    val activeSummary = hudState?.activeSummary ?: summary
+    val rawRegions = if (hudState != null) {
+        hudState.motionTracks.map { it.toTrackedRegion() }
+    } else {
+        activeSummary?.regions.orEmpty()
+    }
     val filteredRegions = rawRegions.filter { reg ->
         val w = reg.right - reg.left
         val h = reg.bottom - reg.top
@@ -4404,7 +4419,7 @@ internal fun MotionHudCanvasOverlay(
         }
     }
 
-    val hudInfoText = remember(summary, hostHealthTelemetry, regions.size) {
+    val hudInfoText = remember(activeSummary, hostHealthTelemetry, regions.size) {
         if (hostHealthTelemetry != null) {
             val motionStr = hostHealthTelemetry.motionState?.let { state ->
                 val g = hostHealthTelemetry.accelPeakG?.let { String.format(Locale.US, "%.2f", it) }
@@ -4446,14 +4461,14 @@ internal fun MotionHudCanvasOverlay(
             } ?: "Uptime: N/A"
 
             "$motionStr • $proxStr\n$hostStr • $thermStr • $uptimeStr"
-        } else if (summary != null) {
+        } else if (activeSummary != null) {
             "ML TRACKS: ${regions.size}  •  BOUT: ${
                 String.format(
                     Locale.US,
                     "%.1fs",
-                    summary.boutDurationSec
+                    activeSummary.boutDurationSec
                 )
-            }  •  PEAK: ${summary.peakScore.roundToInt()}%"
+            }  •  PEAK: ${(activeSummary.peakScore * 100f).toInt()}%"
         } else {
             ""
         }
@@ -4834,13 +4849,19 @@ internal fun MotionHudCanvasOverlay(
 
 @Composable
 internal fun MotionHudBottomBadge(
-    summary: MotionSceneSummary,
-    motionDetected: Boolean,
-    motionScore: Float,
+    summary: MotionSceneSummary? = null,
+    hudState: com.shamim.remotemonitor.analysis.UnifiedHudState = com.shamim.remotemonitor.analysis.UnifiedHudState(),
+    motionDetected: Boolean = false,
+    motionScore: Float = 0f,
     modifier: Modifier = Modifier,
 ) {
-    val mlNarrativeLabel = remember(summary, motionDetected, motionScore) {
-        val targetsStr = if (summary.regions.isNotEmpty()) {
+    val activeSummary = summary ?: hudState.activeSummary
+    val activeCue = hudState.activeCorrelation
+    val mlNarrativeLabel = remember(hudState, motionDetected, motionScore) {
+        if (activeCue != null) {
+            return@remember "⚡ ${activeCue.correlationSummary}"
+        }
+        val targetsStr = if (summary?.regions?.isNotEmpty() == true) {
             val faceCount = summary.regions.count { it.kind.equals("face", ignoreCase = true) }
             val personCount = summary.regions.count { it.kind.equals("person", ignoreCase = true) }
             val objectCount = summary.regions.count { it.kind.equals("object", ignoreCase = true) }
@@ -4853,14 +4874,16 @@ internal fun MotionHudBottomBadge(
             parts.joinToString(", ")
         } else ""
 
+        val newSceneLabels = summary?.newSceneLabels.orEmpty()
+        val sceneLabels = summary?.sceneLabels.orEmpty()
         when {
-            summary.newSceneLabels.isNotEmpty() ->
-                "ML NEW: ${summary.newSceneLabels.take(2).joinToString(" • ")}"
-            motionDetected && summary.activitySummary.isNotBlank() ->
+            newSceneLabels.isNotEmpty() ->
+                "ML NEW: ${newSceneLabels.take(2).joinToString(" • ")}"
+            motionDetected && summary?.activitySummary?.isNotBlank() == true ->
                 "ML: ${summary.activitySummary}${if (targetsStr.isNotBlank()) " ($targetsStr)" else ""}"
-            summary.sceneLabels.isNotEmpty() ->
-                "ML SCENE: ${summary.sceneLabels.take(2).joinToString(" • ")}"
-            summary.activitySummary.isNotBlank() ->
+            sceneLabels.isNotEmpty() ->
+                "ML SCENE: ${sceneLabels.take(2).joinToString(" • ")}"
+            summary?.activitySummary?.isNotBlank() == true ->
                 summary.activitySummary
             motionDetected ->
                 "Dynamic Motion ${motionScore.roundToInt()}%${if (targetsStr.isNotBlank()) " ($targetsStr)" else ""}"
@@ -4885,7 +4908,7 @@ internal fun MotionHudBottomBadge(
                 for (row in 0 until 3) {
                     Row(horizontalArrangement = Arrangement.spacedBy(1.5.dp)) {
                         for (col in 0 until 3) {
-                            val heat = (summary.zoneHeat.getOrNull(row * 3 + col) ?: 0).coerceIn(0, 100)
+                            val heat = (summary?.zoneHeat?.getOrNull(row * 3 + col) ?: 0).coerceIn(0, 100)
                             val cellColor = when {
                                 heat >= 55 -> Color(0xFFFB7185) // High Heat
                                 heat >= 22 -> Color(0xFFFBBF24) // Medium Heat
@@ -4924,7 +4947,7 @@ internal fun MotionHudBottomBadge(
                         fontWeight = FontWeight.Bold,
                         fontSize = 9.sp,
                     )
-                    if (summary.boutDurationSec > 0f) {
+                    if (summary?.boutDurationSec != null && summary.boutDurationSec > 0f) {
                         Text(
                             text = "⏱${String.format(Locale.US, "%.1fs", summary.boutDurationSec)}",
                             color = Color.White.copy(alpha = 0.65f),

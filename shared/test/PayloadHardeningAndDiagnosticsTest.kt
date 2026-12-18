@@ -196,7 +196,6 @@ class PayloadHardeningAndDiagnosticsTest {
             thermalAndBatterySummary = "33.0C 82%",
             backpressureSummary = "drops=0",
             presenceAndAcousticSummary = "idle",
-            forensicSummary = "segments=2",
             securitySummary = "secured=1/1",
             rttStats = null,
             watchdogRecoveries = 1,

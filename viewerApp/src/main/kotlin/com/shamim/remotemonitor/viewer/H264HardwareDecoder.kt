@@ -56,6 +56,9 @@ class H264HardwareDecoder(
     private var lastCsdWidth: Int = 0
     private var lastCsdHeight: Int = 0
     private var reusableArgb: IntArray = IntArray(0)
+    private var reusableY: ByteArray = ByteArray(0)
+    private var reusableU: ByteArray = ByteArray(0)
+    private var reusableV: ByteArray = ByteArray(0)
     private val bufferInfo = MediaCodec.BufferInfo()
     private var preferSoftwareCodec: Boolean = isRunningOnEmulator()
 
@@ -228,6 +231,9 @@ class H264HardwareDecoder(
         lastCsdWidth = 0
         lastCsdHeight = 0
         reusableArgb = IntArray(0)
+        reusableY = ByteArray(0)
+        reusableU = ByteArray(0)
+        reusableV = ByteArray(0)
     }
 
     private fun configure(mimeType: String, width: Int, height: Int): Boolean {
@@ -452,6 +458,18 @@ class H264HardwareDecoder(
         val yLimit = yBuf.limit()
         val uLimit = uBuf.limit()
         val vLimit = vBuf.limit()
+        if (yLimit <= 0 || uLimit <= 0 || vLimit <= 0) return null
+
+        // Bulk-copy direct NIO planes once per frame to avoid ~2.7M JNI ByteBuffer.get(idx) calls on 720p.
+        if (reusableY.size < yLimit) reusableY = ByteArray(yLimit)
+        if (reusableU.size < uLimit) reusableU = ByteArray(uLimit)
+        if (reusableV.size < vLimit) reusableV = ByteArray(vLimit)
+        val yArr = reusableY
+        val uArr = reusableU
+        val vArr = reusableV
+        yBuf.duplicate().apply { position(0); get(yArr, 0, yLimit) }
+        uBuf.duplicate().apply { position(0); get(uArr, 0, uLimit) }
+        vBuf.duplicate().apply { position(0); get(vArr, 0, vLimit) }
 
         var outPos = 0
         for (row in 0 until height) {
@@ -467,14 +485,15 @@ class H264HardwareDecoder(
                 val uIdx = uRowOffset + (uvCol * uPixelStride)
                 val vIdx = vRowOffset + (uvCol * vPixelStride)
 
-                val yVal = if ((yIdx in 0 until yLimit)) (yBuf[yIdx].toInt() and 0xFF) else 0
-                val uVal = if ((uIdx in 0 until uLimit)) (uBuf[uIdx].toInt() and 0xFF) - 128 else 0
-                val vVal = if ((vIdx in 0 until vLimit)) (vBuf[vIdx].toInt() and 0xFF) - 128 else 0
+                val yVal = if (yIdx >= 0 && yIdx < yLimit) (yArr[yIdx].toInt() and 0xFF) else 0
+                val uVal = if (uIdx >= 0 && uIdx < uLimit) (uArr[uIdx].toInt() and 0xFF) - 128 else 0
+                val vVal = if (vIdx >= 0 && vIdx < vLimit) (vArr[vIdx].toInt() and 0xFF) - 128 else 0
 
                 val c = (yVal - 16).coerceAtLeast(0)
-                val r = ((298 * c + 409 * vVal + 128) shr 8).coerceIn(0, 255)
-                val g = ((298 * c - 100 * uVal - 208 * vVal + 128) shr 8).coerceIn(0, 255)
-                val b = ((298 * c + 516 * uVal + 128) shr 8).coerceIn(0, 255)
+                val c298 = 298 * c + 128
+                val r = ((c298 + 409 * vVal) shr 8).coerceIn(0, 255)
+                val g = ((c298 - 100 * uVal - 208 * vVal) shr 8).coerceIn(0, 255)
+                val b = ((c298 + 516 * uVal) shr 8).coerceIn(0, 255)
 
                 argb[outPos++] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
             }

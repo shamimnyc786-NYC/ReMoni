@@ -11,6 +11,7 @@ import com.shamim.remotemonitor.analysis.TranscriptLanguageMode
 import com.shamim.remotemonitor.protocol.MonitorProtocol
 import com.shamim.remotemonitor.protocol.MotionSceneSummary
 import com.shamim.remotemonitor.protocol.TrackedRegion
+import com.shamim.remotemonitor.protocol.WireMessage
 import com.shamim.remotemonitor.viewer.ui.screens.camera.enrichMotionSummaryWithFaces
 import com.shamim.remotemonitor.viewer.ui.screens.camera.hitTestRegion
 import kotlin.math.PI
@@ -207,9 +208,9 @@ class ViewerUnitTest {
 
     @Test
     fun savedHostDisplayTitleAndAddressFormatting() {
-        val labeled = SavedHost(host = "100.83.234.40", port = 8765, label = "Living Room S22")
+        val labeled = SavedHost(host = "192.0.2.20", port = 8765, label = "Living Room S22")
         assertEquals("Living Room S22", labeled.displayTitle)
-        assertEquals("100.83.234.40:8765", labeled.addressText)
+        assertEquals("192.0.2.20:8765", labeled.addressText)
 
         val unlabeled = SavedHost(host = "192.168.1.50", port = 9000, label = "   ")
         assertEquals("192.168.1.50", unlabeled.displayTitle)
@@ -234,7 +235,7 @@ class ViewerUnitTest {
                 (sin((2.0 * PI * 1000.0 * i) / sampleRate) * 10_000.0).roundToInt().toShort()
             }
             val db = player.enqueuePcmBytes(AudioDsp.shortsToPcm16LeBytes(oneSecSine))
-            assertTrue(db > -20f && db < -5f, "Expected ~-13 dBFS sine wave, got $db")
+            assertTrue((db > -20f) && (db < -5f), "Expected ~-13 dBFS sine wave, got $db")
             assertContentEquals(oneSecSine, player.getRecentSamples(1))
 
             // Push 32 distinct 1-second blocks so the 30-second ring buffer wraps past capacity
@@ -386,11 +387,13 @@ class ViewerUnitTest {
             assertEquals(35L * sr, cursorAt35)
 
             // Read samples since second 31 with 0.5s overlap -> 4.5s of audio ending at sec 35
-            val (slice, newCursor) = player.getSamplesSince(
+            val sampleRes = player.getSamplesSince(
                 sinceCursor = 31L * sr,
                 overlapSamples = sr / 2,
                 maxSamples = sr * 10,
             )
+            val slice = sampleRes.first
+            val newCursor = sampleRes.second
             assertEquals(cursorAt35, newCursor)
             assertEquals((sr * 9) / 2, slice.size)
             assertEquals(31.toShort(), slice.first())
@@ -702,7 +705,6 @@ class ViewerUnitTest {
         assertTrue(MultiProviderTranscriber.isCleartextHttpAllowedHost("127.0.0.1"))
         assertTrue(MultiProviderTranscriber.isCleartextHttpAllowedHost("localhost"))
         assertTrue(MultiProviderTranscriber.isCleartextHttpAllowedHost("10.0.2.2"))
-        assertTrue(MultiProviderTranscriber.isCleartextHttpAllowedHost("100.83.234.40"))
         assertTrue(MultiProviderTranscriber.isCleartextHttpAllowedHost("100.64.0.1"))
         assertTrue(MultiProviderTranscriber.isCleartextHttpAllowedHost("100.127.255.255"))
         assertFalse(MultiProviderTranscriber.isCleartextHttpAllowedHost("192.168.1.50"))
@@ -843,7 +845,6 @@ class ViewerUnitTest {
             thermalAndBatterySummary = "34.0C 75%",
             backpressureSummary = "drops=0",
             presenceAndAcousticSummary = "idle",
-            forensicSummary = "synced=1",
             securitySummary = "AES-256-GCM active",
             rttStats = tracker.stats(3_000L),
             watchdogRecoveries = 0,
@@ -1185,7 +1186,7 @@ class ViewerUnitTest {
     @Test
     fun buildLiveTranscriptionContextHintsIncludesCameraFacesFamilyAndCrickets() {
         val now = 500_000L
-        val telemetry = com.shamim.remotemonitor.protocol.WireMessage.TelemetrySnapshot(
+        val telemetry = WireMessage.TelemetrySnapshot(
             deviceName = "Host",
             manufacturer = "Samsung",
             model = "SM-A566B",
@@ -1199,7 +1200,7 @@ class ViewerUnitTest {
             storageUsedGb = 40f,
             storageTotalGb = 128f,
             networkType = "Wi-Fi",
-            ipAddress = "100.80.120.118",
+            ipAddress = "192.0.2.10",
             cameraStreaming = true,
             cameraLens = com.shamim.remotemonitor.protocol.CameraLens.FRONT,
             screenStreaming = false,
@@ -1383,7 +1384,7 @@ class ViewerUnitTest {
             storageUsedGb = 40f,
             storageTotalGb = 128f,
             networkType = "Wi-Fi",
-            ipAddress = "100.80.120.118",
+            ipAddress = "192.0.2.10",
             cameraStreaming = true,
             cameraLens = com.shamim.remotemonitor.protocol.CameraLens.FRONT,
             screenStreaming = false,
@@ -1406,7 +1407,7 @@ class ViewerUnitTest {
         assertTrue(hints.contains("Lubna"), "Expected Lubna in live hints: $hints")
         assertTrue(
             hints.contains("laying down", ignoreCase = true),
-            "Expected laying-down posture in hints: $hints"
+            "Expected laying-down posture in hints: $hints",
         )
         assertTrue(
             hints.contains("crickets", ignoreCase = true),
@@ -1476,6 +1477,111 @@ class ViewerUnitTest {
         assertEquals("Person approaching from Left Zone", summary.activitySummary)
         assertEquals(8.4f, summary.boutDurationSec, 0.01f)
         assertEquals(84f, summary.peakScore, 0.01f)
+    }
+
+    @Test
+    fun buildTranscriptDigestJsonPopulatesExplicitQualityFlagAvgDbfsAndStripsDanglingTags() {
+        val json = ViewerClient.buildTranscriptDigestJson(
+            tsMs = 1_760_000_000_000L,
+            roomId = "bedroom",
+            summary = "Gold Fusion • 2/2 engines",
+            transcript = "Sound:\nSpeaker 1: কেমন আছেন (How are you)\nSound",
+            qualityFlag = com.shamim.remotemonitor.analysis.TranscriptQualityFlag.VERIFIED,
+            avgDbfs = -31.44f,
+            roomSource = "NEAR_FIELD:LIVE_PERSON",
+            speaker = "Morium",
+            provider = "Gold Fusion (Google)",
+            latencyMs = 1140L,
+            agreementPct = 94,
+            confidence = 0.91f,
+            corroborated = true,
+            corroborationTag = "Face+Motion",
+        )
+        assertEquals("VERIFIED", json.getString("qualityFlag"))
+        assertEquals("VERIFIED", json.getString("quality_flag"))
+        assertEquals(-31.4, json.getDouble("avgDbfs"), 0.05)
+        assertEquals("NEAR_FIELD:LIVE_PERSON", json.getString("roomSource"))
+        assertEquals("Speaker 1: কেমন আছেন (How are you)", json.getString("transcript"))
+        assertEquals("Speaker 1: কেমন আছেন", json.getString("bnText"))
+        assertEquals("Speaker 1: How are you", json.getString("enText"))
+        assertEquals("Morium", json.getString("speaker"))
+        assertEquals("Gold Fusion (Google)", json.getString("provider"))
+        assertEquals(1140L, json.getLong("latencyMs"))
+        assertEquals(94, json.getInt("agreementPct"))
+        assertEquals(0.91, json.getDouble("confidence"), 0.01)
+        assertTrue(json.getBoolean("corroborated"))
+        assertEquals("Face+Motion", json.getString("corroborationTag"))
+    }
+
+    @Test
+    fun telemetryFreshnessDetectsStaleStateTransportModeAndBatteryThermalHealth() {
+        val freshTailscale = ViewerUiState(
+            connectionStatus = ConnectionStatus.CONNECTED,
+            activePeerIp = "100.64.0.1",
+            connectedAddress = "100.64.0.1:8765",
+            lastTelemetryReceivedMs = 10_000L,
+            hostHealthTelemetry = WireMessage.HostHealthTelemetry(
+                deviceModel = "SM-A566B",
+                batteryPercent = 82,
+                isCharging = true,
+                batteryTempC = 36.4f,
+                thermalStatus = "LIGHT",
+                timestampMs = 10_500L,
+            ),
+        ).telemetryFreshness(nowEpochMs = 14_000L)
+        assertFalse(freshTailscale.isStale)
+        assertEquals(10_500L, freshTailscale.lastUpdatedEpochMs)
+        assertEquals("Tailscale", freshTailscale.transportModeLabel)
+        assertTrue(freshTailscale.batteryThermalSummary.contains("82%"))
+        assertTrue(freshTailscale.batteryThermalSummary.contains("36.4°C"))
+        assertTrue(freshTailscale.batteryThermalSummary.contains("Thermal LIGHT"))
+
+        val staleConnected = ViewerUiState(
+            connectionStatus = ConnectionStatus.CONNECTED,
+            activePeerIp = "192.168.1.40",
+            lastTelemetryReceivedMs = 10_000L,
+        ).telemetryFreshness(nowEpochMs = 25_000L)
+        assertTrue(staleConnected.isStale)
+        assertEquals("LAN", staleConnected.transportModeLabel)
+
+        val offline = ViewerUiState(
+            connectionStatus = ConnectionStatus.DISCONNECTED,
+        ).telemetryFreshness(nowEpochMs = 25_000L)
+        assertEquals("Offline", offline.transportModeLabel)
+    }
+
+    @Test
+    fun decoderFailurePolicySoftResetsTransientErrorsBeforeDegradingToSoftware() {
+        assertEquals(
+            DecoderFailurePolicy.Action.SOFT_RESET,
+            DecoderFailurePolicy.classify(
+                isCodecException = true,
+                isTransient = true,
+                isRecoverable = false,
+                isIllegalState = false,
+                consecutiveSoftResets = 0,
+            ),
+        )
+        assertEquals(
+            DecoderFailurePolicy.Action.SOFT_RESET,
+            DecoderFailurePolicy.classify(
+                isCodecException = false,
+                isTransient = false,
+                isRecoverable = false,
+                isIllegalState = true,
+                consecutiveSoftResets = 2,
+            ),
+        )
+        assertEquals(
+            DecoderFailurePolicy.Action.DEGRADE_PATH,
+            DecoderFailurePolicy.classify(
+                isCodecException = true,
+                isTransient = true,
+                isRecoverable = true,
+                isIllegalState = false,
+                consecutiveSoftResets = DecoderFailurePolicy.MAX_CONSECUTIVE_SOFT_RESETS,
+            ),
+        )
     }
 }
 

@@ -40,7 +40,7 @@ data class KonnectedDashboardUiState(
     val frameKb: Int = 32,
     val recentDevices: List<ConnectedDeviceItem> = listOf(
         ConnectedDeviceItem("A56 Host (android-device)", "android-device:8765", isOnline = true),
-        ConnectedDeviceItem("Viewer Controller", "100.83.234.40:8765", isOnline = false),
+        ConnectedDeviceItem("Viewer Controller", "192.0.2.20:8765", isOnline = false),
     ),
 )
 

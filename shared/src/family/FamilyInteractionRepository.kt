@@ -1781,10 +1781,16 @@ class FamilyInteractionRepository(
             }
             val summaryText = interaction.summaryText
             val transcriptText = interaction.transcriptText
-            if (transcriptText.isNotBlank() || summaryText.isNotBlank()) {
-                val nowMs = clock()
+            val textChanged = local == null ||
+                local.transcriptText != transcriptText ||
+                local.summaryText != summaryText
+            if (textChanged && (transcriptText.isNotBlank() || summaryText.isNotBlank())) {
+                val eventTsMs = interaction.endedAtMs?.takeIf { it > 0L }
+                    ?: interaction.startedAtMs.takeIf { it > 0L }
+                    ?: interaction.updatedAtMs.takeIf { it > 0L }
+                    ?: clock()
                 val roomId = interaction.roomId
-                onTranscriptSaved?.invoke(nowMs, roomId, summaryText, transcriptText)
+                onTranscriptSaved?.invoke(eventTsMs, roomId, summaryText, transcriptText)
             }
             true
         }
@@ -1914,6 +1920,161 @@ class FamilyInteractionRepository(
                         db.roomsQueries.upsertMeta(META_NODE_ID, id)
                     }
                 }
+        }
+    }
+
+    // ------------------------------------------------------------------ auto-enrollment for unknown faces
+
+    /**
+     * Auto-enroll an unknown face as a new GUEST member with a template.
+     * Used when a face doesn't match any existing member but should still be saved.
+     * Returns the new memberId, or null if enrollment failed.
+     */
+    suspend fun autoEnrollUnknownFace(
+        embedding: FloatArray,
+        qualityScore: Float,
+        sourceConfidence: Float,
+        roomId: String? = null,
+        faceQuality: Float? = null,
+        displayName: String? = null,
+        nowMs: Long = clock(),
+    ): String? = withContext(Dispatchers.IO) {
+        dbMutex.withLock {
+            if (embedding.isEmpty()) return@withLock null
+
+            // Create a GUEST member with optional display name (e.g., "Face 1", or auto-generated)
+            val cleanName = displayName?.takeIf { it.isNotBlank() }
+                ?: "Guest_${System.currentTimeMillis().toString().takeLast(4)}"
+            val cleanNameSanitized = sanitizeDisplayText(cleanName, maxLen = 48).takeIf { it.isNotEmpty() }
+                ?: "Guest_${nowMs.toString().takeLast(4)}"
+
+            val member = FamilyMember(
+                memberId = newUuidString(),
+                displayName = cleanNameSanitized,
+                role = MemberRole.GUEST,
+                aliases = emptyList(),
+                createdAtMs = nowMs,
+                updatedAtMs = nowMs,
+            )
+            db.transaction {
+                db.familyMembersQueries.insertMember(
+                    memberId = member.memberId,
+                    displayName = member.displayName,
+                    role = member.role.name,
+                    aliasesJson = member.aliases.toJsonStringArray(),
+                    createdAtMs = member.createdAtMs,
+                    updatedAtMs = member.updatedAtMs,
+                )
+            }
+
+            // Now enroll the template for this new member
+            val enrollResult = enrollTemplate(
+                memberId = member.memberId,
+                modality = BiometricModality.FACE_ARCFACE,
+                embedding = embedding,
+                qualityScore = qualityScore,
+                sourceType = AudioSourceType.LIVE_PERSON,
+                sourceConfidence = sourceConfidence,
+                vadPeakProb = 0f,
+                faceQuality = faceQuality,
+                nowMs = nowMs,
+                manualOverride = true,
+            )
+
+            if (enrollResult is EnrollmentResult.Enrolled) {
+                onIdentityChanged?.invoke()
+                member.memberId
+            } else {
+                // Clean up the member if template enrollment failed
+                db.familyMembersQueries.deleteMember(member.memberId)
+                null
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ face image storage
+
+    /** Stores a face image for a template. Returns true if successful. */
+    suspend fun storeFaceImage(
+        templateId: String,
+        imageBlob: ByteArray,
+        compressionRatio: Float = 1.0f,
+        nowMs: Long = clock(),
+    ): Boolean = withContext(Dispatchers.IO) {
+        dbMutex.withLock {
+            if (templateId.isBlank() || imageBlob.isEmpty()) return@withLock false
+            // Verify template exists
+            if (db.familyMembersQueries.selectTemplateById(templateId)
+                    .executeAsOneOrNull() == null) {
+                return@withLock false
+            }
+            val imageId = newUuidString()
+            db.transaction {
+                db.familyMembersQueries.insertFaceImage(
+                    imageId = imageId,
+                    templateId = templateId,
+                    imageBlob = imageBlob,
+                    compressionRatio = compressionRatio.toDouble(),
+                    createdAtMs = nowMs,
+                    updatedAtMs = nowMs,
+                )
+            }
+            true
+        }
+    }
+
+    /** Retrieves the face image for a template. Returns null if not found. */
+    suspend fun getFaceImageForTemplate(templateId: String): FaceImage? = withContext(Dispatchers.IO) {
+        dbMutex.withLock {
+            val row = db.familyMembersQueries.selectFaceImageByTemplateId(templateId)
+                .executeAsOneOrNull() ?: return@withLock null
+            FaceImage(
+                imageId = row.imageId,
+                templateId = row.templateId,
+                imageBlob = row.imageBlob,
+                compressionRatio = row.compressionRatio.toFloat(),
+                createdAtMs = row.createdAtMs,
+                updatedAtMs = row.updatedAtMs,
+            )
+        }
+    }
+
+    /** Deletes face image for a template. */
+    suspend fun deleteFaceImage(templateId: String) = withContext(Dispatchers.IO) {
+        dbMutex.withLock {
+            db.familyMembersQueries.deleteFaceImageByTemplateId(templateId)
+        }
+    }
+
+    // ------------------------------------------------------------------ template retention
+
+    /**
+     * Prunes templates older than the retention period.
+     * Returns count of pruned templates.
+     */
+    suspend fun pruneOldTemplates(
+        retentionDays: Int,
+        nowMs: Long = clock(),
+    ): Int = withContext(Dispatchers.IO) {
+        val cutoff = nowMs - retentionDays * DAY_MS
+        dbMutex.withLock {
+            // Get templates to prune (older than cutoff)
+            val oldTemplates = db.familyMembersQueries
+                .selectTemplatesOlderThan(cutoff)
+                .executeAsList()
+
+            var pruned = 0
+            db.transaction {
+                for (row in oldTemplates) {
+                    db.familyMembersQueries.deleteTemplateById(row.templateId)
+                    db.familyMembersQueries.insertTemplateTombstone(row.templateId, nowMs)
+                    pruned++
+                }
+            }
+            if (pruned > 0) {
+                onIdentityChanged?.invoke()
+            }
+            pruned
         }
     }
 

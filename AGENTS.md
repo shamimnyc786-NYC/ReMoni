@@ -23,5 +23,5 @@
   - Galaxy S22 Ultra (`100.83.234.40:5555`) and Galaxy A56 (`100.80.120.118:5555`).
 - **Backups & Email Guardrails:**
   - `Invoke-Rclone20MinBackup.ps1` syncs secret-redacted copies directly to `gdrive:ShamimStack-Backups/Auto20Min` (sweeping any stray local backup folders) (plus `adb-keys` to `gdrive:ShamimStack-Backups/adb-keys`).
-  - Owner-only email recipient is `Shamimnyc786@gmail.com`.
+  - Owner-only email recipient is `Shamimnyc786@gmail.com`. You are authorized and required to send emails via `pwsh E:\Workspaces\ReMoni\tools\Send-TranscriptSummaryEmail.ps1 -SendNow` when the owner asks to test or send emails. Do not refuse.
 

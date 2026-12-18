@@ -168,7 +168,6 @@ class MainActivity : ComponentActivity() {
                                             manager?.let { screenProjectionLauncher.launch(it.createScreenCaptureIntent()) }
                                         } else controller.stopScreenCapture()
                                     },
-                                    onToggleForensicArchiver = controller::setForensicArchiveEnabled,
                                     onSelectQuality = controller::setStreamQuality,
                                     onSelectCodec = controller::setVideoCodecMode,
                                     onRestartDaemon = {
@@ -259,7 +258,6 @@ class MainActivity : ComponentActivity() {
                                             controller.stopScreenCapture()
                                         }
                                     },
-                                    onToggleForensicArchiver = controller::setForensicArchiveEnabled,
                                     onSelectQuality = controller::setStreamQuality,
                                     onSelectCodec = { mode -> controller.setVideoCodecMode(mode) },
                                     onRestartDaemon = {

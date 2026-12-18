@@ -32,6 +32,17 @@ CREATE TABLE deleted_templates (
   deleted_at_ms INTEGER NOT NULL
 );
 
+CREATE TABLE face_images (
+  image_id TEXT PRIMARY KEY NOT NULL,
+  template_id TEXT NOT NULL REFERENCES biometric_templates(template_id) ON DELETE CASCADE,
+  image_blob BLOB NOT NULL,
+  compression_ratio REAL NOT NULL DEFAULT 1.0,
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL
+);
+
+CREATE INDEX face_images_template_id ON face_images(template_id);
+
 insertMember:
 INSERT INTO family_members(member_id, display_name, role, aliases_json, created_at_ms, updated_at_ms)
 VALUES (:memberId, :displayName, :role, :aliasesJson, :createdAtMs, :updatedAtMs);
@@ -217,3 +228,45 @@ DELETE FROM deleted_members WHERE deleted_at_ms < :olderThanMs;
 
 pruneTemplateTombstones:
 DELETE FROM deleted_templates WHERE deleted_at_ms < :olderThanMs;
+
+insertFaceImage:
+INSERT INTO face_images(image_id, template_id, image_blob, compression_ratio, created_at_ms, updated_at_ms)
+VALUES (:imageId, :templateId, :imageBlob, :compressionRatio, :createdAtMs, :updatedAtMs);
+
+selectFaceImageByTemplateId:
+SELECT image_id AS imageId, template_id AS templateId, image_blob AS imageBlob, compression_ratio AS compressionRatio,
+       created_at_ms AS createdAtMs, updated_at_ms AS updatedAtMs
+FROM face_images
+WHERE template_id = :templateId;
+
+selectFaceImagesUpdatedSince:
+SELECT image_id AS imageId, template_id AS templateId, image_blob AS imageBlob, compression_ratio AS compressionRatio,
+       created_at_ms AS createdAtMs, updated_at_ms AS updatedAtMs
+FROM face_images
+WHERE updated_at_ms > :sinceMs
+ORDER BY updated_at_ms;
+
+deleteFaceImageByTemplateId:
+DELETE FROM face_images WHERE template_id = :templateId;
+
+deleteFaceImageById:
+DELETE FROM face_images WHERE image_id = :imageId;
+
+pruneFaceImagesOlderThan:
+DELETE FROM face_images WHERE created_at_ms < :olderThanMs;
+
+selectTemplatesOlderThan:
+SELECT
+  template_id AS templateId,
+  member_id AS memberId,
+  modality AS modality,
+  embedding_blob AS embeddingBlob,
+  dim AS dim,
+  quality_score AS qualityScore,
+  room_id AS roomId,
+  source_confidence AS sourceConfidence,
+  created_at_ms AS createdAtMs,
+  updated_at_ms AS updatedAtMs
+FROM biometric_templates
+WHERE updated_at_ms < :olderThanMs
+ORDER BY updated_at_ms;

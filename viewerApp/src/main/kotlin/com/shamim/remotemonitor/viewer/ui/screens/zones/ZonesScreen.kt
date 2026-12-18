@@ -23,8 +23,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,11 +36,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -113,7 +109,8 @@ fun ZonesRoute(
         },
         onCaptureSnapshot = {
             uiScope.launch {
-                val (_, msg) = client.saveSnapshot(isScreen = false)
+                val res = client.saveSnapshot(isScreen = false)
+                val msg = res.second
                 snackbarHostState.showSnackbar(msg)
             }
         },
@@ -126,7 +123,6 @@ fun ZonesRoute(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ZonesScreen(
     state: ViewerUiState,
@@ -138,9 +134,9 @@ fun ZonesScreen(
     onToggleMic: () -> Unit,
     onCaptureSnapshot: () -> Unit,
     onToggleMotionAlert: () -> Unit,
+    modifier: Modifier = Modifier,
     onSwitchRoom: (String) -> Unit = {},
     onRemoveStaticObject: (String) -> Unit = {},
-    modifier: Modifier = Modifier,
     cameraFrameFlow: StateFlow<ImageBitmap?>? = null,
 ) {
     val ext = KonnectedThemeTokens.colors
@@ -330,6 +326,7 @@ fun ZonesScreen(
                                 frameWidth = frameWidth,
                                 frameHeight = frameHeight,
                                 summary = motionSummary,
+                                hostHealthTelemetry = state.hostHealthTelemetry,
                                 labelCounterRotationDegrees = -state.cameraRotationDeg.toFloat(),
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -479,7 +476,6 @@ fun ZonesScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AdaptiveMemoryRoomSection(
     state: ViewerUiState,
@@ -488,7 +484,7 @@ private fun AdaptiveMemoryRoomSection(
 ) {
     val mem = state.adaptiveMemory
     val activeRoom = mem.activeRoom
-    var showAllStatic by remember { mutableStateOf(false) }
+    var showAllStatic by remember { mutableStateOf(value = false) }
 
     androidx.compose.material3.ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -530,7 +526,7 @@ private fun AdaptiveMemoryRoomSection(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                val displayedObjects = if (showAllStatic || staticObjects.size <= 8) staticObjects else staticObjects.take(8)
+                val displayedObjects = if (showAllStatic || (staticObjects.size <= 8)) staticObjects else staticObjects.take(8)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),

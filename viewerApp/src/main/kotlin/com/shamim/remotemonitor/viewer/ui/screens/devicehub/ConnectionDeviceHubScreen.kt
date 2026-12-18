@@ -883,7 +883,7 @@ fun ConnectionDeviceHubScreen(
                                 value = state.hostIpInput,
                                 onValueChange = onIpChange,
                                 label = { Text("Host Machine Name / IP") },
-                                placeholder = { Text("android-device or 100.80.120.118") },
+                                placeholder = { Text("android-device or Tailscale IP") },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                             )

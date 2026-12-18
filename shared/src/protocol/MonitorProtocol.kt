@@ -476,10 +476,10 @@ enum class StreamQuality(
 ) {
     LOW(
         label = "Low",
-        cameraMaxWidth = 960,
+        cameraMaxWidth = 720,
         screenMaxWidth = 540,
-        jpegQuality = 65,
-        cameraIntervalMs = 42L,
+        jpegQuality = 72,
+        cameraIntervalMs = 55L,
         screenIntervalMs = 220L,
     ),
     MEDIUM(
@@ -487,14 +487,14 @@ enum class StreamQuality(
         cameraMaxWidth = 1280,
         screenMaxWidth = 720,
         jpegQuality = 75,
-        cameraIntervalMs = 33L,
+        cameraIntervalMs = 42L,
         screenIntervalMs = 150L,
     ),
     HIGH(
         label = "High",
         cameraMaxWidth = 1920,
         screenMaxWidth = 960,
-        jpegQuality = 85,
+        jpegQuality = 82,
         cameraIntervalMs = 33L,
         screenIntervalMs = 100L,
     ),
@@ -541,6 +541,7 @@ enum class CommandAction(val label: String) {
     UPDATE_LINK_METRICS("Update Link Metrics"),
     REQUEST_DIAGNOSTICS("Request Diagnostics"),
     REQUEST_KEYFRAME("Request Keyframe"),
+    SET_FACE_RECOGNITION_CONFIG("Set Face Recognition Config"),
     ;
 
     companion object {
@@ -671,6 +672,65 @@ sealed interface WireMessage {
         val boxBottom: Float,
         val timestampMs: Long,
     ) : WireMessage
+
+    /**
+     * Face recognition configuration pushed from Viewer to Host.
+     * Controls the similarity threshold for matching enrolled faces.
+     * All fields are validated/coerced on parse (fromJson) and serialized
+     * with safe bounds enforced.
+     */
+    data class FaceRecognitionConfig(
+        val similarityThreshold: Float = 0.75f,
+        val minFaceSizePx: Int = 64,
+        val maxPitchDeg: Float = 25f,
+        val maxYawDeg: Float = 30f,
+        val minBlurVariance: Float = 40f,
+    ) : WireMessage {
+        // HARDened: Validate on construction
+        init {
+            require(similarityThreshold.coerceIn(0.5f, 0.95f) == similarityThreshold) { "similarityThreshold must be in [0.5, 0.95]" }
+            require(minFaceSizePx.coerceIn(32, 256) == minFaceSizePx) { "minFaceSizePx must be in [32, 256]" }
+            require(maxPitchDeg.coerceIn(10f, 60f) == maxPitchDeg && maxPitchDeg.isFinite()) { "maxPitchDeg must be finite in [10, 60]" }
+            require(maxYawDeg.coerceIn(10f, 60f) == maxYawDeg && maxYawDeg.isFinite()) { "maxYawDeg must be finite in [10, 60]" }
+            require(minBlurVariance.coerceIn(20f, 500f) == minBlurVariance && minBlurVariance.isFinite()) { "minBlurVariance must be finite in [20, 500]" }
+        }
+
+        fun toJson(): String {
+            // HARDened: Ensure JSON output uses validated/coerced values
+            val sim = similarityThreshold.coerceIn(0.5f, 0.95f)
+            val minFace = minFaceSizePx.coerceIn(32, 256)
+            val pitch = maxPitchDeg.coerceIn(10f, 60f).takeIf { it.isFinite() } ?: 25f
+            val yaw = maxYawDeg.coerceIn(10f, 60f).takeIf { it.isFinite() } ?: 30f
+            val blur = minBlurVariance.coerceIn(20f, 500f).takeIf { it.isFinite() } ?: 40f
+            return "{\"similarityThreshold\":$sim,\"minFaceSizePx\":$minFace,\"maxPitchDeg\":$pitch,\"maxYawDeg\":$yaw,\"minBlurVariance\":$blur}"
+        }
+
+        companion object {
+            fun fromJson(json: String): FaceRecognitionConfig {
+                @Suppress("UNCHECKED_CAST")
+                val map = runCatching {
+                    com.shamim.remotemonitor.analysis.SimpleJsonParser(json).parseValue() as? Map<String, Any?>
+                }.getOrNull() ?: return FaceRecognitionConfig()
+                fun Any?.asFloat(default: Float): Float = (this as? Number)?.toFloat() ?: default
+                fun Any?.asInt(default: Int): Int = (this as? Number)?.toInt() ?: default
+
+                // HARDened: Validate and coerce all values to safe ranges
+                val rawSim = map["similarityThreshold"].asFloat(0.75f)
+                val rawMinFace = map["minFaceSizePx"].asInt(64)
+                val rawPitch = map["maxPitchDeg"].asFloat(25f)
+                val rawYaw = map["maxYawDeg"].asFloat(30f)
+                val rawBlur = map["minBlurVariance"].asFloat(40f)
+
+                return FaceRecognitionConfig(
+                    similarityThreshold = rawSim.coerceIn(0.5f, 0.95f),
+                    minFaceSizePx = rawMinFace.coerceIn(32, 256),
+                    maxPitchDeg = rawPitch.coerceIn(10f, 60f),
+                    maxYawDeg = rawYaw.coerceIn(10f, 60f),
+                    minBlurVariance = rawBlur.coerceIn(20f, 500f),
+                )
+            }
+        }
+    }
 
     /**
      * Delta sync handshake: asks the peer for rows newer than [watermarksJson]

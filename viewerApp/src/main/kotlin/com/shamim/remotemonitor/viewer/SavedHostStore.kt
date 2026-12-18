@@ -21,7 +21,10 @@ data class SavedHost(
         get() = "$host:$port"
 }
 
-class SavedHostStore(context: Context) {
+class SavedHostStore(
+    context: Context,
+    private val fleet: FleetAddresses = FleetConfig.current,
+) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(
         PREFS_NAME,
@@ -31,17 +34,13 @@ class SavedHostStore(context: Context) {
     fun loadHosts(): List<SavedHost> {
         val stored = prefs.getString(KEY_HOSTS, null)
         if (stored.isNullOrBlank()) {
-            val defaults = listOf(
-                SavedHost("100.80.120.118", 8765, "Galaxy A56 (Sole Host)", System.currentTimeMillis()),
-            )
+            val defaults = defaultHosts()
             saveHosts(defaults)
             return defaults
         }
         val (raw, needsMigration) = SecurePrefsCipher.open(appContext, stored, AAD_HOSTS)
         if (raw.isNullOrBlank()) {
-            val fallback = listOf(
-                SavedHost("100.80.120.118", 8765, "Galaxy A56 (Sole Host)", System.currentTimeMillis())
-            )
+            val fallback = defaultHosts()
             saveHosts(fallback)
             return fallback
         }
@@ -67,10 +66,10 @@ class SavedHostStore(context: Context) {
             }.sortedByDescending { it.lastConnectedMs }
         }.getOrDefault(emptyList())
 
-        val legacyDefaults = setOf("android-device", "100.124.29.114", "100.85.157.74", "127.0.0.1")
+        val legacyDefaults = legacyDefaultHosts(fleet)
         val filtered = parsed.filterNot { it.host in legacyDefaults }
         val finalHosts = if (filtered.isEmpty()) {
-            listOf(SavedHost("100.80.120.118", 8765, "Galaxy A56 (Sole Host)", System.currentTimeMillis()))
+            defaultHosts()
         } else {
             filtered
         }
@@ -153,6 +152,9 @@ class SavedHostStore(context: Context) {
         prefs.edit(commit = true) { putString(KEY_HOSTS, payload) }
     }
 
+    /** The configured sole host, or nothing when no host address is configured. */
+    private fun defaultHosts(): List<SavedHost> = defaultSavedHosts(fleet, System.currentTimeMillis())
+
     private companion object {
         const val TAG = "SavedHostStore"
         const val PREFS_NAME = "remotemonitor_viewer_prefs"
@@ -161,4 +163,21 @@ class SavedHostStore(context: Context) {
         const val KEY_AUTO_RECONNECT = "auto_reconnect"
         const val MAX_SAVED_HOSTS = 8
     }
+}
+
+internal fun defaultSavedHosts(fleet: FleetAddresses, nowMs: Long): List<SavedHost> =
+    if (fleet.hasHostIp) {
+        listOf(SavedHost(fleet.hostIp, 8765, "Galaxy A56 (Sole Host)", nowMs))
+    } else {
+        emptyList()
+    }
+
+/**
+ * Saved entries replaced by the configured default. The MagicDNS name is only
+ * dropped when a host IP is configured to take its place.
+ */
+internal fun legacyDefaultHosts(fleet: FleetAddresses): Set<String> = buildSet {
+    add("127.0.0.1")
+    if (fleet.emulatorIp.isNotEmpty()) add(fleet.emulatorIp)
+    if (fleet.hasHostIp) add(FleetAddresses.PRIMARY_HOST_NAME)
 }

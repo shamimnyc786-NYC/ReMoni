@@ -392,10 +392,11 @@ class ResilientConnectionStateMachine(
     }
 
     companion object {
+        /**
+         * Fallback when the caller configures no endpoints. Device addresses are
+         * never baked in here: callers pass their fleet from local config.
+         */
         val DEFAULT_ENDPOINTS: List<PeerEndpoint> = listOf(
-            PeerEndpoint(host = "100.83.234.40", port = 8765, tier = EndpointTier.TAILSCALE_PRIMARY),
-            PeerEndpoint(host = "100.80.120.118", port = 8765, tier = EndpointTier.TAILSCALE_PRIMARY),
-            PeerEndpoint(host = "192.168.1.242", port = 8765, tier = EndpointTier.LAN_FALLBACK),
             PeerEndpoint(host = "10.0.2.2", port = 8765, tier = EndpointTier.EMULATOR_BRIDGE),
         )
 

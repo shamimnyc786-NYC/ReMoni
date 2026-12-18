@@ -37,7 +37,11 @@ class LiveDeviceEndToEndTest {
 
     private fun isOptedIn(): Boolean = System.getProperty("runLiveDeviceTest") == "true"
 
-    private fun hostIp(): String = System.getProperty("hostIp") ?: "100.80.120.118"
+    // From -PhostIp, or REMONI_HOST_IP / fleet.hostIp (see docs/DEVICE_CONFIG.md).
+    private fun hostIp(): String =
+        System.getProperty("hostIp")?.takeIf { it.isNotBlank() }
+            ?: System.getenv("REMONI_HOST_IP")?.takeIf { it.isNotBlank() }
+            ?: error("Provide -PhostIp=<host address> or set REMONI_HOST_IP")
     private fun hostPort(): Int = System.getProperty("hostPort")?.toIntOrNull() ?: MonitorProtocol.DEFAULT_PORT
     private fun hostPin(): String = System.getProperty("hostPin") ?: ""
 

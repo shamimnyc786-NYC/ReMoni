@@ -19,6 +19,7 @@ object WireCodec {
     private const val TAG_TEACH_HUD_OBJECT: Byte = 16
     private const val TAG_FORGET_HUD_OBJECT: Byte = 17
     private const val TAG_UPDATE_VISION_PROXY_CONFIG: Byte = 18
+    private const val TAG_FACE_RECOGNITION_CONFIG: Byte = 19
 
     fun encodeMessage(message: WireMessage): ByteArray {
         val out = ByteWriter()
@@ -243,6 +244,15 @@ object WireCodec {
                 b.append("\"timestampMs\":").append(message.timestampMs)
                 b.append('}')
                 out.writeString(b.toString())
+            }
+
+            is WireMessage.FaceRecognitionConfig -> {
+                out.writeByte(TAG_FACE_RECOGNITION_CONFIG)
+                out.writeFloat(message.similarityThreshold)
+                out.writeInt(message.minFaceSizePx)
+                out.writeFloat(message.maxPitchDeg)
+                out.writeFloat(message.maxYawDeg)
+                out.writeFloat(message.minBlurVariance)
             }
         }
         return out.toByteArray()
@@ -589,6 +599,14 @@ object WireCodec {
                     timestampMs = map["timestampMs"].asLong() ?: System.currentTimeMillis()
                 )
             }
+
+            TAG_FACE_RECOGNITION_CONFIG -> WireMessage.FaceRecognitionConfig(
+                similarityThreshold = reader.readFloat(),
+                minFaceSizePx = reader.readInt(),
+                maxPitchDeg = reader.readFloat(),
+                maxYawDeg = reader.readFloat(),
+                minBlurVariance = reader.readFloat(),
+            )
 
             else -> throw IllegalArgumentException("Unknown wire message tag: $tag")
         }

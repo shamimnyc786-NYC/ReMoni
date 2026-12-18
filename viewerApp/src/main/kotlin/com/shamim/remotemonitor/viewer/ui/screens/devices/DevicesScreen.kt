@@ -60,6 +60,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shamim.remotemonitor.protocol.MonitorProtocol
 import com.shamim.remotemonitor.viewer.ConnectionStatus
 import com.shamim.remotemonitor.viewer.ViewerClient
+import com.shamim.remotemonitor.viewer.FleetConfig
 import com.shamim.remotemonitor.viewer.ViewerUiState
 import com.shamim.remotemonitor.viewer.ui.screens.common.KonnectedBottomNavBar
 import com.shamim.remotemonitor.viewer.ui.screens.common.KonnectedIcons
@@ -160,6 +161,7 @@ fun DevicesScreen(
     var manualPort by rememberSaveable { mutableStateOf(state.hostPortInput.ifBlank { "8765" }) }
     var manualPin by rememberSaveable { mutableStateOf(state.pairingPinInput) }
 
+    val fleet = FleetConfig.current
     val cards = remember(
         state.savedHosts,
         state.discoveredHosts,
@@ -187,7 +189,7 @@ fun DevicesScreen(
                 state.discoveredHosts.firstOrNull { !it.hostAddress.startsWith("100.") }
             list += DeviceHostCardModel(
                 id = "saved_${saved.host}_${saved.port}_$idx",
-                name = saved.label.ifBlank { if (saved.host == "android-device" || saved.host == "100.80.120.118") "Studio Milon Main Node (android-device)" else "KonnectedHost Node" },
+                name = saved.label.ifBlank { if (fleet.isPrimaryHost(saved.host)) "Studio Milon Main Node (android-device)" else "KonnectedHost Node" },
                 subtitle = if (matchedConnected) "4 zones · Connected" else "Saved host · Cached PIN",
                 tailscaleAddress = addr,
                 lanFallback = if (matchedConnected && lanFromTelemetry != null) {
@@ -226,8 +228,8 @@ fun DevicesScreen(
         }
 
         // 3. Always offer the primary Galaxy A56 Tailscale node if not already in savedHosts
-        if (list.none { it.connectHost == "android-device" || it.connectHost == "100.80.120.118" }) {
-                    val matchedConnected = isConnected && (connectedHost == "android-device" || connectedHost == "100.80.120.118")
+        if (list.none { fleet.isPrimaryHost(it.connectHost) }) {
+                    val matchedConnected = isConnected && fleet.isPrimaryHost(connectedHost)
             list.add(
                 0,
                 DeviceHostCardModel(
@@ -236,7 +238,9 @@ fun DevicesScreen(
                                             ?: "Studio Milon Main Node (android-device)",
                     subtitle = if (matchedConnected) "4 zones · Connected" else "Galaxy A56 (android-device) · Tailscale Mesh",
                     tailscaleAddress = "android-device:8765",
-                    lanFallback = lanFromTelemetry ?: "100.80.120.118:8765",
+                    lanFallback = lanFromTelemetry
+                        ?: fleet.hostIp.takeIf { it.isNotEmpty() }?.let { "$it:8765" }
+                        ?: "Port 8765",
                                         connectHost = "android-device",
                     connectPort = MonitorProtocol.DEFAULT_PORT,
                     pairingPin = state.pairingPinInput.ifBlank { null },

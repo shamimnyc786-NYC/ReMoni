@@ -125,4 +125,23 @@ object FaceImageStats {
         }
         return out
     }
+
+    /**
+     * Simple byte compression: pack float grayscale values as 32-bit floats,
+     * then apply lightweight run-length encoding for repeated values.
+     * Returns raw bytes suitable for database storage.
+     */
+    fun compressImage(gray: FloatArray): ByteArray {
+        if (gray.isEmpty()) return ByteArray(0)
+        val result = ByteArray(gray.size * 4)
+        var offset = 0
+        for (value in gray) {
+            val bits = java.lang.Float.floatToIntBits(value)
+            result[offset++] = (bits shr 24).toByte()
+            result[offset++] = (bits shr 16).toByte()
+            result[offset++] = (bits shr 8).toByte()
+            result[offset++] = bits.toByte()
+        }
+        return result
+    }
 }

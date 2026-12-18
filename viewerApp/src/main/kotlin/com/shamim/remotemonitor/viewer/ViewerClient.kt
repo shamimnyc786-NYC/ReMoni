@@ -10,10 +10,19 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.SystemClock
 import android.util.Log
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.edit
 import com.shamim.remotemonitor.analysis.AdaptiveMemoryEngine
+import com.shamim.remotemonitor.analysis.HudLayerVisibility
+import com.shamim.remotemonitor.analysis.MultimodalAudioState
+import com.shamim.remotemonitor.analysis.MultimodalCorrelationCue
+import com.shamim.remotemonitor.analysis.MultimodalMotionTrack
+import com.shamim.remotemonitor.analysis.NonVerbalVocalizationCategory
+import com.shamim.remotemonitor.analysis.NonVerbalVocalizationEvent
+import com.shamim.remotemonitor.analysis.TemporalMultimodalCorrelator
+import com.shamim.remotemonitor.analysis.UnifiedHudState
 import com.shamim.remotemonitor.analysis.AdaptiveMemorySnapshot
 import com.shamim.remotemonitor.analysis.AlertCategory
 import com.shamim.remotemonitor.analysis.AlertRuleEngine
@@ -68,6 +77,7 @@ import com.shamim.remotemonitor.network.SessionCrypto
 import com.shamim.remotemonitor.network.SessionSecurityChannel
 import com.shamim.remotemonitor.network.TailscaleTransportMonitor
 import com.shamim.remotemonitor.network.WireFrame
+import com.shamim.remotemonitor.neural.FaceQualityGate
 import com.shamim.remotemonitor.neural.FusionEvent
 import com.shamim.remotemonitor.neural.FusionSessionLogger
 import com.shamim.remotemonitor.neural.HeuristicSpeakerEmbedding
@@ -236,6 +246,7 @@ data class ViewerUiState(
     val vadProbability: Float = 0f,
     val transcriberConfig: TranscriberConfig = TranscriberConfig(),
     val isTranscribing: Boolean = false,
+    val captionQueueDepth: Int = 0,
     val continuousTranscribe: Boolean = false,
     val latestTranscript: String = "",
     val latestStructuredTranscript: StructuredTranscriptEvent? = null,
@@ -265,6 +276,7 @@ data class ViewerUiState(
     val familyMembers: List<FamilyMember> = emptyList(),
     val familyTemplateCounts: Map<String, Map<BiometricModality, Int>> = emptyMap(),
     val familyStatus: String = "",
+    val unifiedHudState: UnifiedHudState = UnifiedHudState(),
     val familyTimeline: List<Interaction> = emptyList(),
     val familySearchQuery: String = "",
     val familySearchHits: List<TranscriptHit> = emptyList(),
@@ -274,6 +286,7 @@ data class ViewerUiState(
     val familyPresence: List<PresenceSession> = emptyList(),
     val familyPresenceNames: Map<String, String> = emptyMap(),
     val retentionDays: Int = 30,
+    val faceSimilarityThreshold: Float = 0.75f,
     val linkHealthSummary: String = "",
     val latestEdgeAcousticSummary: String = "",
     val diagnosticsStatus: String = "",
@@ -370,17 +383,19 @@ class ViewerClient private constructor(context: Context) {
                 ptsUs = unit.ptsUs,
                 data = unit.data
             )
-            handleCameraH264Frame(WireCodec.encodeH264AccessUnit(h264Unit))
+            enqueueCameraH264NonBlocking(WireCodec.encodeH264AccessUnit(h264Unit))
         }
     )
 
     @Volatile
     private var lastHostHealthTelemetryLogMs: Long = 0L
     private val multiTranscriber = MultiProviderTranscriber(appContext)
+    private val multimodalCorrelator = TemporalMultimodalCorrelator()
     private val adaptiveMemoryStore = AdaptiveMemoryStore(appContext, scope)
     private var adaptiveMemory: AdaptiveMemoryEngine = AdaptiveMemoryEngine()
     private val _isActivelyStreaming = MutableStateFlow(false)
     val isActivelyStreaming: StateFlow<Boolean> = _isActivelyStreaming.asStateFlow()
+    @Volatile
     private var lastVideoFrameReceivedMs: Long = 0L
 
     // Phase 2: encrypted family DB + neural observation pipeline.
@@ -510,8 +525,15 @@ class ViewerClient private constructor(context: Context) {
     @Volatile
     private var lastBaselineSavedMs: Long = 0L
     private val audioAnalysisQueue = Channel<ShortArray>(capacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    private val vadUtteranceQueue = Channel<VadUtterance>(capacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val vadUtteranceQueue = Channel<VadUtterance>(capacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val forensicChunkQueue = Channel<ByteArray>(capacity = 32)
+    private val videoDecodeLock = Any()
+    private val h264DecodeQueue = H264IngressQueue(MAX_VIDEO_DECODE_QUEUE)
+    @Volatile
+    private var latestPendingCameraJpeg: ByteArray? = null
+    @Volatile
+    private var latestPendingScreenJpeg: ByteArray? = null
+    private val videoDecodeSignal = Channel<Unit>(capacity = Channel.CONFLATED)
     private val forensicSyncDir = File(appContext.filesDir, "forensic_synced")
     private val downloadingSegmentMeta = ConcurrentHashMap<String, ForensicSegmentInfo>()
     private val forensicAutoRetryCounts = ConcurrentHashMap<String, Int>()
@@ -526,6 +548,15 @@ class ViewerClient private constructor(context: Context) {
         qualityFlag: TranscriptQualityFlag? = null,
         avgDbfs: Float? = null,
         roomSource: String? = null,
+        forensicSegmentId: String? = null,
+        speaker: String? = null,
+        provider: String? = null,
+        latencyMs: Long? = null,
+        agreementPct: Int? = null,
+        confidence: Float? = null,
+        corroborated: Boolean? = null,
+        corroborationTag: String? = null,
+        acousticNotes: String? = null,
         isDirectAsrWrite: Boolean = false,
     ) {
         runCatching {
@@ -536,27 +567,35 @@ class ViewerClient private constructor(context: Context) {
             }
             val file = File(appContext.filesDir, "transcripts_digest.jsonl")
             synchronized(transcriptDigestLock) {
-                val dedupKey = "${roomId.orEmpty()}|${cleanedTranscript.lowercase()}"
-                // Prune expired dedup entries (> 15s old)
-                val cutoffMs = tsMs - 15_000L
+                val roomPrefix = "${roomId.orEmpty()}|"
+                val dedupKey = "$roomPrefix${cleanedTranscript.lowercase()}"
+                val lineKeys = cleanedTranscript.lineSequence()
+                    .map { it.trim().lowercase() }
+                    .filter { it.isNotEmpty() }
+                    .map { "$roomPrefix$it" }
+                    .toList()
+                // Prune expired dedup entries (> 45s old, covering TRANSCRIPT_ATTACH_WINDOW_MS)
+                val cutoffMs = tsMs - 45_000L
                 val iter = recentDirectDigestKeys.entries.iterator()
                 while (iter.hasNext()) {
                     if (iter.next().value < cutoffMs) iter.remove()
                 }
                 if (isDirectAsrWrite) {
                     recentDirectDigestKeys[dedupKey] = tsMs
+                    for (lk in lineKeys) {
+                        recentDirectDigestKeys[lk] = tsMs
+                    }
                 } else {
                     // Skip callback duplicate when transcribePcmWindow already persisted full acoustic metadata
                     val prevTs = recentDirectDigestKeys[dedupKey]
-                    if (prevTs != null && kotlin.math.abs(tsMs - prevTs) <= 15_000L) {
+                    if (prevTs != null && kotlin.math.abs(tsMs - prevTs) <= 45_000L) {
                         return
                     }
-                    // Also skip if an appended multi-turn transcript's latest turn was just written directly
-                    val lastTurn = cleanedTranscript.lineSequence().lastOrNull()?.trim().orEmpty()
-                    if (lastTurn.isNotEmpty()) {
-                        val turnKey = "${roomId.orEmpty()}|${lastTurn.lowercase()}"
-                        val prevTurnTs = recentDirectDigestKeys[turnKey]
-                        if (prevTurnTs != null && kotlin.math.abs(tsMs - prevTurnTs) <= 15_000L) {
+                    // Also skip if an appended multi-turn transcript's latest turn(s) were just written directly
+                    val lastLineKey = lineKeys.lastOrNull()
+                    if (lastLineKey != null) {
+                        val prevTurnTs = recentDirectDigestKeys[lastLineKey]
+                        if (prevTurnTs != null && kotlin.math.abs(tsMs - prevTurnTs) <= 45_000L) {
                             return
                         }
                     }
@@ -578,11 +617,24 @@ class ViewerClient private constructor(context: Context) {
                     qualityFlag = resolvedFlag,
                     avgDbfs = resolvedDb,
                     roomSource = resolvedSource,
+                    forensicSegmentId = forensicSegmentId,
+                    speaker = speaker,
+                    provider = provider,
+                    latencyMs = latencyMs,
+                    agreementPct = agreementPct,
+                    confidence = confidence,
+                    corroborated = corroborated,
+                    corroborationTag = corroborationTag,
+                    acousticNotes = acousticNotes,
                 )
                 file.appendText(jsonObj.toString() + "\n", Charsets.UTF_8)
-                val lines = file.readLines(Charsets.UTF_8)
-                if (lines.size > 200) {
-                    val trimmed = lines.takeLast(200).joinToString("\n", postfix = "\n")
+                val lines = file.readLines(Charsets.UTF_8).filter { it.isNotBlank() }
+                if (lines.size > 500) {
+                    // Retain the 500 most recent rows by timestamp so historical sync batches never evict live ASR rows.
+                    val trimmed = lines
+                        .sortedBy { row -> runCatching { JSONObject(row).optLong("ts", 0L) }.getOrDefault(0L) }
+                        .takeLast(500)
+                        .joinToString("\n", postfix = "\n")
                     com.shamim.remotemonitor.storage.AtomicFileOps.writeBytesAtomically(
                         file,
                         trimmed.toByteArray(Charsets.UTF_8),
@@ -728,6 +780,7 @@ class ViewerClient private constructor(context: Context) {
         scope = scope,
         dispatcher = Dispatchers.IO,
         socketFactory = AndroidViewerSocketFactory(),
+        fleet = FleetConfig.current,
         lanDiscovery = object : LanDiscovery {
             override fun currentEndpoints(): List<DiscoveredEndpoint> =
                 _uiState.value.discoveredHosts.map { host ->
@@ -877,6 +930,7 @@ class ViewerClient private constructor(context: Context) {
             logNetworkDiagnostics()
         }
         startBackgroundAudioAnalysisWorker()
+        startVideoDecodeWorker()
         startForensicChunkWorker()
         scope.launch(Dispatchers.IO) {
             scanLocalForensicCache()
@@ -1026,7 +1080,11 @@ class ViewerClient private constructor(context: Context) {
                         _uiState.update { it.copy(vadSpeechActive = active, vadProbability = prob) }
                     }
                     utterances.forEach { utt ->
-                        vadUtteranceQueue.trySend(utt)
+                        // Gate before queueing so room noise can't evict a real pending utterance.
+                        if (LiveCaptionGate.accepts(utt.rawPcmPathA, utt.sampleRate)) {
+                            vadUtteranceQueue.trySend(utt)
+                            _uiState.update { it.copy(captionQueueDepth = 1) }
+                        }
                     }
                 }
             }
@@ -1440,6 +1498,9 @@ class ViewerClient private constructor(context: Context) {
     fun setUiForeground(inForeground: Boolean) {
         uiInForeground = inForeground
         if (inForeground) {
+            // Backgrounding unregisters this; without re-registering there is no network-restored fast path.
+            registerNetworkCallback()
+            resumeAutoReconnectIfIdle()
             if (_uiState.value.alertConfig.watchdogEnabled && !_uiState.value.watchdogRunning) {
                 lastWatchdogLabel = currentHostLabel()
                 _uiState.update { it.copy(watchdogRunning = true) }
@@ -1460,6 +1521,23 @@ class ViewerClient private constructor(context: Context) {
             if (!_uiState.value.audioRecording && _uiState.value.connectionStatus != ConnectionStatus.CONNECTED) {
                 ViewerWatchdogService.stop(appContext)
             }
+        }
+    }
+
+    /**
+     * After a process restart there is no currentTarget, and nothing else dials the saved host,
+     * so the app would sit on "Host unavailable" with Auto-Reconnect on.
+     */
+    private fun resumeAutoReconnectIfIdle() {
+        val state = _uiState.value
+        if (userInitiatedDisconnect || !state.autoReconnectEnabled) return
+        if (state.connectionStatus != ConnectionStatus.DISCONNECTED || failoverTransport.isReconnectPending()) return
+        val target = currentTarget
+        if (target != null) {
+            scheduleAutoReconnectWithDelay(delayOverrideMs = 0L)
+        } else {
+            val saved = state.savedHosts.firstOrNull() ?: return
+            connect(saved.host, saved.port)
         }
     }
 
@@ -1536,6 +1614,16 @@ class ViewerClient private constructor(context: Context) {
 
     fun rotateCameraQuarterTurn() {
         _uiState.update { it.copy(cameraRotationDeg = (it.cameraRotationDeg + 90) % 360) }
+    }
+
+    fun setHudLayerVisibility(visibility: HudLayerVisibility) {
+        val updated = _uiState.value.unifiedHudState.copy(hudLayerVisibility = visibility)
+        _uiState.update { it.copy(unifiedHudState = updated) }
+    }
+
+    fun setHudPaused(paused: Boolean) {
+        val updated = _uiState.value.unifiedHudState.copy(isPaused = paused)
+        _uiState.update { it.copy(unifiedHudState = updated) }
     }
 
     fun setAudioSpeakerMuted(muted: Boolean) {
@@ -1761,6 +1849,7 @@ class ViewerClient private constructor(context: Context) {
         vadPeakProb: Float? = null,
         rawPathASamples: ShortArray? = null,
         onAcquired: () -> Unit = {},
+        liveCaption: Boolean = false,
     ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
         if (!transcribeInFlight.compareAndSet(false, true)) {
             return@withContext false to "Transcription already in progress"
@@ -1806,7 +1895,13 @@ class ViewerClient private constructor(context: Context) {
                 .distinct()
                 .take(25)
             val res = multiTranscriber.transcribePcm(
-                config = transcriberConfig,
+                // Live CC: one provider's answer at a time (primary first, next only on error).
+                config = if (liveCaption) {
+                    transcriberConfig.copy(combineMode = TranscriptionCombineMode.FAILOVER)
+                } else {
+                    transcriberConfig
+                },
+                allowLanguageFailover = !liveCaption,
                 pcmSamples = pcm,
                 vadPeakProb = vadPeakProb,
                 rawPathASamples = rawPathASamples,
@@ -1831,6 +1926,7 @@ class ViewerClient private constructor(context: Context) {
                         it.copy(
                             latestTranscript = note,
                             lastTranscriptionResult = res,
+                            unifiedHudState = multimodalCorrelator.updateAudio(captionSnippet = note, nowMs = System.currentTimeMillis()),
                         )
                     }
                     true to res.summary.ifBlank { "No speech detected in clip" }
@@ -1915,7 +2011,22 @@ class ViewerClient private constructor(context: Context) {
                     )
                     appendMonitorEvent(ev)
                     val activeRoomId = adaptiveMemory.activeRoom().roomId
-                    val resolvedRoomSource = "${proximityEstimate.proximity.wireValue}:${structured?.sourceType?.wireValue ?: AudioSourceType.LIVE_PERSON.wireValue}"
+                    val resolvedRoomSource = if (corroboration?.downgradedToAmbientMedia == true) {
+                        "${proximityEstimate.proximity.wireValue}:${AudioSourceType.TV_MEDIA.wireValue}"
+                    } else {
+                        "${proximityEstimate.proximity.wireValue}:${structured?.sourceType?.wireValue ?: AudioSourceType.LIVE_PERSON.wireValue}"
+                    }
+                    val successPR = res.providerResults.firstOrNull { it.ok && !it.isNoSpeech }
+                        ?: res.providerResults.firstOrNull { it.ok }
+                    val providerSummary = when {
+                        res.judgeLabel.isNotBlank() && res.providerResults.count { it.ok } > 1 ->
+                            "${res.modeUsed.label} (${res.judgeLabel})"
+                        successPR != null && successPR.model.isNotBlank() ->
+                            "${successPR.provider.shortLabel} (${successPR.model})"
+                        successPR != null -> successPR.provider.shortLabel
+                        else -> res.modeUsed.label
+                    }
+
                     saveTranscriptDigest(
                         tsMs = nowMs,
                         roomId = activeRoomId,
@@ -1924,6 +2035,14 @@ class ViewerClient private constructor(context: Context) {
                         qualityFlag = res.qualityFlag,
                         avgDbfs = db,
                         roomSource = resolvedRoomSource,
+                        speaker = structured?.speaker?.takeIf { it.isNotBlank() },
+                        provider = providerSummary,
+                        latencyMs = res.totalLatencyMs.takeIf { it > 0L },
+                        agreementPct = res.agreementPercent,
+                        confidence = structured?.confidence,
+                        corroborated = corroboration?.corroborated,
+                        corroborationTag = corroboration?.tag?.takeIf { it.isNotBlank() },
+                        acousticNotes = res.acousticNotes.takeIf { it.isNotBlank() },
                         isDirectAsrWrite = true,
                     )
                     // Index spoken transcript in FamilyDatabase FTS5 so Family tab search returns hits.
@@ -1951,6 +2070,7 @@ class ViewerClient private constructor(context: Context) {
                             detectedSessionSpeakers = multiTranscriber.getDetectedSessionSpeakerNames(),
                             adaptiveMemory = adaptiveMemory.snapshot(),
                             lastTranscriptionResult = res,
+                              unifiedHudState = multimodalCorrelator.updateAudio(levelDb = db, vadActive = true, activeSpeaker = structured?.speaker, captionSnippet = res.finalText, nowMs = nowMs),
                         )
                     }
                     addLog("Transcript (${res.summary})", "$sourcePrefix${res.finalText}".take(120))
@@ -2015,6 +2135,7 @@ class ViewerClient private constructor(context: Context) {
                     it.copy(
                         latestTranscript = "(No transcription: ${res.error.ifBlank { res.summary }})",
                         lastTranscriptionResult = res,
+                        unifiedHudState = multimodalCorrelator.updateAudio(captionSnippet = res.error, nowMs = System.currentTimeMillis()),
                     )
                 }
                 addLog("Transcriber", res.error, isError = true)
@@ -2035,6 +2156,7 @@ class ViewerClient private constructor(context: Context) {
         while (vadUtteranceQueue.tryReceive().isSuccess) {
             // drain stale queued utterances
         }
+        _uiState.update { it.copy(captionQueueDepth = 0) }
         // Reset breaker state when toggling so a prior outage doesn't persist across sessions.
         ccBreakerState = CcBreakerState.CLOSED
         ccOpenUntilMs = 0L
@@ -2056,6 +2178,10 @@ class ViewerClient private constructor(context: Context) {
             // on cooldown instead of disabling captions.
             for (utterance in vadUtteranceQueue) {
                 if (!isActive || !_uiState.value.continuousTranscribe) break
+                _uiState.update { it.copy(captionQueueDepth = 0) }
+                if (LiveCaptionGate.isStale(utterance.endUtcMs, System.currentTimeMillis())) continue
+                // A manual "Now" run holding the lock is not a provider failure; skip this one.
+                if (transcribeInFlight.get()) continue
 
                 val now = SystemClock.elapsedRealtime()
 
@@ -2102,6 +2228,7 @@ class ViewerClient private constructor(context: Context) {
                     suppressShortBufferError = true,
                     vadPeakProb = utterance.vadPeakProb,
                     rawPathASamples = utterance.rawPcmPathA,
+                    liveCaption = true,
                 )
                 if (ok) {
                     ccConsecutiveFailures = 0
@@ -2137,27 +2264,6 @@ class ViewerClient private constructor(context: Context) {
                 if (ccLastCaptionElapsedMs > 0L && (now - ccLastCaptionElapsedMs > 12_000L)) {
                     if (st.latestTranscript.isNotBlank() && !st.latestTranscript.startsWith("(No transcription")) {
                         _uiState.update { it.copy(latestTranscript = "") }
-                    }
-                }
-                if (st.connectionStatus == ConnectionStatus.CONNECTED &&
-                    st.telemetry?.audioStreaming == true &&
-                    st.transcriberConfig.hasAnyReadyProvider() &&
-                    ccLastCaptionElapsedMs > 0L &&
-                    now - ccLastCaptionElapsedMs > CC_STALE_WATCHDOG_MS
-                ) {
-                    addLog("CC Watchdog", "Stale captions — forcing fresh transcription window")
-                    val pcm = audioPlayer.getRecentSamples(st.transcriberConfig.clipSeconds)
-                    if (pcm.isNotEmpty()) {
-                        scope.launch {
-                            val (ok, _) = transcribePcmWindow(
-                                pcm = pcm,
-                                windowSeconds = st.transcriberConfig.clipSeconds,
-                                suppressShortBufferError = true,
-                            )
-                            if (ok) {
-                                ccLastCaptionElapsedMs = SystemClock.elapsedRealtime()
-                            }
-                        }
                     }
                 }
             }
@@ -2260,7 +2366,6 @@ class ViewerClient private constructor(context: Context) {
             },
             backpressureSummary = "audioLevel=${st.audioLevelDb.toInt()}dBFS, vad=${st.vadSpeechActive}, watchdog=${st.watchdogRunning}",
             presenceAndAcousticSummary = "edge=${st.latestEdgeAcousticSummary.ifBlank { "none" }}, preRollSamples=${edgePrePostRing.bufferedSamples}, driftEvents=${st.ambientDriftEvents.size}",
-            forensicSummary = "hostSegments=${st.forensicSegments.size}, verified=${st.verifiedSegmentIds.size}, partials=${st.partialSegmentBytes.size}, status=${st.forensicSyncStatus.ifBlank { "idle" }}",
             securitySummary = securitySummary,
             rttStats = rttStats,
             watchdogRecoveries = watchdogRecoveries.get(),
@@ -2605,9 +2710,9 @@ class ViewerClient private constructor(context: Context) {
         onHeartbeatReceived()
         when (type) {
             FrameType.MESSAGE -> handleWireMessage(sessionId, out, payload)
-            FrameType.CAMERA_JPEG -> handleCameraFrame(payload)
-            FrameType.CAMERA_H264 -> handleCameraH264Frame(payload)
-            FrameType.SCREEN_JPEG -> handleScreenFrame(payload)
+            FrameType.CAMERA_JPEG -> enqueueCameraJpegNonBlocking(payload)
+            FrameType.CAMERA_H264 -> enqueueCameraH264NonBlocking(payload)
+            FrameType.SCREEN_JPEG -> enqueueScreenJpegNonBlocking(payload)
             FrameType.AUDIO_PCM -> handleAudioFrame(payload)
             FrameType.FORENSIC_CHUNK -> enqueueForensicChunkNonBlocking(payload)
             FrameType.HEARTBEAT -> Unit
@@ -2625,9 +2730,9 @@ class ViewerClient private constructor(context: Context) {
                     when (decrypted.innerFrameType) {
                         FrameType.MESSAGE -> handleWireMessage(sessionId, out, decrypted.payload)
                         FrameType.FORENSIC_CHUNK -> enqueueForensicChunkNonBlocking(decrypted.payload)
-                        FrameType.CAMERA_JPEG -> handleCameraFrame(decrypted.payload)
-                        FrameType.CAMERA_H264 -> handleCameraH264Frame(decrypted.payload)
-                        FrameType.SCREEN_JPEG -> handleScreenFrame(decrypted.payload)
+                        FrameType.CAMERA_JPEG -> enqueueCameraJpegNonBlocking(decrypted.payload)
+                        FrameType.CAMERA_H264 -> enqueueCameraH264NonBlocking(decrypted.payload)
+                        FrameType.SCREEN_JPEG -> enqueueScreenJpegNonBlocking(decrypted.payload)
                         FrameType.AUDIO_PCM -> handleAudioFrame(decrypted.payload)
                         FrameType.HEARTBEAT,
                         FrameType.SECURE_ENVELOPE,
@@ -2714,6 +2819,7 @@ class ViewerClient private constructor(context: Context) {
                     audioWaveform = waveCopy,
                     audioPacketsReceived = state.audioPacketsReceived + 1,
                     audioRecordingSec = recSec,
+                      unifiedHudState = multimodalCorrelator.updateAudio(levelDb = db, nowMs = System.currentTimeMillis()),
                 )
             }
         } else {
@@ -2949,6 +3055,87 @@ class ViewerClient private constructor(context: Context) {
                 }
             }
             throw firstErr
+        }
+    }
+
+    private fun startVideoDecodeWorker() {
+        val decodeDispatcher = Dispatchers.Default.limitedParallelism(1)
+        scope.launch(decodeDispatcher) {
+            for (ignored in videoDecodeSignal) {
+                while (true) {
+                    val nextH264 = h264DecodeQueue.poll()
+                    var nextCamJpeg: ByteArray? = null
+                    var nextScreenJpeg: ByteArray? = null
+                    synchronized(videoDecodeLock) {
+                        if (nextH264 != null) {
+                            // H.264 first: JPEGs stay pending until the access-unit queue is drained.
+                        } else if (latestPendingCameraJpeg != null) {
+                            nextCamJpeg = latestPendingCameraJpeg
+                            latestPendingCameraJpeg = null
+                        } else if (latestPendingScreenJpeg != null) {
+                            nextScreenJpeg = latestPendingScreenJpeg
+                            latestPendingScreenJpeg = null
+                        }
+                    }
+                    if (nextH264 == null && nextCamJpeg == null && nextScreenJpeg == null) break
+                    // One bad frame must not kill the only decode worker and freeze video for good.
+                    runCatching {
+                        nextH264?.let { handleCameraH264Frame(it) }
+                        nextCamJpeg?.let { handleCameraFrame(it) }
+                        nextScreenJpeg?.let { handleScreenFrame(it) }
+                    }.onFailure { Log.w(TAG, "Video frame handling failed: ${it.message}") }
+                }
+            }
+        }
+    }
+
+    private fun clearVideoDecodeQueues() {
+        h264DecodeQueue.clear()
+        synchronized(videoDecodeLock) {
+            latestPendingCameraJpeg = null
+            latestPendingScreenJpeg = null
+        }
+    }
+
+    private fun enqueueCameraJpegNonBlocking(payload: ByteArray) {
+        if (payload.isEmpty() || payload.size > MonitorProtocol.MAX_FRAME_BYTES) return
+        lastVideoFrameReceivedMs = System.currentTimeMillis()
+        synchronized(videoDecodeLock) {
+            latestPendingCameraJpeg = payload
+        }
+        videoDecodeSignal.trySend(Unit)
+    }
+
+    private fun enqueueScreenJpegNonBlocking(payload: ByteArray) {
+        if (payload.isEmpty() || payload.size > MonitorProtocol.MAX_FRAME_BYTES) return
+        lastVideoFrameReceivedMs = System.currentTimeMillis()
+        synchronized(videoDecodeLock) {
+            latestPendingScreenJpeg = payload
+        }
+        videoDecodeSignal.trySend(Unit)
+    }
+
+    /**
+     * Enqueues an inbound H.264/HEVC access unit for off-socket decoding with zero TCP reader
+     * blocking and keyframe-aware queue coalescing (< 0.5s max buffer, instant catch-up on IDR).
+     */
+    private fun enqueueCameraH264NonBlocking(payload: ByteArray) {
+        if (payload.isEmpty() || payload.size > MonitorProtocol.MAX_FRAME_BYTES) return
+        lastVideoFrameReceivedMs = System.currentTimeMillis()
+        val outcome = h264DecodeQueue.offer(payload)
+        val requestIdr = outcome == H264IngressQueue.Outcome.OVERFLOW_NEED_KEY ||
+            outcome == H264IngressQueue.Outcome.DROPPED_WAITING_KEY
+
+        if (requestIdr) {
+            val nowElapsed = SystemClock.elapsedRealtime()
+            if (nowElapsed - lastDecoderKeyFrameReqElapsedMs >= 1_000L) {
+                lastDecoderKeyFrameReqElapsedMs = nowElapsed
+                if (_uiState.value.connectionStatus == ConnectionStatus.CONNECTED && sessionAuthenticated) {
+                    sendCommand(CommandAction.REQUEST_KEYFRAME, "", logSend = false, silentAck = true)
+                }
+            }
+        } else {
+            videoDecodeSignal.trySend(Unit)
         }
     }
 
@@ -3293,6 +3480,7 @@ class ViewerClient private constructor(context: Context) {
                 _uiState.update { state ->
                     state.copy(
                         telemetry = message,
+                          unifiedHudState = multimodalCorrelator.updateMotion(decodedMotion, now),
                         adaptiveMemory = if (adaptiveUpdated) adaptiveMemory.snapshot() else state.adaptiveMemory,
                         lastTelemetryReceivedMs = now,
                         cameraFrame = if (message.cameraStreaming) state.cameraFrame else null,
@@ -3482,7 +3670,7 @@ class ViewerClient private constructor(context: Context) {
                         "HostTelemetry",
                         String.format(
                             Locale.US,
-                            "HostHealthTelemetry RX: model=%s batteryPercent=%s batteryTempC=%s isCharging=%s chargeSource=%s " +
+                            "hostHealthTelemetry RX: model=%s batteryPercent=%s batteryTempC=%s isCharging=%s chargeSource=%s " +
                                 "thermalStatus=%s thermalHeadroom=%s hostServiceUptimeSec=%s deviceBootUptimeSec=%s " +
                                 "motionState=%s accelPeakG=%.2f proximityNear=%s proximityCm=%s",
                             message.deviceModel,
@@ -3508,6 +3696,7 @@ class ViewerClient private constructor(context: Context) {
             is WireMessage.TeachHudObject,
             is WireMessage.ForgetHudObject,
             is WireMessage.UpdateVisionProxyConfig,
+            is WireMessage.FaceRecognitionConfig,
             -> Unit
         }
     }
@@ -3601,6 +3790,11 @@ class ViewerClient private constructor(context: Context) {
                 attributes.take(8)
             )
         )
+    }
+
+    fun updateHudLayerVisibility(visibility: HudLayerVisibility) {
+        val updated = multimodalCorrelator.updateLayerVisibility(visibility)
+        _uiState.update { it.copy(unifiedHudState = updated) }
     }
 
     fun forgetHudObject(trackId: Int, label: String = "") {
@@ -4094,6 +4288,35 @@ class ViewerClient private constructor(context: Context) {
         }
         if (ok) addLog("Voiceprint", status)
         return ok to status
+    }
+
+    // ---- Face Recognition Config Persistence ----
+
+    /** Save face recognition config and send to host. */
+    fun setFaceRecognitionSimilarityThreshold(threshold: Float) {
+        scope.launch(Dispatchers.IO) {
+            val clamped = threshold.coerceIn(0.5f, 0.95f)
+            val config = WireMessage.FaceRecognitionConfig(
+                similarityThreshold = clamped,
+                minFaceSizePx = FaceQualityGate.currentMinFaceSizePx,
+                maxPitchDeg = FaceQualityGate.currentMaxPitchDeg,
+                maxYawDeg = FaceQualityGate.currentMaxYawDeg,
+                minBlurVariance = FaceQualityGate.currentMinBlurVariance,
+            )
+            val json = config.toJson()
+            viewerPrefs.edit { putString(KEY_FACE_RECOGNITION_CONFIG, json) }
+            // Send to host if connected
+            if (_uiState.value.connectionStatus == ConnectionStatus.CONNECTED) {
+                sendCommand(CommandAction.SET_FACE_RECOGNITION_CONFIG, json, logSend = false)
+            }
+            addLog("Face Recognition", "Threshold set to ${(clamped * 100).toInt()}%")
+        }
+    }
+
+    /** Load saved face recognition config from SharedPreferences. */
+    fun loadFaceRecognitionConfig(): WireMessage.FaceRecognitionConfig? {
+        val savedJson = viewerPrefs.getString(KEY_FACE_RECOGNITION_CONFIG, null) ?: return null
+        return runCatching { WireMessage.FaceRecognitionConfig.fromJson(savedJson) }.getOrNull()
     }
 
     // ---- Multi-Room Adaptive Memory Engine Controls (S22 Ultra) ----
@@ -4685,8 +4908,38 @@ class ViewerClient private constructor(context: Context) {
     }
 
     private fun appendMonitorEvent(event: WireMessage.MonitorEvent) {
+        val now = System.currentTimeMillis()
+        val updatedHud = if (event.type == MonitorEventType.SOUND || event.type == MonitorEventType.SPEECH) {
+            val cat = if (event.type == MonitorEventType.SOUND) {
+                NonVerbalVocalizationCategory.parseFromText(event.detail)
+            } else null
+            val vocEvent = if (cat != null) {
+                NonVerbalVocalizationEvent(
+                    id = "voc_${now}",
+                    category = cat,
+                    label = event.title,
+                    confidence = 0.90f,
+                    timestampMs = if (event.timestampMs > 0L) event.timestampMs else now,
+                    snippet = event.detail.take(80),
+                )
+            } else null
+
+            multimodalCorrelator.updateAudio(
+                levelDb = event.audioLevelDb,
+                vadActive = event.type == MonitorEventType.SPEECH,
+                captionSnippet = event.detail,
+                vocalization = vocEvent,
+                nowMs = if (event.timestampMs > 0L) event.timestampMs else now,
+            )
+        } else {
+            _uiState.value.unifiedHudState
+        }
+
         _uiState.update { state ->
-            state.copy(monitorEvents = (listOf(event) + state.monitorEvents).take(120))
+            state.copy(
+                monitorEvents = (listOf(event) + state.monitorEvents).take(120),
+                unifiedHudState = updatedHud,
+            )
         }
         if (event.type == MonitorEventType.MOTION || event.type == MonitorEventType.SPEECH) {
             syncQuickStatusWidget(force = true)
@@ -4815,6 +5068,7 @@ class ViewerClient private constructor(context: Context) {
         failoverTransport.disconnect()
         setContinuousTranscribe(enabled = false)
         closeActiveSessionResourcesOnly()
+        clearVideoDecodeQueues()
         audioPlayer.stopAndReset()
         h264Decoder.release()
         lastCameraJpeg = null
@@ -4924,6 +5178,10 @@ class ViewerClient private constructor(context: Context) {
                 }
                 pendingStreamRecovery = true
             }
+            clearVideoDecodeQueues()
+            // Speech captured before the drop must not be captioned after the reconnect.
+            while (vadUtteranceQueue.tryReceive().isSuccess) { /* discard */ }
+            _uiState.update { it.copy(captionQueueDepth = 0) }
             audioPlayer.stopPlayback()
             h264Decoder.reset()
             requestedForensicListForSession = false
@@ -5072,6 +5330,7 @@ class ViewerClient private constructor(context: Context) {
         private const val KEY_ALERT_LOW_BATTERY = "alert_on_low_host_battery"
         private const val KEY_ALERT_KEYWORDS = "alert_keywords"
         private const val KEY_ALERT_COOLDOWN = "alert_cooldown_sec"
+        private const val KEY_FACE_RECOGNITION_CONFIG = "face_recognition_config_v1"
         private const val MAX_ALERT_KEYWORDS = 50
         private const val MAX_ALERT_KEYWORD_CHARS = 48
         private const val MIN_ALERT_COOLDOWN_SEC = 5
@@ -5079,8 +5338,9 @@ class ViewerClient private constructor(context: Context) {
         private const val MAX_FORENSIC_AUTO_RETRIES = 2
         private const val MAX_CONTINUOUS_TRANSCRIBE_FAILURES = 5
         private const val FORENSIC_AUTO_SYNC_MAX_PING_MS = 1_800L
-        private const val RTT_PROBE_NORMAL_INTERVAL_MS = 30_000L
-        private const val RTT_PROBE_DEFERRED_INTERVAL_MS = 15_000L
+        private const val RTT_PROBE_NORMAL_INTERVAL_MS = 10_000L
+        private const val RTT_PROBE_DEFERRED_INTERVAL_MS = 8_000L
+        private const val MAX_VIDEO_DECODE_QUEUE = 10
         internal const val CONNECT_TIMEOUT_MS = 10_000
         internal const val CANDIDATE_CONNECT_TIMEOUT_MS = 10_000L
         private const val BASE_RECONNECT_DELAY_MS = 500L
@@ -5088,7 +5348,6 @@ class ViewerClient private constructor(context: Context) {
         private const val CC_CIRCUIT_THRESHOLD = 3
         private const val CC_BASE_COOLDOWN_MS = 30_000L
         private const val CC_MAX_COOLDOWN_MS = 300_000L
-        private const val CC_STALE_WATCHDOG_MS = 30_000L
         private const val READ_TIMEOUT_MS = 20_000
         private const val HEARTBEAT_LEASE_TIMEOUT_MS = 45_000L
         internal const val FACE_TRACK_TTL_MS = 10_000L
@@ -5104,10 +5363,22 @@ class ViewerClient private constructor(context: Context) {
             avgDbfs: Float?,
             roomSource: String?,
             forensicSegmentId: String? = null,
+            speaker: String? = null,
+            provider: String? = null,
+            latencyMs: Long? = null,
+            agreementPct: Int? = null,
+            confidence: Float? = null,
+            corroborated: Boolean? = null,
+            corroborationTag: String? = null,
+            acousticNotes: String? = null,
         ): JSONObject {
             val cleanTranscript = TranscriptCleaner.stripDanglingTagLines(transcript)
+            val (bnText, enText) = TranscriptCleaner.splitBilingualDisplay(cleanTranscript)
             val safeDb = avgDbfs?.takeIf { it.isFinite() }?.let {
                 ((it.coerceIn(AudioDsp.SILENCE_DB, 0f) * 10f).roundToInt() / 10.0)
+            }
+            val safeConf = confidence?.takeIf { it.isFinite() }?.let {
+                ((it.coerceIn(0f, 1f) * 100f).roundToInt() / 100.0)
             }
             val safeSource = roomSource?.trim()?.takeIf { it.isNotEmpty() } ?: "MID_ROOM:LIVE_PERSON"
             return JSONObject().apply {
@@ -5115,12 +5386,22 @@ class ViewerClient private constructor(context: Context) {
                 put("room", roomId?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
                 put("summary", summary)
                 put("transcript", cleanTranscript)
+                if (bnText.isNotEmpty()) put("bnText", bnText)
+                if (enText.isNotEmpty()) put("enText", enText)
                 put("qualityFlag", qualityFlag.name)
                 put("quality_flag", qualityFlag.name)
                 put("avgDbfs", safeDb ?: JSONObject.NULL)
                 put("avg_dbfs", safeDb ?: JSONObject.NULL)
                 put("roomSource", safeSource)
                 put("room_source", safeSource)
+                if (!speaker.isNullOrBlank()) put("speaker", speaker.trim())
+                if (!provider.isNullOrBlank()) put("provider", provider.trim())
+                if (latencyMs != null && latencyMs > 0L) put("latencyMs", latencyMs)
+                if (agreementPct != null && agreementPct in 0..100) put("agreementPct", agreementPct)
+                if (safeConf != null) put("confidence", safeConf)
+                if (corroborated != null) put("corroborated", corroborated)
+                if (!corroborationTag.isNullOrBlank()) put("corroborationTag", corroborationTag.trim())
+                if (!acousticNotes.isNullOrBlank()) put("acousticNotes", acousticNotes.trim())
                 if (!forensicSegmentId.isNullOrBlank()) {
                     put("forensicSegmentId", forensicSegmentId)
                     put("forensic_segment_id", forensicSegmentId)
@@ -5675,6 +5956,7 @@ class ViewerFailoverTransport(
     private val onReconnectDelayScheduled: (anchor: ConnectionCandidate, delayMs: Long, attemptNumber: Int) -> Unit = { _, _, _ -> },
     private val onAllCandidatesFailedCallback: (lastError: String?) -> Unit = {},
     private val enableBackoffJitter: Boolean = false,
+    private val fleet: FleetAddresses = FleetAddresses.EMPTY,
 ) {
     // User/UI-owned target state: never overwritten by background failover cycles.
     var hostIpInput: String = ""
@@ -5792,21 +6074,25 @@ class ViewerFailoverTransport(
     }
 
     internal fun resolveHostAliases(rawHost: String): List<String> {
-        val host = rawHost.trim().lowercase()
-        val emuFallback = if (isEmulator()) listOf("100.124.29.114", "10.0.2.2", "127.0.0.1") else emptyList()
+        val trimmed = rawHost.trim()
+        val host = trimmed.lowercase()
+        // Fleet addresses come from local config (FleetConfig); blank means unknown.
+        val hostIp = fleet.hostIp.lowercase()
+        val emuIp = fleet.emulatorIp.lowercase()
+        val emuFallback = if (isEmulator()) listOf(emuIp, "10.0.2.2", "127.0.0.1") else emptyList()
         val baseList = when {
-            host == "android-device" || host == "android-device.tailscale.net" ->
-                listOf("100.80.120.118", rawHost.trim())
-            host == "100.80.120.118" ->
-                listOf(rawHost.trim(), "android-device")
-            host == "100.124.29.114" || host == "127.0.0.1" || host == "localhost" ->
-                listOf(rawHost.trim(), "100.124.29.114", "10.0.2.2", "127.0.0.1")
+            host == FleetAddresses.PRIMARY_HOST_NAME || host == "android-device.tailscale.net" ->
+                listOf(hostIp, trimmed)
+            hostIp.isNotEmpty() && host == hostIp ->
+                listOf(trimmed, FleetAddresses.PRIMARY_HOST_NAME)
+            (emuIp.isNotEmpty() && host == emuIp) || host == "127.0.0.1" || host == "localhost" ->
+                listOf(trimmed, emuIp, "10.0.2.2", "127.0.0.1")
             host == "10.0.2.2" ->
-                listOf(rawHost.trim(), "127.0.0.1", "100.124.29.114")
+                listOf(trimmed, "127.0.0.1", emuIp)
             else ->
-                listOf(rawHost.trim())
+                listOf(trimmed)
         }
-        return (baseList + emuFallback).distinct()
+        return (baseList + emuFallback).filter { it.isNotEmpty() }.distinct()
     }
 
     internal fun isSameHostAlias(host1: String, host2: String): Boolean {
@@ -6684,3 +6970,8 @@ internal class ConnectionFailoverCoordinator(
         return job
     }
 }
+
+
+
+
+

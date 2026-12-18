@@ -3,6 +3,7 @@ package com.shamim.remotemonitor.host
 import com.shamim.remotemonitor.network.WireFrame
 import com.shamim.remotemonitor.protocol.FrameType
 import com.shamim.remotemonitor.protocol.H264AccessUnit
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -129,5 +130,43 @@ class H264ClientQueueTest {
         assertTrue(res.requestKeyFrame)
         assertTrue(queue.totalDroppedFrames >= 2L)
         assertTrue(queue.totalKeyFrameRequests >= 1L)
+    }
+
+    @Test
+    fun pendingFrames_tracksDepthAcrossOfferDequeueFlushAndOverflow() {
+        val queue = H264ClientQueue(capacity = 3)
+        queue.offer(configFrame(), 1_000L)
+        queue.offer(keyFrame(), 1_000L)
+        queue.offer(deltaFrame(1), 1_000L)
+        assertEquals(3, queue.pendingFrames)
+
+        // Overflow keeps only the config packet.
+        assertTrue(queue.offer(deltaFrame(2), 1_010L).requestKeyFrame)
+        assertEquals(1, queue.pendingFrames)
+
+        queue.offer(keyFrame(), 1_020L)
+        assertEquals(2, queue.pendingFrames)
+        repeat(2) {
+            assertTrue(queue.channel.tryReceive().isSuccess)
+            queue.onDequeued()
+        }
+        assertEquals(0, queue.pendingFrames)
+    }
+
+    @Test
+    fun pendingFrames_doesNotDriftWithConcurrentWriter() {
+        val queue = H264ClientQueue(capacity = 4)
+        val writer = kotlin.concurrent.thread {
+            runBlocking {
+                for (ignored in queue.channel) queue.onDequeued()
+            }
+        }
+        repeat(50_000) { i ->
+            queue.offer(if (i % 20 == 0) keyFrame() else deltaFrame(), i.toLong())
+        }
+        queue.channel.close()
+        writer.join(10_000L)
+        assertFalse(writer.isAlive)
+        assertEquals(0, queue.pendingFrames)
     }
 }

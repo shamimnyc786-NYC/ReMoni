@@ -390,6 +390,7 @@ fun LiveCameraControlsScreen(
                                 frameWidth = frameWidth,
                                 frameHeight = frameHeight,
                                 summary = motionSummary,
+                                hostHealthTelemetry = state.hostHealthTelemetry,
                                 labelCounterRotationDegrees = -state.cameraRotationDeg.toFloat(),
                                 onRegionClick = { region ->
                                     if (region.kind.equals("face", ignoreCase = true) && onLabelFace != null) {
@@ -1113,7 +1114,8 @@ fun LiveCameraControlsScreen(
             onAssignExisting = { memberId ->
                 isLabelingFace = true
                 screenScope.launch {
-                    val (_, msg) = labelCallback(tappedFace, memberId, null, MemberRole.PARENT)
+                    val res = labelCallback(tappedFace, memberId, null, MemberRole.PARENT)
+                    val msg = res.second
                     isLabelingFace = false
                     pendingFaceToLabel = null
                     onShowMessage(msg)
@@ -1122,7 +1124,8 @@ fun LiveCameraControlsScreen(
             onCreateAndAssign = { newName, role ->
                 isLabelingFace = true
                 screenScope.launch {
-                    val (_, msg) = labelCallback(tappedFace, null, newName, role)
+                    val res = labelCallback(tappedFace, null, newName, role)
+                    val msg = res.second
                     isLabelingFace = false
                     pendingFaceToLabel = null
                     onShowMessage(msg)

@@ -1,5 +1,6 @@
 package com.shamim.remotemonitor.host
 
+import android.os.SystemClock
 import android.util.Log
 import com.shamim.remotemonitor.analysis.StreamBackpressureSnapshot
 import com.shamim.remotemonitor.network.AuthHandshake
@@ -8,7 +9,6 @@ import com.shamim.remotemonitor.network.SessionCrypto
 import com.shamim.remotemonitor.network.SessionSecurityChannel
 import com.shamim.remotemonitor.network.WireFrame
 import com.shamim.remotemonitor.protocol.FrameType
-import com.shamim.remotemonitor.protocol.H264AccessUnit
 import com.shamim.remotemonitor.protocol.MonitorProtocol
 import com.shamim.remotemonitor.protocol.PayloadSecurityPolicy
 import com.shamim.remotemonitor.protocol.WireCodec
@@ -86,7 +86,7 @@ class HostServer(
     fun getBackpressureSnapshot(): StreamBackpressureSnapshot {
         var pendingVideo = 0
         for (client in clients) {
-            if (!client.h264Channel.isEmpty) pendingVideo++
+            pendingVideo += client.h264Queue.pendingFrames
             if (!client.cameraChannel.isEmpty) pendingVideo++
         }
         return StreamBackpressureSnapshot(
@@ -97,6 +97,9 @@ class HostServer(
             pendingVideoFrames = pendingVideo,
         )
     }
+
+    fun hasTailscaleClient(): Boolean =
+        clients.any { client -> TelemetryCollector.isTailscaleIp(client.remoteLabel) }
 
     fun getSecuritySummary(): String {
         val secured = clients.count { it.peerSupportsSecureEnvelope }
@@ -431,6 +434,7 @@ class HostServer(
 
                 when (frame.type) {
                     FrameType.HEARTBEAT -> Unit
+                    FrameType.FORENSIC_CHUNK -> {}
                     FrameType.MESSAGE -> {
                         val decoded = runCatching { WireCodec.decodeMessage(frame.payload) }.getOrNull()
                         if (decoded is WireMessage.RemoteCommand) {
@@ -483,7 +487,9 @@ class HostServer(
                     session.controlChannel.onReceiveCatching { it.getOrNull() }
                     session.audioChannel.onReceiveCatching { it.getOrNull() }
                     session.telemetryChannel.onReceiveCatching { it.getOrNull() }
-                    session.h264Channel.onReceiveCatching { it.getOrNull() }
+                    session.h264Queue.channel.onReceiveCatching { res ->
+                        res.getOrNull()?.also { session.h264Queue.onDequeued() }
+                    }
                     session.cameraChannel.onReceiveCatching { it.getOrNull() }
                     session.screenChannel.onReceiveCatching { it.getOrNull() }
                     session.forensicChannel.onReceiveCatching { it.getOrNull() }
@@ -573,77 +579,11 @@ class HostServer(
         }
     }
 
-    /**
-     * Keyframe-aware H.264 queueing: never corrupts a P-frame dependency chain on Tailscale
-     * congestion and never drops a freshly queued SPS/PPS codec-config packet when the
-     * following IDR keyframe flushes stale P-frames.
-     */
+    /** Queues a frame under the [H264ClientQueue] GOP contract; never blocks the encoder thread. */
     private fun enqueueH264Frame(client: ClientSession, frame: WireFrame) {
-        // WireCodec.encodeH264AccessUnit layout: width(4) + height(4) + flags(1)
-        val flags = if (frame.payload.size > H264_FLAGS_OFFSET) {
-            frame.payload[H264_FLAGS_OFFSET].toInt() and 0xFF
-        } else {
-            0
-        }
-        val isConfig = (flags and H264AccessUnit.FLAG_CODEC_CONFIG) != 0
-        val isKey = (flags and H264AccessUnit.FLAG_KEY_FRAME) != 0
-
-        if (isConfig && !isKey) {
-            // Preserve SPS/PPS config packet without prematurely unblocking P-frames before an IDR.
-            if (!client.h264Channel.trySend(frame).isSuccess) {
-                if (client.h264Channel.tryReceive().isSuccess) {
-                    droppedVideoFrames.incrementAndGet()
-                }
-                if (!client.h264Channel.trySend(frame).isSuccess) {
-                    droppedVideoFrames.incrementAndGet()
-                }
-            }
-            return
-        }
-
-        if (isKey) {
-            // Drain stale queued P-frames before queuing a fresh keyframe, while preserving
-            // the latest queued SPS/PPS codec-config packet so decoders receive CSD before IDR.
-            var preservedConfig: WireFrame? = null
-            while (true) {
-                val queued = client.h264Channel.tryReceive().getOrNull() ?: break
-                val qFlags = if (queued.payload.size > H264_FLAGS_OFFSET) {
-                    queued.payload[H264_FLAGS_OFFSET].toInt() and 0xFF
-                } else {
-                    0
-                }
-                if ((qFlags and H264AccessUnit.FLAG_CODEC_CONFIG) != 0 &&
-                    (qFlags and H264AccessUnit.FLAG_KEY_FRAME) == 0
-                ) {
-                    preservedConfig = queued
-                } else {
-                    droppedVideoFrames.incrementAndGet()
-                }
-            }
-            if (preservedConfig != null) {
-                client.h264Channel.trySend(preservedConfig)
-            }
-            client.waitForH264KeyFrame = false
-            client.keyFrameRequestIssued = false
-            if (!client.h264Channel.trySend(frame).isSuccess) {
-                droppedVideoFrames.incrementAndGet()
-            }
-            return
-        }
-
-        if (client.waitForH264KeyFrame) {
-            droppedVideoFrames.incrementAndGet()
-            if (!client.keyFrameRequestIssued) {
-                client.keyFrameRequestIssued = true
-                runCatching { onKeyFrameRequested() }
-            }
-            return
-        }
-        if (!client.h264Channel.trySend(frame).isSuccess) {
-            droppedVideoFrames.incrementAndGet()
-            client.waitForH264KeyFrame = true
-            runCatching { onKeyFrameRequested() }
-        }
+        val result = client.h264Queue.offer(frame, SystemClock.elapsedRealtime())
+        if (result.dropped > 0) droppedVideoFrames.addAndGet(result.dropped.toLong())
+        if (result.requestKeyFrame) runCatching { onKeyFrameRequested() }
     }
 
     fun broadcastAudioFrame(pcmBytes: ByteArray) {
@@ -667,7 +607,7 @@ class HostServer(
     @OptIn(ExperimentalCoroutinesApi::class)
     fun hasLiveTrafficBacklog(): Boolean = clients.any { client ->
         !client.audioChannel.isEmpty ||
-            !client.h264Channel.isEmpty ||
+            !client.h264Queue.channel.isEmpty ||
             !client.cameraChannel.isEmpty ||
             !client.screenChannel.isEmpty ||
             !client.telemetryChannel.isEmpty ||
@@ -736,17 +676,11 @@ class HostServer(
         val output = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
         val controlChannel = Channel<WireFrame>(capacity = CONTROL_QUEUE_CAPACITY)
         val telemetryChannel = Channel<WireFrame>(capacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-        val h264Channel = Channel<WireFrame>(capacity = H264_QUEUE_CAPACITY)
+        val h264Queue = H264ClientQueue()
         val cameraChannel = Channel<WireFrame>(capacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
         val screenChannel = Channel<WireFrame>(capacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
         val audioChannel = Channel<WireFrame>(capacity = AUDIO_QUEUE_CAPACITY, onBufferOverflow = BufferOverflow.DROP_OLDEST)
         val forensicChannel = Channel<WireFrame>(capacity = FORENSIC_QUEUE_CAPACITY)
-
-        @Volatile
-        var waitForH264KeyFrame: Boolean = true
-
-        @Volatile
-        var keyFrameRequestIssued: Boolean = false
 
         @Volatile
         var writerJob: Job? = null
@@ -767,7 +701,7 @@ class HostServer(
         fun close() {
             controlChannel.close()
             telemetryChannel.close()
-            h264Channel.close()
+            h264Queue.channel.close()
             cameraChannel.close()
             screenChannel.close()
             audioChannel.close()
@@ -794,14 +728,11 @@ class HostServer(
         // Tailscale/LTE stalls. (Viewer read timeout is 20s vs the host 2s telemetry
         // cadence, so both directions stay well under their peer timeout.)
         const val CLIENT_READ_TIMEOUT_MS = 30_000
-        // Byte offset of `flags` in WireCodec.encodeH264AccessUnit: width(4) + height(4).
-        const val H264_FLAGS_OFFSET = 8
         const val WRITE_TIMEOUT_MS = 12_000L
         const val WRITE_TIMEOUT_NS = WRITE_TIMEOUT_MS * 1_000_000L
         const val WATCHDOG_INTERVAL_MS = 1_000L
-        const val SOCKET_SEND_BUFFER_BYTES = 64 * 1024
+        const val SOCKET_SEND_BUFFER_BYTES = 32 * 1024
         const val CONTROL_QUEUE_CAPACITY = 64
-        const val H264_QUEUE_CAPACITY = 128
         const val AUDIO_QUEUE_CAPACITY = 16
         const val FORENSIC_QUEUE_CAPACITY = 2
 

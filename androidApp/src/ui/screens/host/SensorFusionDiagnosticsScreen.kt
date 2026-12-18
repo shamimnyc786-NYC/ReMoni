@@ -83,7 +83,7 @@ fun SensorFusionDiagnosticsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    val presenceActive = state.presenceConfidence >= 50 || state.motionDetected || state.audioActive
+    val presenceActive = (state.presenceConfidence >= 50) || state.motionDetected || state.audioActive
     val confPct = state.presenceConfidence.coerceIn(0, 100)
     val audioFraction = ((state.audioLevelDb + 72f) / 72f).coerceIn(0f, 1f)
     val imuFraction = (state.imuAccelMps2 / 6f).coerceIn(0f, 1f)
@@ -172,7 +172,7 @@ fun SensorFusionDiagnosticsScreen(
                                     color = if (presenceActive) MaterialTheme.colorScheme.tacticalListening else MaterialTheme.colorScheme.tacticalPrimary,
                                     modifier = Modifier.padding(
                                         horizontal = 10.dp,
-                                        vertical = 4.dp
+                                        vertical = 4.dp,
                                     ),
                                 )
                             }
@@ -284,7 +284,7 @@ fun SensorFusionDiagnosticsScreen(
                                 text = String.format(
                                     Locale.US,
                                     "Score %.0f%%",
-                                    motionFraction * 100f
+                                    motionFraction * 100f,
                                 ),
                                 style = HostMonoSmStyle,
                                 color = if (state.motionDetected) MaterialTheme.colorScheme.tacticalWarning else MaterialTheme.colorScheme.tacticalTextSecondary,
@@ -310,7 +310,8 @@ fun SensorFusionDiagnosticsScreen(
             item(key = "export_diagnostics_cta") {
                 Button(
                     onClick = {
-                        val (_, msg) = onExportDiagnostics()
+                        val res = onExportDiagnostics()
+                        val msg = res.second
                         scope.launch { snackbarHostState.showSnackbar(msg) }
                     },
                     modifier = Modifier
@@ -325,7 +326,7 @@ fun SensorFusionDiagnosticsScreen(
                     Icon(
                         StreamHubIcons.MonitorHeart,
                         contentDescription = "Export diagnostic snapshot JSON",
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(18.dp),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
@@ -458,7 +459,6 @@ private fun PreviewSensorFusionDiagnosticsScreen() {
                 activeCameraLabel = "",
                 cameraLens = com.shamim.remotemonitor.protocol.CameraLens.BACK,
                 screenStreaming = false,
-                forensicArchive = com.shamim.remotemonitor.host.ForensicArchiveStats(),
                 droppedVideoFrames = 0L,
                 pendingVideoFrames = 0,
                 effectiveBitrateKbps = 0,

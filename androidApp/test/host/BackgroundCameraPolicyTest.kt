@@ -314,7 +314,7 @@ class BackgroundCameraPolicyTest {
                     storageUsedGb = 40.0f,
                     storageTotalGb = 128.0f,
                     networkType = "Wi-Fi (VPN)",
-                    ipAddress = "100.80.120.118",
+                    ipAddress = "192.0.2.10",
                     cameraStreaming = false,
                     cameraLens = CameraLens.BACK,
                     screenStreaming = false,
