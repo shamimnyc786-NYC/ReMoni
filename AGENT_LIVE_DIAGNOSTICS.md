@@ -21,12 +21,12 @@
 ### 2.1 Endpoint Resolution & Alias Fallback
 - **Tailscale CGNAT Range**: Matches `100.64.0.0/10` (`100.64.x.x` – `100.127.x.x`).
 - **Active Tailscale Mesh IPs**:
-  - `100.80.120.118`, `100.86.150.119` (Galaxy A56 Host)
-  - `100.124.29.114` (Android Emulator `sdk_gphone64_x86_64` Host)
-  - `100.83.234.40` (Galaxy S22 Ultra Viewer)
-  - `100.72.200.126` (Windows Workstation)
-- **MagicDNS Alias Handling**: `android-device` and `android-device.tailscale.net` automatically expand to include verified Tailscale IPv4 addresses (`100.80.120.118`, `100.86.150.119`, `100.124.29.114`).
-- **Emulator Environment Detection**: `isEmulator()` detects Android Emulator hardware (`sdk_gphone64`, `goldfish`, `ranchu`) and injects host loopbacks `100.124.29.114`, `10.0.2.2:8765`, and `127.0.0.1:8765` as high-priority candidates.
+  - `<A56_TAILSCALE_IP>`, `<OLD_TAILSCALE_IP_2>` (Galaxy A56 Host)
+  - `<EMULATOR_TAILSCALE_IP>` (Android Emulator `sdk_gphone64_x86_64` Host)
+  - `<S22U_TAILSCALE_IP>` (Galaxy S22 Ultra Viewer)
+  - `<WORKSTATION_TAILSCALE_IP>` (Windows Workstation)
+- **MagicDNS Alias Handling**: `android-device` and `android-device.tailscale.net` automatically expand to include verified Tailscale IPv4 addresses (`<A56_TAILSCALE_IP>`, `<OLD_TAILSCALE_IP_2>`, `<EMULATOR_TAILSCALE_IP>`).
+- **Emulator Environment Detection**: `isEmulator()` detects Android Emulator hardware (`sdk_gphone64`, `goldfish`, `ranchu`) and injects host loopbacks `<EMULATOR_TAILSCALE_IP>`, `10.0.2.2:8765`, and `127.0.0.1:8765` as high-priority candidates.
 - **ADB Reverse Port Bridge**: `adb -s emulator-5554 reverse tcp:8765 tcp:8765` and `tcp:8766 tcp:8766` active.
 
 ### 2.2 TCP Socket Hardening

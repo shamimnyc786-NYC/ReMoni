@@ -126,9 +126,9 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <div class="rounded-md bg-surface-row border border-outline-variant/80 pl-gutter-md pr-gutter-xs py-gutter-xs flex items-center justify-between gap-gutter-sm">
               <div class="min-w-0 flex flex-col">
                 <span class="font-label text-label-md text-on-surface-variant" data-design-text-token="label-md">Tailscale IP</span>
-                <span class="font-mono text-mono-md text-primary tabular-nums" data-design-text-token="mono-md">100.66.253.120:8765</span>
+                <span class="font-mono text-mono-md text-primary tabular-nums" data-design-text-token="mono-md">192.0.2.10:8765</span>
               </div>
-              <button type="button" aria-label="Copy Tailscale IP" data-copy="100.66.253.120:8765" class="copy-btn shrink-0 w-12 h-12 rounded-full bg-surface-terminal border border-outline-variant text-primary hover:border-primary flex items-center justify-center transition-colors duration-state-change">
+              <button type="button" aria-label="Copy Tailscale IP" data-copy="192.0.2.10:8765" class="copy-btn shrink-0 w-12 h-12 rounded-full bg-surface-terminal border border-outline-variant text-primary hover:border-primary flex items-center justify-center transition-colors duration-state-change">
                 <span class="material-symbols-outlined text-[20px]" aria-hidden="true">content_copy</span>
               </button>
             </div>
@@ -213,7 +213,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
 
           <!-- Inset #060E20 Terminal Panel -->
           <div id="agent-log-terminal" class="rounded-md bg-surface-terminal border border-outline-variant/70 p-gutter-md flex flex-col gap-gutter-sm font-mono text-mono-sm text-on-surface-variant break-words">
-            <p class="leading-relaxed tabular-nums"><span class="text-listening">[17:44:02]</span> TCP 8765 bound on 100.66.253.120:8765 (TLS mutual auth ready)</p>
+            <p class="leading-relaxed tabular-nums"><span class="text-listening">[17:44:02]</span> TCP 8765 bound on 192.0.2.10:8765 (TLS mutual auth ready)</p>
             <p class="leading-relaxed tabular-nums"><span class="text-primary">[17:44:05]</span> UDP 8766 LAN beacon broadcast on 192.168.1.255:8766 (24ms RTT)</p>
             <p class="leading-relaxed tabular-nums"><span class="text-listening">[17:44:11]</span> TCP 8765 peer viewer connected: KonnectedMilon-Pixel8 (2.4 Mbps H.264)</p>
             <p class="leading-relaxed tabular-nums"><span class="text-warning">[17:44:19]</span> Thermal monitor: SoC 41.2°C — bitrate profile locked at 1080p</p>
