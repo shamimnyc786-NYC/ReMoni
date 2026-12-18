@@ -69,7 +69,7 @@ import java.util.Locale
 
 /**
  * Phase C `host_agent_dashboard` (Tactical Slate Glass for Galaxy A56):
- * - Copyable Tailscale (`100.80.120.118:8765`) & LAN endpoint cards
+ * - Copyable Tailscale (`<tailscale-ip>:8765`) & LAN endpoint cards
  * - 2x2 Hardware Health Grid (Battery, Thermal, H.264 Stream, Connected Viewers)
  * - `#060E20` Live Agent Log Terminal
  * - 48dp `#8ED5FF` `Open Host Control Panel` CTA
@@ -555,7 +555,7 @@ private fun PreviewHostAgentDashboardScreen() {
                 droppedVideoFrames = 0L,
                 pendingVideoFrames = 0,
                 pairingPin = "123456",
-                localIps = listOf("100.80.120.118"),
+                localIps = listOf("192.0.2.10"),
                 realTimeTransportState = "LISTENING",
                 blackoutDimmerEnabled = false,
             ),

@@ -780,6 +780,7 @@ class ViewerClient private constructor(context: Context) {
         scope = scope,
         dispatcher = Dispatchers.IO,
         socketFactory = AndroidViewerSocketFactory(),
+        fleet = FleetConfig.current,
         lanDiscovery = object : LanDiscovery {
             override fun currentEndpoints(): List<DiscoveredEndpoint> =
                 _uiState.value.discoveredHosts.map { host ->
@@ -5955,6 +5956,7 @@ class ViewerFailoverTransport(
     private val onReconnectDelayScheduled: (anchor: ConnectionCandidate, delayMs: Long, attemptNumber: Int) -> Unit = { _, _, _ -> },
     private val onAllCandidatesFailedCallback: (lastError: String?) -> Unit = {},
     private val enableBackoffJitter: Boolean = false,
+    private val fleet: FleetAddresses = FleetAddresses.EMPTY,
 ) {
     // User/UI-owned target state: never overwritten by background failover cycles.
     var hostIpInput: String = ""
@@ -6072,21 +6074,25 @@ class ViewerFailoverTransport(
     }
 
     internal fun resolveHostAliases(rawHost: String): List<String> {
-        val host = rawHost.trim().lowercase()
-        val emuFallback = if (isEmulator()) listOf("100.124.29.114", "10.0.2.2", "127.0.0.1") else emptyList()
+        val trimmed = rawHost.trim()
+        val host = trimmed.lowercase()
+        // Fleet addresses come from local config (FleetConfig); blank means unknown.
+        val hostIp = fleet.hostIp.lowercase()
+        val emuIp = fleet.emulatorIp.lowercase()
+        val emuFallback = if (isEmulator()) listOf(emuIp, "10.0.2.2", "127.0.0.1") else emptyList()
         val baseList = when {
-            host == "android-device" || host == "android-device.tailscale.net" ->
-                listOf("100.80.120.118", rawHost.trim())
-            host == "100.80.120.118" ->
-                listOf(rawHost.trim(), "android-device")
-            host == "100.124.29.114" || host == "127.0.0.1" || host == "localhost" ->
-                listOf(rawHost.trim(), "100.124.29.114", "10.0.2.2", "127.0.0.1")
+            host == FleetAddresses.PRIMARY_HOST_NAME || host == "android-device.tailscale.net" ->
+                listOf(hostIp, trimmed)
+            hostIp.isNotEmpty() && host == hostIp ->
+                listOf(trimmed, FleetAddresses.PRIMARY_HOST_NAME)
+            (emuIp.isNotEmpty() && host == emuIp) || host == "127.0.0.1" || host == "localhost" ->
+                listOf(trimmed, emuIp, "10.0.2.2", "127.0.0.1")
             host == "10.0.2.2" ->
-                listOf(rawHost.trim(), "127.0.0.1", "100.124.29.114")
+                listOf(trimmed, "127.0.0.1", emuIp)
             else ->
-                listOf(rawHost.trim())
+                listOf(trimmed)
         }
-        return (baseList + emuFallback).distinct()
+        return (baseList + emuFallback).filter { it.isNotEmpty() }.distinct()
     }
 
     internal fun isSameHostAlias(host1: String, host2: String): Boolean {

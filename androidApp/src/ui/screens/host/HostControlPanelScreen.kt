@@ -522,7 +522,7 @@ private fun PreviewHostControlPanelScreen() {
                 droppedVideoFrames = 0L,
                 pendingVideoFrames = 0,
                 pairingPin = "123456",
-                localIps = listOf("100.80.120.118"),
+                localIps = listOf("192.0.2.10"),
                 realTimeTransportState = "LISTENING",
                 blackoutDimmerEnabled = false,
             ),

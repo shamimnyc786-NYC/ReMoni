@@ -46,7 +46,7 @@ class HostServerAndTelemetryTest {
             storageUsedGb = 64.5f,
             storageTotalGb = 128.0f,
             networkType = "Wi-Fi (VPN)",
-            ipAddress = "100.83.234.40",
+            ipAddress = "192.0.2.20",
             cameraStreaming = true,
             cameraLens = CameraLens.ULTRA_WIDE,
             screenStreaming = false,
@@ -55,7 +55,7 @@ class HostServerAndTelemetryTest {
             streamQuality = StreamQuality.HIGH,
             uptimeMinutes = 140L,
             screenOn = true,
-            allAddresses = "100.83.234.40, 192.168.1.42",
+            allAddresses = "192.0.2.20, 192.168.1.42",
             audioStreaming = true,
             audioLevelDb = -36.5f,
             audioActive = true,
@@ -206,7 +206,6 @@ class HostServerAndTelemetryTest {
     @Test
     fun tailscaleCgnatIpDetectionMatchesRfc6598RangeExactly() {
         assertTrue(TelemetryCollector.isTailscaleIp("100.64.0.1"))
-        assertTrue(TelemetryCollector.isTailscaleIp("100.83.234.40"))
         assertTrue(TelemetryCollector.isTailscaleIp("100.127.255.254"))
 
         assertFalse(TelemetryCollector.isTailscaleIp("100.63.255.254"))

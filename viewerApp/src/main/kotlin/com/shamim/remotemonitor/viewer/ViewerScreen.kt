@@ -1037,10 +1037,11 @@ private fun ConnectScreen(
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
                 )
                 
-                val quickDevices = listOf(
-                    Triple("A56 (android-device)", "android-device", 8765),
-                    Triple("A56 (Tailscale IP)", "100.80.120.118", 8765),
-                )
+                val fleetHostIp = FleetConfig.current.hostIp
+                val quickDevices = buildList {
+                    add(Triple("A56 (android-device)", "android-device", 8765))
+                    if (fleetHostIp.isNotEmpty()) add(Triple("A56 (Tailscale IP)", fleetHostIp, 8765))
+                }
 
                 quickDevices.forEach { (name, ip, port) ->
                     HorizontalDivider(color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.2f))

@@ -208,9 +208,9 @@ class ViewerUnitTest {
 
     @Test
     fun savedHostDisplayTitleAndAddressFormatting() {
-        val labeled = SavedHost(host = "100.83.234.40", port = 8765, label = "Living Room S22")
+        val labeled = SavedHost(host = "192.0.2.20", port = 8765, label = "Living Room S22")
         assertEquals("Living Room S22", labeled.displayTitle)
-        assertEquals("100.83.234.40:8765", labeled.addressText)
+        assertEquals("192.0.2.20:8765", labeled.addressText)
 
         val unlabeled = SavedHost(host = "192.168.1.50", port = 9000, label = "   ")
         assertEquals("192.168.1.50", unlabeled.displayTitle)
@@ -705,7 +705,6 @@ class ViewerUnitTest {
         assertTrue(MultiProviderTranscriber.isCleartextHttpAllowedHost("127.0.0.1"))
         assertTrue(MultiProviderTranscriber.isCleartextHttpAllowedHost("localhost"))
         assertTrue(MultiProviderTranscriber.isCleartextHttpAllowedHost("10.0.2.2"))
-        assertTrue(MultiProviderTranscriber.isCleartextHttpAllowedHost("100.83.234.40"))
         assertTrue(MultiProviderTranscriber.isCleartextHttpAllowedHost("100.64.0.1"))
         assertTrue(MultiProviderTranscriber.isCleartextHttpAllowedHost("100.127.255.255"))
         assertFalse(MultiProviderTranscriber.isCleartextHttpAllowedHost("192.168.1.50"))
@@ -1201,7 +1200,7 @@ class ViewerUnitTest {
             storageUsedGb = 40f,
             storageTotalGb = 128f,
             networkType = "Wi-Fi",
-            ipAddress = "100.80.120.118",
+            ipAddress = "192.0.2.10",
             cameraStreaming = true,
             cameraLens = com.shamim.remotemonitor.protocol.CameraLens.FRONT,
             screenStreaming = false,
@@ -1385,7 +1384,7 @@ class ViewerUnitTest {
             storageUsedGb = 40f,
             storageTotalGb = 128f,
             networkType = "Wi-Fi",
-            ipAddress = "100.80.120.118",
+            ipAddress = "192.0.2.10",
             cameraStreaming = true,
             cameraLens = com.shamim.remotemonitor.protocol.CameraLens.FRONT,
             screenStreaming = false,
@@ -1518,8 +1517,8 @@ class ViewerUnitTest {
     fun telemetryFreshnessDetectsStaleStateTransportModeAndBatteryThermalHealth() {
         val freshTailscale = ViewerUiState(
             connectionStatus = ConnectionStatus.CONNECTED,
-            activePeerIp = "100.80.120.118",
-            connectedAddress = "100.80.120.118:8765",
+            activePeerIp = "100.64.0.1",
+            connectedAddress = "100.64.0.1:8765",
             lastTelemetryReceivedMs = 10_000L,
             hostHealthTelemetry = WireMessage.HostHealthTelemetry(
                 deviceModel = "SM-A566B",
