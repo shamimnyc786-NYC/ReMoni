@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,6 +37,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import com.shamim.remotemonitor.analysis.FusionJudgePreference
 import com.shamim.remotemonitor.analysis.AudioDsp
 import com.shamim.remotemonitor.analysis.EnsembleTranscriptionResult
@@ -789,4 +791,62 @@ private fun ConfigTab.toProviderId(): TranscriberProviderId = when (this) {
     ConfigTab.HUGGING_FACE -> TranscriberProviderId.HUGGING_FACE
     ConfigTab.NVIDIA -> TranscriberProviderId.NVIDIA
     ConfigTab.PIPELINE -> TranscriberProviderId.GOOGLE_GEMINI
+}
+
+private const val FACE_SIMILARITY_THRESHOLD_MIN = 0.5f
+private const val FACE_SIMILARITY_THRESHOLD_MAX = 0.95f
+private const val FACE_SIMILARITY_THRESHOLD_STEP = 0.01f
+
+@Composable
+fun FaceRecognitionCard(
+    currentThreshold: Float,
+    onThresholdChange: (Float) -> Unit,
+) {
+    val thresholdPercent = (currentThreshold * 100).roundToInt()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "Face Recognition Sensitivity",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            text = "Adjust similarity threshold for face matching. Lower = more lenient, higher = stricter. " +
+                "Currently: ${thresholdPercent}% (${String.format("%.2f", currentThreshold)})",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "50% (Lenient)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "95% (Strict)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Slider(
+            value = currentThreshold,
+            onValueChange = onThresholdChange,
+            valueRange = FACE_SIMILARITY_THRESHOLD_MIN..FACE_SIMILARITY_THRESHOLD_MAX,
+            steps = ((FACE_SIMILARITY_THRESHOLD_MAX - FACE_SIMILARITY_THRESHOLD_MIN) / FACE_SIMILARITY_THRESHOLD_STEP).toInt() - 1,
+        )
+        Text(
+            text = "${thresholdPercent}%",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
 }

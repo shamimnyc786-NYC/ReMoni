@@ -66,6 +66,9 @@ class CommandExecutor(
     private val onUpdateLinkMetrics: (String) -> Pair<Boolean, String> = { _ -> true to "Link metrics ignored" },
     private val onRequestDiagnostics: () -> Pair<Boolean, String> = { false to "Diagnostics unavailable" },
     private val onRequestKeyFrame: () -> Pair<Boolean, String> = { false to "Keyframe request unavailable" },
+    private val onSetFaceRecognitionConfig: (WireMessage.FaceRecognitionConfig) -> Pair<Boolean, String> = { config ->
+        true to "Face recognition threshold set to ${config.similarityThreshold}"
+    },
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -188,6 +191,14 @@ class CommandExecutor(
             CommandAction.UPDATE_LINK_METRICS -> onUpdateLinkMetrics(command.message)
             CommandAction.REQUEST_DIAGNOSTICS -> onRequestDiagnostics()
             CommandAction.REQUEST_KEYFRAME -> onRequestKeyFrame()
+            CommandAction.SET_FACE_RECOGNITION_CONFIG -> {
+                try {
+                    val config = WireMessage.FaceRecognitionConfig.fromJson(command.message)
+                    onSetFaceRecognitionConfig(config)
+                } catch (e: Exception) {
+                    false to "Invalid face recognition config: ${e.message}"
+                }
+            }
         }
 
         return WireMessage.CommandAck(

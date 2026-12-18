@@ -251,3 +251,13 @@ data class SyncCounter(
     val value: Long,
     val updatedAtMs: Long,
 )
+
+/** One stored face image linked to a biometric template. */
+data class FaceImage(
+    val imageId: String,
+    val templateId: String,
+    val imageBlob: ByteArray,
+    val compressionRatio: Float,
+    val createdAtMs: Long,
+    val updatedAtMs: Long,
+)

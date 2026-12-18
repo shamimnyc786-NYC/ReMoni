@@ -745,6 +745,7 @@ internal fun ViewerScreen(
                                 val (_, msg) = client.removeAlertKeyword(keyword)
                                 uiScope.launch { snackbarHostState.showSnackbar(msg) }
                             },
+                            onFaceSimilarityThresholdChange = client::setFaceRecognitionSimilarityThreshold,
                         )
 
                         ViewerTab.CONTROLS -> {
@@ -1691,6 +1692,7 @@ private fun AudioTab(
     onAlertConfigChange: (ViewerAlertConfig) -> Unit,
     onAddAlertKeyword: (String) -> Unit,
     onRemoveAlertKeyword: (String) -> Unit,
+    onFaceSimilarityThresholdChange: (Float) -> Unit,
 ) {
     val micLive = state.telemetry?.audioStreaming == true
     var eventFilter by remember { mutableStateOf<MonitorEventType?>(null) }
@@ -1882,6 +1884,12 @@ private fun AudioTab(
                 }
             }
         }
+
+        // Face Recognition Sensitivity Control
+        FaceRecognitionCard(
+            currentThreshold = state.faceSimilarityThreshold,
+            onThresholdChange = onFaceSimilarityThresholdChange,
+        )
 
         // Gold-Standard Multi-Provider AI Audio Transcriber (Google + FreeLLMAPI + HuggingFace + NVIDIA)
         val transcriberCardState = remember(

@@ -47,6 +47,7 @@ import com.shamim.remotemonitor.network.UdpHostAdvertiser
 import com.shamim.remotemonitor.neural.DctFaceEmbedding
 import com.shamim.remotemonitor.neural.FaceAnalysisFrame
 import com.shamim.remotemonitor.neural.FaceEmbeddingExtractor
+import com.shamim.remotemonitor.neural.FaceQualityGate
 import com.shamim.remotemonitor.neural.FaceRecognitionPipeline
 import com.shamim.remotemonitor.neural.OrtFaceBackend
 import com.shamim.remotemonitor.neural.OrtSessionManager
@@ -62,6 +63,8 @@ import com.shamim.remotemonitor.protocol.StreamQuality
 import com.shamim.remotemonitor.protocol.VideoCodecMode
 import com.shamim.remotemonitor.protocol.WireCodec
 import com.shamim.remotemonitor.protocol.WireMessage
+// Import FaceRecognitionConfig for callback
+import com.shamim.remotemonitor.protocol.WireMessage.FaceRecognitionConfig
 import com.shamim.remotemonitor.storage.AtomicFileOps
 import com.shamim.remotemonitor.sync.SyncEngine
 import com.shamim.remotemonitor.sync.SyncJson
@@ -183,6 +186,7 @@ class HostController private constructor(context: Context) {
     private val pendingOfflineEvents = ArrayDeque<WireMessage.MonitorEvent>(24)
     private val savedEdgeClipsCount = AtomicInteger(0)
     private val faceInferenceBusy = AtomicBoolean(false)
+    private var savedFaceRecoConfig = false
 
     @Volatile
     private var latestViewerRttMs: Long? = null
@@ -493,6 +497,7 @@ class HostController private constructor(context: Context) {
         onSetRetentionTtlDays = { days -> setRetentionTtlDays(days) },
         onUpdateLinkMetrics = { payload -> handleLinkMetricsUpdate(payload) },
         onRequestDiagnostics = { sendDiagnosticSnapshotToViewers() },
+        onSetFaceRecognitionConfig = { config -> applyFaceRecognitionConfig(config) },
     )
 
     private val hostServer: HostServer = HostServer(
@@ -566,7 +571,17 @@ class HostController private constructor(context: Context) {
 
     /** Phase 2: recognize analyzed faces, broadcast reports, adapt on strong re-match. */
     private fun onFacesAnalyzedFrame(frame: FaceAnalysisFrame) {
+        // Load saved config once on first face analysis
+        if (!savedFaceRecoConfig) {
+            savedFaceRecoConfig = true
+            loadSavedFaceRecognitionConfig()
+        }
         val pipeline = faceRecognitionPipeline ?: return
+        // Face recognition only active when there are connected viewers
+        if (hostServer.connectedClients.value == 0) {
+            Log.d(TAG, "onFacesAnalyzedFrame: skipping face recognition, no connected viewers")
+            return
+        }
         // Conflate face inference so full-resolution pixel arrays never pile up into OOM.
         if (!faceInferenceBusy.compareAndSet(false, true)) return
         scope.launch(Dispatchers.IO) {
@@ -1076,6 +1091,38 @@ class HostController private constructor(context: Context) {
         addLog("Motion Sensitivity", "Set to $actual%")
         publishImmediateTelemetry()
         return result
+    }
+
+    /** Apply face recognition config from viewer and persist to SharedPreferences. */
+    private fun applyFaceRecognitionConfig(config: WireMessage.FaceRecognitionConfig): Pair<Boolean, String> {
+        val pipeline = faceRecognitionPipeline ?: return false to "Face recognition pipeline unavailable"
+        // Update the pipeline's similarity threshold
+        pipeline.similarityThreshold = config.similarityThreshold.coerceIn(0.5f, 0.95f)
+        // Persist to SharedPreferences
+        val json = config.toJson()
+        hostPrefs.edit(commit = true) { putString(KEY_FACE_RECOGNITION_CONFIG, json) }
+        // Update quality gate thresholds if changed
+        FaceQualityGate.updateThresholds(
+            minFaceSizePx = config.minFaceSizePx,
+            maxPitchDeg = config.maxPitchDeg,
+            maxYawDeg = config.maxYawDeg,
+            minBlurVariance = config.minBlurVariance
+        )
+        return true to "Face recognition threshold set to ${config.similarityThreshold}"
+    }
+
+    /** Load saved face recognition config from SharedPreferences and apply to pipeline. */
+    private fun loadSavedFaceRecognitionConfig() {
+        val savedJson = hostPrefs.getString(KEY_FACE_RECOGNITION_CONFIG, null) ?: return
+        val config = runCatching { WireMessage.FaceRecognitionConfig.fromJson(savedJson) }.getOrNull() ?: return
+        val pipeline = faceRecognitionPipeline ?: return
+        pipeline.similarityThreshold = config.similarityThreshold.coerceIn(0.5f, 0.95f)
+        FaceQualityGate.updateThresholds(
+            minFaceSizePx = config.minFaceSizePx,
+            maxPitchDeg = config.maxPitchDeg,
+            maxYawDeg = config.maxYawDeg,
+            minBlurVariance = config.minBlurVariance
+        )
     }
 
     fun startCamera() {
@@ -1979,6 +2026,9 @@ class HostController private constructor(context: Context) {
         private const val CAMERA_START_GRACE_MS = BackgroundCameraPolicy.DEFAULT_START_GRACE_MS
         private const val CAMERA_START_WAKE_LOCK_TIMEOUT_MS = 15_000L
         private const val CAMERA_FGS_PROMOTE_WAIT_MS = 400L
+
+        // Face recognition config persistence keys
+        private const val KEY_FACE_RECOGNITION_CONFIG = "face_recognition_config_v1"
 
         @Volatile
         private var instance: HostController? = null

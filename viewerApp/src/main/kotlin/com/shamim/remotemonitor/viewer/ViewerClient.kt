@@ -77,6 +77,7 @@ import com.shamim.remotemonitor.network.SessionCrypto
 import com.shamim.remotemonitor.network.SessionSecurityChannel
 import com.shamim.remotemonitor.network.TailscaleTransportMonitor
 import com.shamim.remotemonitor.network.WireFrame
+import com.shamim.remotemonitor.neural.FaceQualityGate
 import com.shamim.remotemonitor.neural.FusionEvent
 import com.shamim.remotemonitor.neural.FusionSessionLogger
 import com.shamim.remotemonitor.neural.HeuristicSpeakerEmbedding
@@ -285,6 +286,7 @@ data class ViewerUiState(
     val familyPresence: List<PresenceSession> = emptyList(),
     val familyPresenceNames: Map<String, String> = emptyMap(),
     val retentionDays: Int = 30,
+    val faceSimilarityThreshold: Float = 0.75f,
     val linkHealthSummary: String = "",
     val latestEdgeAcousticSummary: String = "",
     val diagnosticsStatus: String = "",
@@ -3693,6 +3695,7 @@ class ViewerClient private constructor(context: Context) {
             is WireMessage.TeachHudObject,
             is WireMessage.ForgetHudObject,
             is WireMessage.UpdateVisionProxyConfig,
+            is WireMessage.FaceRecognitionConfig,
             -> Unit
         }
     }
@@ -4284,6 +4287,35 @@ class ViewerClient private constructor(context: Context) {
         }
         if (ok) addLog("Voiceprint", status)
         return ok to status
+    }
+
+    // ---- Face Recognition Config Persistence ----
+
+    /** Save face recognition config and send to host. */
+    fun setFaceRecognitionSimilarityThreshold(threshold: Float) {
+        scope.launch(Dispatchers.IO) {
+            val clamped = threshold.coerceIn(0.5f, 0.95f)
+            val config = WireMessage.FaceRecognitionConfig(
+                similarityThreshold = clamped,
+                minFaceSizePx = FaceQualityGate.currentMinFaceSizePx,
+                maxPitchDeg = FaceQualityGate.currentMaxPitchDeg,
+                maxYawDeg = FaceQualityGate.currentMaxYawDeg,
+                minBlurVariance = FaceQualityGate.currentMinBlurVariance,
+            )
+            val json = config.toJson()
+            viewerPrefs.edit { putString(KEY_FACE_RECOGNITION_CONFIG, json) }
+            // Send to host if connected
+            if (_uiState.value.connectionStatus == ConnectionStatus.CONNECTED) {
+                sendCommand(CommandAction.SET_FACE_RECOGNITION_CONFIG, json, logSend = false)
+            }
+            addLog("Face Recognition", "Threshold set to ${(clamped * 100).toInt()}%")
+        }
+    }
+
+    /** Load saved face recognition config from SharedPreferences. */
+    fun loadFaceRecognitionConfig(): WireMessage.FaceRecognitionConfig? {
+        val savedJson = viewerPrefs.getString(KEY_FACE_RECOGNITION_CONFIG, null) ?: return null
+        return runCatching { WireMessage.FaceRecognitionConfig.fromJson(savedJson) }.getOrNull()
     }
 
     // ---- Multi-Room Adaptive Memory Engine Controls (S22 Ultra) ----
@@ -5297,6 +5329,7 @@ class ViewerClient private constructor(context: Context) {
         private const val KEY_ALERT_LOW_BATTERY = "alert_on_low_host_battery"
         private const val KEY_ALERT_KEYWORDS = "alert_keywords"
         private const val KEY_ALERT_COOLDOWN = "alert_cooldown_sec"
+        private const val KEY_FACE_RECOGNITION_CONFIG = "face_recognition_config_v1"
         private const val MAX_ALERT_KEYWORDS = 50
         private const val MAX_ALERT_KEYWORD_CHARS = 48
         private const val MIN_ALERT_COOLDOWN_SEC = 5
